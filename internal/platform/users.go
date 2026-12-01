@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,6 +16,7 @@ import (
 const (
 	RoleAdmin             = "admin"
 	RoleMember            = "member"
+	BuiltinAdminUsername  = "admin"
 	minimumPasswordLength = 6
 )
 
@@ -93,25 +95,29 @@ func (r *Registry) EnsureBootstrapAdmin(password string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var count int
-	if err := r.db.QueryRow(`SELECT COUNT(*) FROM platform_users WHERE role='admin'`).Scan(&count); err != nil {
+	var role, hash string
+	var enabled bool
+	err := r.db.QueryRow(`SELECT role,password_hash,enabled FROM platform_users WHERE username=?`, BuiltinAdminUsername).Scan(&role, &hash, &enabled)
+	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	if count > 0 {
-		return nil
-	}
-	if err := r.db.QueryRow(`SELECT COUNT(*) FROM platform_users WHERE username='admin'`).Scan(&count); err != nil {
+	if err == nil {
+		// Repair legacy demotion/disable without resetting the existing password.
+		if hash == "" {
+			return fmt.Errorf("内置 admin 账号缺少密码，请先通过受控恢复设置密码")
+		}
+		if role == RoleAdmin && enabled {
+			return nil
+		}
+		_, err = r.db.Exec(`UPDATE platform_users SET role=?,enabled=1,updated_at=? WHERE username=?`, RoleAdmin, time.Now().Unix(), BuiltinAdminUsername)
 		return err
 	}
-	if count > 0 {
-		return fmt.Errorf("admin 用户名已被占用，请先配置平台管理员")
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	encoded, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
 	now := time.Now().Unix()
-	_, err = r.db.Exec(`INSERT INTO platform_users(username,display_name,role,password_hash,enabled,created_at,updated_at) VALUES(?,?,?,?,1,?,?)`, "admin", "管理员", RoleAdmin, string(hash), now, now)
+	_, err = r.db.Exec(`INSERT INTO platform_users(username,display_name,role,password_hash,enabled,created_at,updated_at) VALUES(?,?,?,?,1,?,?)`, BuiltinAdminUsername, "管理员", RoleAdmin, string(encoded), now, now)
 	return err
 }
 
@@ -149,6 +155,15 @@ func (r *Registry) SaveUser(user User, password string) (*User, error) {
 		Scan(&existing.Username, &existing.DisplayName, &existing.Role, &existing.PasswordHash, &existing.Enabled, &existing.CreatedAt, &existing.UpdatedAt)
 	if err != nil && err != sql.ErrNoRows {
 		return nil, err
+	}
+	if strings.EqualFold(user.Username, BuiltinAdminUsername) {
+		if user.Username != BuiltinAdminUsername || err == sql.ErrNoRows {
+			return nil, fmt.Errorf("admin 为内置保留账号，只能由平台初始化")
+		}
+		if user.Role != RoleAdmin || !user.Enabled || user.DisplayName != existing.DisplayName ||
+			(user.Duties != nil && !slices.Equal(user.Duties, r.userDuties(user.Username))) {
+			return nil, fmt.Errorf("内置 admin 账号只能修改密码，不能修改资料、角色或启用状态")
+		}
 	}
 	if err == sql.ErrNoRows && utf8.RuneCountInString(password) < minimumPasswordLength {
 		return nil, fmt.Errorf("新用户密码至少 6 位")
@@ -205,6 +220,9 @@ func (r *Registry) SaveUser(user User, password string) (*User, error) {
 
 func (r *Registry) DeleteUser(username, current string) error {
 	username = strings.TrimSpace(username)
+	if strings.EqualFold(username, BuiltinAdminUsername) {
+		return fmt.Errorf("内置 admin 账号不能删除")
+	}
 	if username == current {
 		return fmt.Errorf("不能删除当前登录账号")
 	}

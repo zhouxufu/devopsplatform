@@ -26,7 +26,10 @@ func TestDirectoryManualAssociationIsAtomicAndPreservesAccounts(t *testing.T) {
 	if _, err := r.SaveUser(User{Username: "disabled", DisplayName: "本地停用成员", Role: RoleMember, Enabled: false}, "local-password"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"existing", "another", "admin"} {
+	if err := r.EnsureBootstrapAdmin("local-password"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"existing", "another"} {
 		if _, err := r.SaveUser(User{Username: name, DisplayName: "本地姓名", Role: RoleAdmin, Enabled: true}, "local-password"); err != nil {
 			t.Fatal(err)
 		}
@@ -70,12 +73,11 @@ func TestDirectoryManualAssociationIsAtomicAndPreservesAccounts(t *testing.T) {
 	if _, err := r.SyncDirectory(other, []string{"1"}, true, map[string]string{"1": "existing"}); err == nil {
 		t.Fatal("cross-source identity stolen")
 	}
-	// Linking to an existing administrator is an explicit admin operation, not
-	// an external role import. Password and authorization remain local.
-	if _, err := r.SyncDirectory(d, []string{"2"}, true, map[string]string{"2": "admin"}); err != nil {
-		t.Fatal(err)
+	// Built-in admin is excluded even from an explicit manual association.
+	if _, err := r.SyncDirectory(d, []string{"2"}, true, map[string]string{"2": "admin"}); err == nil {
+		t.Fatal("built-in admin association accepted")
 	}
-	if user, err := r.Authenticate("admin", "local-password"); err != nil || user.DisplayName != "本地姓名" || user.Role != RoleAdmin {
+	if user, err := r.Authenticate("admin", "local-password"); err != nil || user.DisplayName != "管理员" || user.Role != RoleAdmin {
 		t.Fatal(user, err)
 	}
 	d.Users[0].Account = "renamed"
@@ -103,7 +105,7 @@ func TestDirectoryManualAssociationIsAtomicAndPreservesAccounts(t *testing.T) {
 		}
 	}
 	snapshot = after
-	if len(snapshot.Users) != 4 || len(snapshot.UserIdentities) != 3 {
+	if len(snapshot.Users) != 4 || len(snapshot.UserIdentities) != 2 {
 		t.Fatal("duplicate account created", snapshot.Users)
 	}
 	target, err := OpenRegistry(filepath.Join(t.TempDir(), "target.db"))

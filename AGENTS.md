@@ -10,6 +10,7 @@
 - 开发／测试非受保护环境允许本人绑定 Key 通过 `confirm_delivery_scope` 预览冻结范围，再经聊天明确确认写入本人范围确认。只接受当前指定人员、原修订／摘要／节点及本人未确认工作项，管理员不得代签；复用原范围校验与 CAS、会签／或签及审计，不执行后续节点。审批、人工验证及生产／受保护环境仍由页面指定人员处理，不能把普通聊天同意或人工回执当成审核记录。
 
 - Keep administrator/member roles simple; reviewers are configured on approval nodes, not new global roles.
+- 内置 `admin` 固定为最高平台管理权限且始终启用，不可删除、改名、降权或修改资料／职能；仅本人可修改密码，其他管理员不得重置或通过新增账号接口覆盖，也不得绑定来源身份或由来源同步修改。启用登录时缺失则按已有启动凭据补建，历史降权／停用恢复为管理员并保留已有密码；不新增全局角色，不绕过审批与执行保护。
 - Work-item lists and delivery selectors query upstream records live, without managed/unmanaged or stored/live modes. Source controls only filter by connection; platform-created items remain available in the unified list, read directly from the platform. Keep stable references, delivery content and frozen audit history; a query never bulk-imports upstream items.
 - Work items and independent changes do not belong to an environment. Versions aggregate multi-application delivery scope; execution resolves environment-specific resources. Do not publish one application twice because two Bugs reference it.
 - Distinguish source-platform status, delivery intent, platform execution success, and current runtime health. A closed Bug, successful preparation flow, or absent monitoring data is not proof of production delivery or health.

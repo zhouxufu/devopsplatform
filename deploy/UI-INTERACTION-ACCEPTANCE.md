@@ -3852,3 +3852,24 @@ fixture.html 为临时组件验收页备份，测试后已从 web/ 移除。只�
 - 在同步 `main` 的隔离检出中验证单应用、跨应用用例均可打开编辑器与执行页，关闭编辑器后可继续操作用例列表，两种用例的执行报告均通过。跨应用夹具将第二步的 JSON 预期修正为字符串，与模拟服务返回类型一致。
 - 模块筛选按路径展示可展开树。浏览器验证三级模块、右方向键展开、父级包含两个子模块、搜索到叶子后只显示该分支的用例，以及 390 像素视口下弹层完整可见。
 - 同步 `main` 后，前端 429 项测试及生产嵌入式构建通过。
+
+
+### 2026-11-30 内置 admin 固定保护（本地修改，未部署）
+
+- 按用户要求将 `admin` 固定为内置最高平台管理员，继续使用既有 admin/member 两种角色及原审批、执行保护。普通成员管理仅允许 admin 本人改密码；不可删除、停用、降权、改名、修改资料或职能，其他管理员不可重置其密码。后端同时拦截新增成员接口的同名覆盖、大小写保留名和带空格 URL 绕过；页面移除其删除按钮，其他管理员不显示其编辑入口，内置账号的编辑弹窗只显示新密码。
+- 启用登录时，初始化按固定用户名检查：即使已有其他管理员，缺失 admin 也按原启动配置补建；历史降权／停用恢复为启用的管理员，保留已有密码与资料，不用启动密码覆盖现有密码。已有 admin 缺少密码时明确拒绝启动，不悄悄重置。来源同步不再允许关联内置 admin；历史关联仅跳过，不删除映射、不修改资料。普通管理员和成员的原维护流程保留。
+- 后端专项 `go test ./internal/platform -run 'Test(BuiltinAdmin|Bootstrap|Directory|LoginAndUser|SixCharacter|MemberCan)' -count=1 -timeout=3m`：11 项通过。最终 `go test -race ./internal/platform -count=1 -timeout=5m`：通过（44.460s）；覆盖删除／停用／降权／资料修改保护、修改密码新旧凭据验证、POST 覆盖与其他管理员重置拦截、带空格路径拦截、已有其他管理员时补建、历史状态修复不重置密码、来源同步不修改内置账号和普通用户维护。旧“允许关联 admin”的断言已按新契约调整。
+- 全部 409 项前端测试通过，0 失败／跳过；最终 `npm run build` 通过，组件导入、官方表格及迁移样式隔离检查通过。`git diff --check` 通过。日志：`artifacts/builtin-admin-frontend-tests.log`、`builtin-admin-ui-build.log`、`builtin-admin-platform-race.log`。
+- 实际尝试 `go test -race ./... -count=1 -timeout=12m`：`cmd/agent`、`internal/agent`、`internal/agent/deployment` 因 Windows 缺少 Linux `syscall.Stat_t/Flock/Kill` 编译失败。确认失败后停止本轮全量 Go 进程及其经父进程核对的 deploy 测试子进程；未取得其余包的完整结果，不宣称全量后端通过或上线就绪。日志 `artifacts/builtin-admin-backend-race.log`。MySQL 外部集成未提供隔离库，未验收真实 MySQL、真实部署或服务器恢复。
+- ego-browser 隔离浏览器 + 临时 Registry 实测：admin 行只有“修改密码”、没有删除；修改弹窗只有一个密码输入；5 位密码报错且保留输入；保存后旧密码登录失败、新密码成功；其他管理员登录后 admin 行无编辑／删除；普通成员编辑未保存取消后，原姓名和列表筛选保持；深色 390×844 下弹窗宽 358px、左右各 16px，页面宽 390px 无横向溢出。桌面、窄屏截图已目视检查，未验证实体手机软键盘。未接入插件、Runner 或真实业务数据库；没有业务发布或外部写入。
+- 浏览器证据：`artifacts/builtin-admin-other-admin.png`、`builtin-admin-password-dark-mobile.png`、`builtin-admin-password-desktop.png` 及 `builtin-admin-browser-*.mjs`。15 分钟内部有效期的 opt-in Go 夹具明确设置 `-timeout=18m`，通过 `/__fixture/stop` 停止并核对退出码与端口；隔离浏览器空间结束并保留结果页，用户原会话未操作。此次未提交、未更新运行二进制、未部署，真实服务器已删除的 admin 尚未操作恢复。
+- 实操待优化：P2 实测，普通成员编辑仍复用原“成员列表 + 编辑”双层弹窗；本次将 admin 改密收敛为单字段短表单，普通成员的单编辑器整合尚未处理，不能记为已修复。
+
+
+### 2026-12-01 内置 admin 保护集成 main（提交前核验）
+
+- 在干净的 main 工作区先快进至 `origin/main` 的 `4de4635`，仅应用本轮 admin 保护、相关回归与约定／验收记录；原开发工作区的其他未提交变更保留。
+- main 上完整平台包 race 回归通过（42.177s），全部前端测试 429/429 通过、0 失败／跳过，生产 UI 构建及组件／表格／样式隔离检查通过。已同步同次构建到五个既有 embed 目录，逐文件核对与构建输出一致；保留旧静态文件，所有更新入口均指向新构建。后端最终补验覆盖内置账号、初始化与目录同步。
+- 日志保留在 main 工作区的 `artifacts/builtin-admin-main-platform-race.log`、`builtin-admin-main-frontend-tests.log`、`builtin-admin-main-ui-build.log`、`builtin-admin-main-final-race.log`。历史隔离浏览器证据仍在原工作区。此前全量后端受 Windows Agent 的 Linux 系统调用编译失败阻断，未宣称全量通过或可部署；本次不启动业务发布、不更新服务器账号或运行二进制。
+
+- 最终同步 embed 后的 `go test -race ./internal/platform -run 'TestBuiltinAdmin|TestBootstrap|TestDirectory' -count=1 -timeout=3m` 通过（29.237s），456 个嵌入文件与同次生产构建逐字节一致。提交前源码的空白检查通过；完整检查另标记五份生成 research chunk 内既有 Bug 模板的 `1. ` 列表示例行，属于模板字符串中的原有空格，未为消除提示改变模板语义。

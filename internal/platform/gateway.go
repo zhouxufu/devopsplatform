@@ -248,6 +248,10 @@ func (g *Gateway) Routes(registry *Registry, bus *Bus) http.Handler {
 			http.Error(w, `{"error":"用户参数格式错误"}`, http.StatusBadRequest)
 			return
 		}
+		if strings.EqualFold(strings.TrimSpace(body.Username), BuiltinAdminUsername) {
+			writeJSONStatus(w, http.StatusForbidden, map[string]string{"error": "admin 为内置保留账号，请使用其修改密码入口"})
+			return
+		}
 		enabled := true
 		if body.Enabled != nil {
 			enabled = *body.Enabled
@@ -271,7 +275,11 @@ func (g *Gateway) Routes(registry *Registry, bus *Bus) http.Handler {
 			http.Error(w, `{"error":"用户参数格式错误"}`, http.StatusBadRequest)
 			return
 		}
-		username := r.PathValue("username")
+		username := strings.TrimSpace(r.PathValue("username"))
+		if strings.EqualFold(username, BuiltinAdminUsername) && currentUser(r) != BuiltinAdminUsername {
+			writeJSONStatus(w, http.StatusForbidden, map[string]string{"error": "只有 admin 本人可以修改内置账号密码"})
+			return
+		}
 		if username == currentUser(r) && (!body.Enabled || body.Role != RoleAdmin) {
 			writeJSONStatus(w, http.StatusConflict, map[string]string{"error": "不能停用当前账号或移除自己的管理员角色"})
 			return

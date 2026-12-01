@@ -54,6 +54,9 @@ func (r *Registry) userIdentitiesLocked() ([]UserIdentity, error) {
 func directoryAction(u DirectoryUser, source string, identities []UserIdentity, users []User) (string, string, string) {
 	for _, i := range identities {
 		if i.Source == source && i.ExternalID == u.ID {
+			if strings.EqualFold(i.Username, BuiltinAdminUsername) {
+				return "skip", "内置 admin 账号不参与来源同步", i.Username
+			}
 			for _, existing := range users {
 				if existing.Username == i.Username {
 					return "update", "仅更新姓名；保留平台角色、密码和启用状态", i.Username
@@ -121,6 +124,9 @@ func (r *Registry) SyncDirectory(d UserDirectory, selected []string, apply bool,
 	}
 	targets := map[string]bool{}
 	for id, username := range links {
+		if strings.EqualFold(username, BuiltinAdminUsername) {
+			return nil, fmt.Errorf("内置 admin 账号不能关联来源身份")
+		}
 		if !known[id] || (apply && !selection[id]) {
 			return nil, fmt.Errorf("关联的来源用户必须在本次所选列表中，请重新读取用户")
 		}
