@@ -8,12 +8,13 @@ import (
 // A scope is immutable inside a submitted plan. Later additions to a Bug belong
 // to its next delivery, not to an already approved execution.
 type DeliveryScope struct {
-	SourceDigest      string     `json:"source_digest,omitempty"`
-	ExcludedChangeIDs []int64    `json:"excluded_change_ids,omitempty"`
-	Type              string     `json:"type"`
-	WorkItems         []WorkItem `json:"work_items"`
-	Changes           []Change   `json:"changes"`
-	Digest            string     `json:"digest"`
+	PrerequisiteReceipts map[int64]prerequisiteReceipt `json:"prerequisite_receipts,omitempty"`
+	SourceDigest         string                        `json:"source_digest,omitempty"`
+	ExcludedChangeIDs    []int64                       `json:"excluded_change_ids,omitempty"`
+	Type                 string                        `json:"type"`
+	WorkItems            []WorkItem                    `json:"work_items"`
+	Changes              []Change                      `json:"changes"`
+	Digest               string                        `json:"digest"`
 }
 
 func (s *Store) resolveWorkItemScope(ids []int64) (*DeliveryScope, error) {
@@ -56,6 +57,15 @@ func (s *Store) resolveWorkItemScope(ids []int64) (*DeliveryScope, error) {
 }
 
 func (s *Store) resolveDeliveryScope(req DeliveryRequest, tpl *DeliveryTemplate) (*DeliveryScope, *ReleaseVersion, error) {
+	scope, version, err := s.selectDeliveryScope(req, tpl)
+	if err != nil || scope == nil {
+		return scope, version, err
+	}
+	scope.PrerequisiteReceipts, err = s.externalPrerequisiteReceipts(scope, req.Environment)
+	return scope, version, err
+}
+
+func (s *Store) selectDeliveryScope(req DeliveryRequest, tpl *DeliveryTemplate) (*DeliveryScope, *ReleaseVersion, error) {
 	kind := req.SourceType
 	if kind == "" {
 		if len(req.WorkItemIDs) > 0 {
@@ -110,11 +120,11 @@ func (s *Store) resolveDeliveryScope(req DeliveryRequest, tpl *DeliveryTemplate)
 			if c == nil || seen[id] {
 				return nil, nil, fmt.Errorf("变更 #%d 不存在或重复", id)
 			}
-			if req.readyDraftDigest != "" {
-				if len(sourceIDs) != 1 || c.Status != ChangeDraft || digestJSON(c) != req.readyDraftDigest {
-					return nil, nil, fmt.Errorf("代码草稿已变化，请重新预览")
+			if _, pending := req.readyDrafts[id]; pending {
+				if !req.readyDrafts.matches(c) {
+					return nil, nil, fmt.Errorf("草稿 #%d 已变化，请重新预览", id)
 				}
-				c.Status = ChangeReady // Project only in the preview. Confirmation rechecks the digest inside the transaction.
+				c.Status = ChangeReady
 			}
 			seen[id] = true
 			p.Changes = append(p.Changes, *c)

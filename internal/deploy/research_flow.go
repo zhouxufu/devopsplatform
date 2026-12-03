@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -92,7 +93,11 @@ func researchScopeDigest(scope *DeliveryScope) string {
 		copy.WorkItems = nil
 		changes = append(changes, copy)
 	}
-	return digestJSON([]any{items, changes})
+	fields := []any{items, changes}
+	if len(scope.PrerequisiteReceipts) > 0 {
+		fields = append(fields, scope.PrerequisiteReceipts)
+	}
+	return digestJSON(fields)
 }
 
 func (s *Store) researchPeople(ctx context.Context, r *http.Request) (map[string]string, []string, error) {
@@ -342,7 +347,11 @@ func (s *Store) ResearchFlowPlan(req DeliveryRequest, accounts map[string]string
 		for _, change := range scope.Changes {
 			ids = append(ids, fmt.Sprintf("#%d", change.ID))
 		}
-		p.Warnings = append(p.Warnings, fmt.Sprintf("请让 Agent 或变更清单校验待就绪项，然后保留本次全部编号 %s，在 %s 重新预览同一次交付。仅在用户明确选择拆分发布时调整范围。", strings.Join(ids, "、"), env.Name))
+		guidance := "请在变更清单校验待就绪项。"
+		if !env.Protected && (env.Purpose == "development" || env.Purpose == "test") {
+			guidance = "Agent 可直接用 publish_delivery 联合预览，本人独立草稿在发布确认时就绪。"
+		}
+		p.Warnings = append(p.Warnings, fmt.Sprintf("保留本次全部编号 %s 和环境 %s。%s", strings.Join(ids, "、"), env.Name, guidance))
 	}
 	if unified {
 		req.PreflightToken, req.CodePreparationID, req.ClientRequestID = "", "", ""
@@ -700,6 +709,8 @@ func (s *Store) advanceFrozenResearchFlow(ctx context.Context, v *DeliveryRun, a
 	if err != nil {
 		step.Status = "failed"
 		step.Detail = err.Error()
+		var refRead *preparationRefReadError
+		step.RefReadFailed = errors.As(err, &refRead)
 		v.Status = "failed"
 		s.saveDeliveryRun(v)
 		return nil, err
@@ -720,17 +731,18 @@ func (s *Store) advanceFrozenResearchFlow(ctx context.Context, v *DeliveryRun, a
 }
 
 type ResearchTask struct {
-	WorkLoopID              string `json:"work_loop_id,omitempty"`
-	AttentionKey            string `json:"attention_key,omitempty"`
-	AttentionEvent          string `json:"attention_event,omitempty"`
-	AttentionState          string `json:"attention_state,omitempty"`
-	AttentionRevision       int64  `json:"attention_revision,omitempty"`
-	AttentionReason         string `json:"attention_reason,omitempty"`
-	AttentionAt             int64  `json:"attention_at,omitempty"`
-	AttentionReasonOptional bool   `json:"attention_reason_optional,omitempty"`
-	CanIgnore               bool   `json:"can_ignore,omitempty"`
-	CanArchive              bool   `json:"can_archive,omitempty"`
-	CanRestore              bool   `json:"can_restore,omitempty"`
+	Record                  *deliveryRecord `json:"record,omitempty"`
+	WorkLoopID              string          `json:"work_loop_id,omitempty"`
+	AttentionKey            string          `json:"attention_key,omitempty"`
+	AttentionEvent          string          `json:"attention_event,omitempty"`
+	AttentionState          string          `json:"attention_state,omitempty"`
+	AttentionRevision       int64           `json:"attention_revision,omitempty"`
+	AttentionReason         string          `json:"attention_reason,omitempty"`
+	AttentionAt             int64           `json:"attention_at,omitempty"`
+	AttentionReasonOptional bool            `json:"attention_reason_optional,omitempty"`
+	CanIgnore               bool            `json:"can_ignore,omitempty"`
+	CanArchive              bool            `json:"can_archive,omitempty"`
+	CanRestore              bool            `json:"can_restore,omitempty"`
 
 	ResolutionAction string   `json:"resolution_action,omitempty"`
 	ResolutionDigest string   `json:"resolution_digest,omitempty"`

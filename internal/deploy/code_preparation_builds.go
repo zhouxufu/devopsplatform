@@ -15,6 +15,33 @@ func buildAttemptTrigger(p *CodePreparation, b *PreparedBuild) string {
 	return fmt.Sprintf("code-retry:%s:%d:%s", p.ID, len(b.PreviousRunIDs), b.Service)
 }
 
+func (s *Store) preparationBuildAttempt(p *CodePreparation, build *PreparedBuild) *PipelineRun {
+	run := s.GetRun(build.RunID)
+	if run == nil || run.AutoDeploy || run.Service != build.Service || run.Actor != p.Owner || run.Branch != build.Commit || run.Trigger != buildAttemptTrigger(p, build) {
+		return nil
+	}
+	return run
+}
+
+func (run *PipelineRun) buildFailureMessage() string {
+	for _, stage := range run.Stages {
+		if stage.Status == "failed" && stage.Name != "" {
+			return fmt.Sprintf("应用 %s 构建 #%d 的「%s」阶段失败，请查看该次构建日志", run.Service, run.ID, stage.Name)
+		}
+	}
+	return fmt.Sprintf("应用 %s 构建 #%d 已结束，状态 %s，请查看该次构建日志", run.Service, run.ID, run.Status)
+}
+
+func (p *CodePreparation) failedBuild() *PreparedBuild {
+	for index := range p.Builds {
+		build := &p.Builds[index]
+		if build.Status == "failed" && build.RunID > 0 {
+			return build
+		}
+	}
+	return nil
+}
+
 func (s *Store) prepareFrozenBuildRetry(p *CodePreparation) error {
 	if p.State != "failed" || p.LeaseUntil > time.Now().Unix() || len(p.Repositories) == 0 {
 		return fmt.Errorf("只可恢复已结束且有合并回执的失败构建")
@@ -39,8 +66,8 @@ func (s *Store) prepareFrozenBuildRetry(p *CodePreparation) error {
 		if b.Status == "success" || (b.Status == "pending" || b.Status == "queued") && b.RunID == 0 {
 			continue
 		}
-		run := s.GetRun(b.RunID)
-		if b.Status != "failed" || run == nil || run.Status != "failed" || run.Service != b.Service || run.Actor != p.Owner || run.Branch != b.Commit || run.Trigger != buildAttemptTrigger(p, &b) || run.AutoDeploy || run.ArtifactID != 0 || slices.Contains(b.PreviousRunIDs, run.ID) {
+		run := s.preparationBuildAttempt(p, &b)
+		if b.Status != "failed" || run == nil || run.Status != "failed" || run.ArtifactID != 0 || slices.Contains(b.PreviousRunIDs, run.ID) {
 			return fmt.Errorf("%s 缺少可安全重试的失败构建回执，请核对原操作", b.Service)
 		}
 		sv, _, commit, err := s.buildReplay(run.ID)
@@ -113,7 +140,7 @@ func (s *Store) advancePreparedBuilds(p *CodePreparation, start func(*PreparedBu
 			continue
 		}
 		if run.Status != "success" {
-			b.Status, b.Message = "failed", fmt.Sprintf("应用 %s 构建失败或中断，请核对构建 #%d", b.Service, run.ID)
+			b.Status, b.Message = "failed", run.buildFailureMessage()
 			failed = b.Message
 			continue
 		}

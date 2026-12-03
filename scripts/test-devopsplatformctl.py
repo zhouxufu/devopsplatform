@@ -125,13 +125,15 @@ class ControllerTests(unittest.TestCase):
   self.tmp.cleanup()
  def state(self,**updates):
   p=self.fixtures/'state.json';s=json.loads(p.read_text());s.update(updates);p.write_text(json.dumps(s));return s
- def package(self,version,vl='v1.53.0',missing=None,vl_body=None,vl_binary=None):
+ def package(self,version,vl='v1.53.0',missing=None,vl_body=None,vl_binary=None,main_commits=None,main_trees=None):
   folder=self.base/('build-'+version);p=folder/('devopsplatform-'+version);(p/'bin').mkdir(parents=True);(p/'support').mkdir();(p/'plugins/logs').mkdir(parents=True)
   for name in ['devopsplatform','logserver','victoria-logs-prod']:
    body=vl_body if name=='victoria-logs-prod' else None
    f=p/'bin'/name;f.write_text(body or '#!/bin/sh\n# '+(vl if name=='victoria-logs-prod' else version)+'\nexit 0\n');f.chmod(0o755)
    if name=='victoria-logs-prod' and vl_binary:f.write_bytes(pathlib.Path(vl_binary).read_bytes())
   (p/'devopsplatformctl').write_text(CTL.read_text()+'\n# bundle '+version+'\n');(p/'devopsplatformctl').chmod(0o755);(p/'VERSION').write_text(version+'\n');(p/'support/VICTORIALOGS-VERSION').write_text(vl+'\n');(p/'plugins/logs/manifest.yaml').write_text('name: logs\nargs:\n  - -addr\n  - :9801\n')
+  if main_commits:(p/'support/MAIN-COMMITS').write_text('\n'.join(main_commits)+'\n')
+  if main_trees:(p/'support/MAIN-TREES').write_text('\n'.join(main_trees)+'\n')
   if missing:(p/missing).unlink()
   lines=[]
   for f in sorted(p.rglob('*')):
@@ -169,6 +171,35 @@ class ControllerTests(unittest.TestCase):
   self.state(fail_storage_versions=[]);self.ctl('upgrade',archive);self.assertEqual((self.root/'current').resolve().name,'2')
  def test_downgrade_rejected_before_stop(self):
   self.ctl('install',self.package('1','v1.54.0'));before=self.state()['events'];self.ctl('upgrade',self.package('2','v1.53.0'),ok=False);self.assertEqual(before,self.state()['events'])
+ def test_main_test_upgrade_preserves_commit_ancestry_and_explicit_rollback(self):
+  first,second,diverged=('a'*40,'b'*40,'c'*40)
+  first_version='1-test-'+first[:12]
+  self.ctl('install',self.package('legacy'))
+  self.ctl('upgrade',self.package(first_version,main_commits=[first]))
+  self.assertEqual(self.ctl('version','source').stdout.strip(),first)
+  before=self.state()['events']
+  for candidate in [self.package('older'), self.package('2-test-'+diverged[:12],main_commits=[diverged])]:
+   self.assertIn('未包含当前主干提交',self.ctl('apply',candidate,ok=False).stdout)
+   self.assertEqual(before,self.state()['events'])
+   self.assertEqual(self.ctl('version').stdout.strip(),first_version)
+  self.ctl('upgrade',self.package('2-test-'+second[:12],main_commits=[second,first]))
+  self.ctl('rollback')
+  self.assertEqual(self.ctl('version').stdout.strip(),first_version)
+ def test_legacy_test_tree_must_be_reachable_before_upgrade(self):
+  legacy_tree, revision = 'e'*40, 'a'*40
+  old_version = '1-test-'+legacy_tree[:12]
+  installed = self.package(old_version)
+  self.ctl('install',installed)
+  self.ctl('apply',installed)
+  before = self.state()['events']
+  divergent = self.package('2-test-'+revision[:12],main_commits=[revision],main_trees=['b'*40])
+  self.assertIn('源码树',self.ctl('apply',divergent,ok=False).stdout)
+  ambiguous = self.package('3-test-'+revision[:12],main_commits=[revision],main_trees=[legacy_tree,legacy_tree[:12]+'c'*28])
+  self.assertIn('唯一匹配',self.ctl('upgrade',ambiguous,ok=False).stdout)
+  self.assertEqual(self.state()['events'],before)
+  self.assertEqual(self.ctl('version').stdout.strip(),old_version)
+  self.ctl('upgrade',self.package('4-test-'+revision[:12],main_commits=[revision],main_trees=[legacy_tree]))
+  self.assertEqual(self.ctl('version','source').stdout.strip(),revision)
  def test_external_storage_auth_and_health_gate(self):
   self.config('DEVOPSPLATFORM_VICTORIALOGS_URL=https://external.example\nDEVOPSPLATFORM_VICTORIALOGS_TOKEN=fixture-secret-token\n');self.ctl('install',self.package('1'))
   self.assertFalse((self.units/'victorialogs.service').exists());self.assertTrue(self.state()['external_authenticated']);self.assertNotIn('fixture-secret-token',self.ctl('status').stdout)

@@ -177,13 +177,27 @@ func gitDiscoveryError(log string) error {
 }
 
 func discoverGitBranches(ctx context.Context, repository string, c *ResourceConnection) (*GitBranches, error) {
+	return discoverSelectedGitBranches(ctx, repository, c)
+}
+
+func discoverSelectedGitBranches(ctx context.Context, repository string, c *ResourceConnection, branches ...string) (*GitBranches, error) {
 	session, err := newGitSession(repository, c)
 	if err != nil {
 		return nil, err
 	}
 	defer session.close()
 	dir, env, args := session.dir, session.env, session.args
-	args = append(args, "ls-remote", "--symref", "--", repository, "HEAD", "refs/heads/*")
+	args = append(args, "ls-remote", "--symref", "--", repository)
+	if len(branches) == 0 {
+		args = append(args, "HEAD", "refs/heads/*")
+	} else {
+		for _, branch := range branches {
+			if !validPreparationBranch(branch) {
+				return nil, fmt.Errorf("代码准备分支名称无效")
+			}
+			args = append(args, "refs/heads/"+branch)
+		}
+	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, 2*time.Second
 	var stdout, stderr gitOutputLimit

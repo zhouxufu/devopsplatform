@@ -27,6 +27,13 @@ func TestPublicationFromMCPConfirmationToBackground(t *testing.T) {
 	if _, e = st.SetChangeReady(c.ID, true); e != nil {
 		t.Fatal(e)
 	}
+	second := &deploy.Change{Title: "核对发布回执", Kind: "manual", Owner: "alice", Reference: "对照回执版本"}
+	if e = st.CreateChange(second); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = st.SetChangeReady(second.ID, true); e != nil {
+		t.Fatal(e)
+	}
 	hub := deploy.NewLogHub()
 	up := httptest.NewServer(deploy.Routes(st, deploy.NewBuilder(st, t.TempDir(), hub), hub, "", deploy.NewStepLib(t.TempDir())))
 	defer up.Close()
@@ -49,17 +56,42 @@ func TestPublicationFromMCPConfirmationToBackground(t *testing.T) {
 		}
 		return mapValue(v)
 	}
-	req := map[string]any{"environment": "test", "source_change_ids": []any{float64(c.ID)}, "reason": "隔离验证", "order_confirmed": true}
+	req := map[string]any{"environment": "test", "source_change_ids": []any{float64(c.ID), float64(second.ID)}, "reason": "隔离验证", "order_confirmed": true}
 	preview := call("publish_delivery", map[string]any{"request": req})
 	id := stringArg(preview, "confirmation_id")
 	if id == "" || len(st.DeliveryRuns()) != 0 {
 		t.Fatal("preview created a run or missing confirmation")
 	}
+	if repeated := call("publish_delivery", map[string]any{"request": req}); stringArg(repeated, "confirmation_id") != id {
+		t.Fatal("同一批待确认预览应复用原编号")
+	}
 	confirm := map[string]any{"confirmation_id": id, "confirm": true, "reason": "同意本次冻结清单"}
+	if _, e = st.SetChangeReady(second.ID, false); e != nil {
+		t.Fatal(e)
+	}
+	second.Summary = "同时核对结果与记录时间"
+	if e = st.UpdateChange(second); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = st.SetChangeReady(second.ID, true); e != nil {
+		t.Fatal(e)
+	}
+	replacement := call("confirm_platform_action", confirm)
+	diff := mapValue(replacement["difference"])
+	changed, _ := diff["changed"].([]any)
+	if len(changed) != 1 || intArg(mapValue(mapValue(changed[0])["after"]), "id", 0) != second.ID || intArg(diff, "unchanged_count", 0) != 1 || diff["review_shared_conditions"] != false || len(st.DeliveryRuns()) != 0 {
+		t.Fatal("单条修改应只确认该项，确认前不能创建执行单", diff)
+	}
+	again := call("confirm_platform_action", confirm)
+	nextID := stringArg(replacement, "confirmation_id")
+	if nextID == "" || nextID == id || stringArg(mapValue(again["result"]), "confirmation_id") != nextID {
+		t.Fatal("旧确认应指向同一份差异", again)
+	}
+	confirm["confirmation_id"] = nextID
 	call("confirm_platform_action", confirm)
 	call("confirm_platform_action", confirm)
 	runs := st.DeliveryRuns()
-	if len(runs) != 1 || st.DeliveryControl(runs[0].ID).State != "running" {
+	if len(runs) != 1 || len(st.DeliveryRun(runs[0].ID).Plan.Scope.Changes) != 2 || st.DeliveryControl(runs[0].ID).State != "running" {
 		t.Fatal("missing original coordinator", runs)
 	}
 	resp, e := http.NewRequest("GET", up.URL+"/api/delivery/publications", nil)

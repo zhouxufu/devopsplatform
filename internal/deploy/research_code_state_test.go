@@ -2,6 +2,10 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -165,5 +169,79 @@ func TestResearchWorkerFailurePersistsBlockedParent(t *testing.T) {
 	}
 	if _, err = s.AdvanceResearchFlow(context.Background(), run.ID, "alice", nil); err != nil {
 		t.Fatal("blocked task cannot be inspected", err)
+	}
+}
+
+func TestResearchFailedBuildRetryPointsToLatestOriginalReceipt(t *testing.T) {
+	store, preparationRun, preparation := recoveryFlowFixture(t)
+	build := PreparedBuild{Service: "orders", Commit: strings.Repeat("a", 40), Status: "failed"}
+	failedRun := func(trigger string) int64 {
+		t.Helper()
+		run := &PipelineRun{
+			Service: build.Service, Branch: build.Commit, Actor: preparation.Owner, Trigger: trigger,
+			Stages: []Stage{{Name: "Java 构建", Status: "failed"}},
+		}
+		if err := store.CreateRun(run); err != nil {
+			t.Fatal(err)
+		}
+		store.FinishRun(run.ID, "failed")
+		return run.ID
+	}
+	firstID := failedRun(buildAttemptTrigger(preparation, &build))
+	build.PreviousRunIDs = []int64{firstID}
+	build.RunID = failedRun(buildAttemptTrigger(preparation, &build))
+	preparation.State, preparation.Builds = "failed", []PreparedBuild{build}
+	if err := store.saveCodePreparation(preparation); err != nil {
+		t.Fatal(err)
+	}
+	task := &ServiceDeployment{
+		ID: strings.Repeat("b", 32), CodeID: preparation.ID, PreparationID: preparationRun.ID,
+		State: "blocked", Stage: "building", Message: "代码准备 failed：原构建失败", Owner: preparation.Owner, RunID: firstID,
+		Grant: ServiceDeploymentGrant{Spec: ServiceDeploymentSpec{Service: build.Service, Environment: "dev"}},
+	}
+	if err := store.saveServiceDeployment(task); err != nil {
+		t.Fatal(err)
+	}
+	type buildReceipt struct {
+		RunID        int64   `json:"run_id"`
+		Previous     []int64 `json:"previous_build_ids"`
+		BuildService string  `json:"failed_build_service"`
+		Message      string  `json:"message"`
+	}
+	receipt := func() buildReceipt {
+		t.Helper()
+		data, err := json.Marshal(store.serviceDeploymentReceipt(task))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view buildReceipt
+		if err = json.Unmarshal(data, &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	got := receipt()
+	if got.RunID != build.RunID || got.BuildService != build.Service || !slices.Equal(got.Previous, []int64{firstID}) || !strings.Contains(got.Message, "Java 构建") {
+		t.Fatalf("wanted the failed retry and its original build, got %+v", got)
+	}
+	original, err := store.serviceDeployment(task.ID)
+	if err != nil || original.RunID != firstID || task.RunID != firstID {
+		t.Fatal("reading the retry changed the original task", original, err)
+	}
+	summary := store.researchSummary(store.DeliveryRun(preparationRun.ID))
+	if !strings.Contains(summary.NextAction, fmt.Sprintf("orders 构建 #%d", build.RunID)) || strings.Contains(summary.NextAction, "冲突") {
+		t.Fatalf("incorrect guidance for a compilation failure: %s", summary.NextAction)
+	}
+	task.Grant.Spec.Environment = "test"
+	if got = receipt(); got.RunID != firstID || got.BuildService != "" {
+		t.Fatal("used a receipt from another environment", got)
+	}
+	task.Grant.Spec.Environment = "dev"
+	preparation.Builds[0].RunID = failedRun("manual")
+	if err = store.saveCodePreparation(preparation); err != nil {
+		t.Fatal(err)
+	}
+	if got = receipt(); got.RunID != firstID || got.BuildService != "" {
+		t.Fatal("attached an unrelated build of the same commit", got)
 	}
 }

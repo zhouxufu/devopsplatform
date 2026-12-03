@@ -19,9 +19,10 @@ func TestWorkDeliveryRecordsUseFrozenScopeAndPermissions(t *testing.T) {
 	s.CreateWorkItem(work)
 	other := &WorkItem{Title: "Other", Source: "manual"}
 	s.CreateWorkItem(other)
-	insert := func(plan DeliveryPlan, owner string, status string) int64 {
+	insert := func(plan DeliveryPlan, owner string, status string, steps ...DeliveryStep) int64 {
 		raw, _ := json.Marshal(plan)
-		result, err := s.db.Exec(`INSERT INTO delivery_runs(plan,digest,status,execution,env_secrets,owner,approver,created_at,revision) VALUES(?,'digest',?,'[]','{}',?,'',1,1)`, string(raw), status, owner)
+		execution, _ := json.Marshal(steps)
+		result, err := s.db.Exec(`INSERT INTO delivery_runs(plan,digest,status,execution,env_secrets,owner,approver,created_at,revision) VALUES(?,'digest',?,?,'{}',?,'',1,1)`, string(raw), status, string(execution), owner)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,4 +89,74 @@ func TestWorkDeliveryRecordsUseFrozenScopeAndPermissions(t *testing.T) {
 	if err != nil || more || len(empty) != 0 {
 		t.Fatal(empty, more, err)
 	}
+	preparation := plan
+	preparation.PreparationRequest = &DeliveryRequest{Environment: "test"}
+	prepared := insert(preparation, "alice", "success")
+	plan.PreparationRunID = prepared
+	finished := insert(plan, "bob", "failed")
+	adminRows, _, err := s.workDeliveryRunPage(work.ID, 0, "admin", true, 1)
+	if err != nil || len(adminRows) != 1 || adminRows[0].ID != finished {
+		t.Fatal("missing effective execution", err)
+	}
+	adminRows, _, err = s.workDeliveryRunPage(work.ID, finished, "admin", true, 1)
+	if err != nil || len(adminRows) != 1 || adminRows[0].ID >= prepared {
+		t.Fatal("prepared stage appeared on following page", err)
+	}
+	alice, _, err := s.WorkDeliveryRecords(work.ID, 0, "alice", false)
+	if err != nil || alice[0].ID != prepared || alice[0].Record.ExecutionID != 0 || alice[0].Record.Continue || alice[0].Record.Status != "preparation_finished" {
+		t.Fatal("should retain only visible stage", err, alice)
+	}
+	current := Change{ID: 42, Kind: "code", Status: ChangeReady, Service: "orders", Reference: "feature"}
+	plan.Scope = &DeliveryScope{WorkItems: []WorkItem{*work}, Changes: []Change{current}}
+	plan.Nodes = []DeliveryNode{{ID: "ship", Kind: "deploy", Service: current.Service}}
+	step := DeliveryStep{NodeID: "ship", Service: current.Service, Status: "success"}
+	covered := insert(plan, "alice", "success", step)
+	step.Status = "failed"
+	last := insert(plan, "alice", "failed", step)
+	insert(plan, "bob", "failed", step)
+	environments, err := s.workChangeEnvironments(work.ID, current, "alice", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range environments {
+		if env.Environment != "test" {
+			continue
+		}
+		if env.RunID != last || env.RunStatus != "failed" || env.Status != "step_failed" || env.CoveredBy != covered {
+			t.Fatalf("latest visible attempt and earlier coverage: %+v", env)
+		}
+		return
+	}
+	t.Fatal("missing environment receipts")
+}
+
+func TestWorkChangeEnvironmentEvidenceUsesCurrentContentAndNode(t *testing.T) {
+	current := Change{ID: 9, Kind: "code", Service: "orders", Reference: "feature", Status: ChangeReady}
+	run := &DeliveryRun{Status: "success", Plan: DeliveryPlan{Scope: &DeliveryScope{Changes: []Change{current}}, Nodes: []DeliveryNode{{ID: "ship", Kind: "deploy", Service: "orders"}}}, Steps: []DeliveryStep{{NodeID: "ship", Service: "orders", Status: "success"}}}
+	check := func(want string) {
+		t.Helper()
+		if got := workChangeSnapshotStatus(run, current, deliveryWorkProof(current)); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	check("covered")
+	run.Plan.SkippedNodes = map[string]string{"ship": "不适用"}
+	check("skipped")
+	run.Plan.SkippedNodes = nil
+	run.Steps[0].Service = "other"
+	check("snapshot_only")
+	run.Status = "failed"
+	check("snapshot_only")
+	run.Steps = []DeliveryStep{{NodeID: "ship", Service: "orders", Status: "success"}, {NodeID: "ship", Service: "other", Status: "failed"}}
+	check("steps_succeeded")
+	run.Steps[0].Status = "failed"
+	check("step_failed")
+	run.Steps[0].Status = "uncertain"
+	check("step_uncertain")
+	run.Steps[0].Status = "skipped"
+	check("skipped")
+	current.Reference = "later"
+	check("changed")
+	run.Plan.PreparationRequest = &DeliveryRequest{}
+	check("")
 }

@@ -71,7 +71,7 @@ func TestServiceDeploymentBuildPublishEndToEnd(t *testing.T) {
 	}
 }
 
-func serviceBuildFixture(t *testing.T, smart bool) (*Store, *ReleaseManager, *PipelineRunner, func(...string) string, string, string, string) {
+func serviceBuildFixture(t *testing.T, smart bool, database ...DatabaseConfig) (*Store, *ReleaseManager, *PipelineRunner, func(...string) string, string, string, string) {
 	t.Helper()
 	root := t.TempDir()
 	work, bare := filepath.Join(root, "work"), filepath.Join(root, "repo.git")
@@ -100,7 +100,7 @@ func serviceBuildFixture(t *testing.T, smart bool) (*Store, *ReleaseManager, *Pi
 	}
 	remote := httptest.NewServer(handler)
 	t.Cleanup(remote.Close)
-	s, m, _ := scriptFixture(t, successfulScriptFixture)
+	s, m, _ := scriptFixture(t, successfulScriptFixture, database...)
 	lib := filepath.Join(root, "steps")
 	os.MkdirAll(filepath.Join(lib, "git-checkout"), 0700)
 	os.MkdirAll(filepath.Join(lib, "fixture-package"), 0700)

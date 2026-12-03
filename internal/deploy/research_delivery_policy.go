@@ -368,7 +368,7 @@ func registerResearchDeliveryPolicy(mux *http.ServeMux, s *Store) {
 			deliveryWriteError(w, 403, err)
 			return
 		}
-		out, err := s.researchWorkTracking(id)
+		out, err := s.researchWorkTracking(id, deliveryActor(r), r.Header.Get("X-Role") == "admin")
 		if err != nil {
 			deliveryWriteError(w, 500, err)
 			return
@@ -512,48 +512,27 @@ func registerResearchDeliveryPolicy(mux *http.ServeMux, s *Store) {
 
 // Read only frozen references, never infer historical delivery from today's
 // version membership, follower list, or source Bug status.
-func (s *Store) researchWorkTracking(id int64) (map[string]any, error) {
-	workJSON := `json_each(COALESCE(json_extract(dr.plan,'$.scope.work_items'),json_extract(dr.plan,'$.version.work_items'),'[]')) wi`
-	changeJSON := `json_each(COALESCE(json_extract(dr.plan,'$.scope.changes'),json_extract(dr.plan,'$.version.changes'),'[]')) ci, json_each(ci.value,'$.work_items') cw`
-	workID, changeWorkID := `json_extract(wi.value,'$.id')`, `json_extract(cw.value,'$.id')`
-	if s.Driver() == "mysql" {
-		workJSON = `JSON_TABLE(COALESCE(JSON_EXTRACT(dr.plan,'$.scope.work_items'),JSON_EXTRACT(dr.plan,'$.version.work_items'),JSON_ARRAY()),'$[*]' COLUMNS(work_id BIGINT PATH '$.id')) wi`
-		changeJSON = `JSON_TABLE(COALESCE(JSON_EXTRACT(dr.plan,'$.scope.changes'),JSON_EXTRACT(dr.plan,'$.version.changes'),JSON_ARRAY()),'$[*].work_items[*]' COLUMNS(work_id BIGINT PATH '$.id')) cw`
-		workID, changeWorkID = "wi.work_id", "cw.work_id"
-	}
-	rows, err := s.db.Query(`SELECT dr.id FROM delivery_runs dr WHERE EXISTS(SELECT 1 FROM `+workJSON+` WHERE `+workID+`=?) OR EXISTS(SELECT 1 FROM `+changeJSON+` WHERE `+changeWorkID+`=?) ORDER BY dr.id DESC LIMIT 101`, id, id)
+func (s *Store) researchWorkTracking(id int64, actor string, admin bool) (map[string]any, error) {
+	runs, more, err := s.workDeliveryRunPage(id, 0, actor, admin, 100)
 	if err != nil {
 		return nil, err
-	}
-	ids := []int64{}
-	for rows.Next() {
-		var run int64
-		if err = rows.Scan(&run); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, run)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	more := len(ids) > 100
-	if more {
-		ids = ids[:100]
 	}
 	items := []ResearchTask{}
 	preparations := map[int64]bool{}
-	for _, runID := range ids {
-		if run := s.DeliveryRun(runID); run != nil {
-			items = append(items, s.researchSummary(run))
-			preparations[runID] = run.Plan.PreparationRequest != nil
+	for _, run := range runs {
+		summary := s.researchSummary(run)
+		record, err := s.workDeliveryIdentity(run, id, actor, admin)
+		if err != nil {
+			return nil, err
 		}
+		summary.Record = &record
+		summary.NextAction = record.NextAction
+		items = append(items, summary)
+		preparations[run.ID] = run.Plan.PreparationRequest != nil
 	}
 	// Current draft planning is separate from immutable execution history.
 	versions := []map[string]any{}
-	rows, err = s.db.Query(`SELECT DISTINCT v.id,v.version,v.status FROM release_versions v JOIN release_version_changes vc ON vc.release_version_id=v.id JOIN work_item_changes wc ON wc.change_id=vc.change_id WHERE wc.work_item_id=? ORDER BY v.id DESC LIMIT 100`, id)
+	rows, err := s.db.Query(`SELECT DISTINCT v.id,v.version,v.status FROM release_versions v JOIN release_version_changes vc ON vc.release_version_id=v.id JOIN work_item_changes wc ON wc.change_id=vc.change_id WHERE wc.work_item_id=? ORDER BY v.id DESC LIMIT 100`, id)
 	if err != nil {
 		return nil, err
 	}

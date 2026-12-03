@@ -12,10 +12,11 @@ type WorkDeliveryArtifact struct {
 	Digest  string `json:"digest"`
 }
 type WorkDeliveryRecord struct {
-	Stage         string `json:"stage,omitempty"`
-	NextAction    string `json:"next_action,omitempty"`
-	BlockedReason string `json:"blocked_reason,omitempty"`
-	UpdatedAt     int64  `json:"updated_at"`
+	Record        deliveryRecord `json:"record"`
+	Stage         string         `json:"stage,omitempty"`
+	NextAction    string         `json:"next_action,omitempty"`
+	BlockedReason string         `json:"blocked_reason,omitempty"`
+	UpdatedAt     int64          `json:"updated_at"`
 
 	SQLPlans    []*SQLExecutionPlan    `json:"sql_plans,omitempty"`
 	ChangeCount int                    `json:"change_count"`
@@ -33,7 +34,7 @@ type WorkDeliveryRecord struct {
 }
 
 func workDeliveryRecord(run *DeliveryRun) WorkDeliveryRecord {
-	r := WorkDeliveryRecord{ID: run.ID, Status: run.Status, Environment: run.Plan.Environment.DisplayName, Owner: run.Owner, CreatedAt: run.CreatedAt, Reason: run.Plan.Reason, Changes: []Change{}, Artifacts: []WorkDeliveryArtifact{}, Steps: run.Steps, SQLPlans: run.Plan.SQLPlans, Preparation: run.Plan.Template.Workbench == "research"}
+	r := WorkDeliveryRecord{ID: run.ID, Status: run.Status, Environment: run.Plan.Environment.DisplayName, Owner: run.Owner, CreatedAt: run.CreatedAt, Reason: run.Plan.Reason, Changes: []Change{}, Artifacts: []WorkDeliveryArtifact{}, Steps: run.Steps, SQLPlans: run.Plan.SQLPlans, Preparation: run.Plan.PreparationRequest != nil}
 	if r.Environment == "" {
 		r.Environment = run.Plan.Environment.Name
 	}
@@ -53,11 +54,43 @@ func workDeliveryRecord(run *DeliveryRun) WorkDeliveryRecord {
 	return r
 }
 
-func (s *Store) currentWorkDeliveryRecord(run *DeliveryRun) WorkDeliveryRecord {
+func (s *Store) workDeliveryIdentity(run *DeliveryRun, workID int64, actor string, admin bool) (deliveryRecord, error) {
+	if err := s.readDeliveryRecord(run); err != nil {
+		return deliveryRecord{}, err
+	}
+	record := *run.Record
+	for _, linked := range []int64{record.PreparationID, record.ExecutionID} {
+		if linked == 0 || linked == run.ID {
+			continue
+		}
+		other := s.DeliveryRun(linked)
+		if other == nil || !workDeliveryIncludes(other, workID) || (!admin && !researchRunVisible(other, actor)) {
+			record = deliveryRecord{ID: run.ID, Status: run.Status, NextAction: "查看本阶段回执"}
+			if run.Plan.PreparationRequest != nil {
+				record.PreparationID = run.ID
+				if run.Status == "success" {
+					record.Status = "preparation_finished"
+				}
+			} else {
+				record.ExecutionID = run.ID
+			}
+			break
+		}
+	}
+	return record, nil
+}
+
+func (s *Store) currentWorkDeliveryRecord(run *DeliveryRun, workID int64, actor string, admin bool) (WorkDeliveryRecord, error) {
 	summary := s.researchSummary(run)
 	record := workDeliveryRecord(run)
-	record.Stage, record.NextAction, record.BlockedReason, record.UpdatedAt = summary.Stage, summary.NextAction, summary.BlockedReason, summary.UpdatedAt
-	return record
+	identity, err := s.workDeliveryIdentity(run, workID, actor, admin)
+	if err != nil {
+		return record, err
+	}
+	record.Record = identity
+	record.Stage, record.BlockedReason, record.UpdatedAt = summary.Stage, summary.BlockedReason, summary.UpdatedAt
+	record.NextAction = record.Record.NextAction
+	return record, nil
 }
 
 // Match frozen work-item associations, never today's editable change links.
@@ -67,11 +100,36 @@ func workDeliveryRecordClause(dialect string) string {
 	}
 	return `(EXISTS(SELECT 1 FROM json_each(plan,'$.scope.work_items') WHERE json_extract(value,'$.id')=?) OR EXISTS(SELECT 1 FROM json_each(plan,'$.version.work_items') WHERE json_extract(value,'$.id')=?) OR EXISTS(SELECT 1 FROM json_each(plan,'$.scope.changes') c,json_each(c.value,'$.work_items') w WHERE json_extract(w.value,'$.id')=?) OR EXISTS(SELECT 1 FROM json_each(plan,'$.version.changes') c,json_each(c.value,'$.work_items') w WHERE json_extract(w.value,'$.id')=?))`
 }
-func (s *Store) WorkDeliveryRecords(id, before int64, actor string, admin bool) ([]WorkDeliveryRecord, bool, error) {
-	out := []WorkDeliveryRecord{}
+func (s *Store) newerVisibleWorkStage(run *DeliveryRun, workID int64, actor string, admin bool) (bool, error) {
+	parent := run.Plan.PreparationRunID
+	if run.Plan.PreparationRequest != nil {
+		parent = run.ID
+	}
+	if parent == 0 {
+		return false, nil
+	}
+	rows, err := s.db.Query(deliveryRunSelect+` WHERE id>? AND json_extract(plan,'$.preparation_run_id')=? AND `+workDeliveryRecordClause(s.Driver())+` ORDER BY id DESC`, run.ID, parent, workID, workID, workID, workID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		stage, err := scanDeliveryRun(rows)
+		if err != nil {
+			return false, err
+		}
+		if admin || researchRunVisible(stage, actor) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func (s *Store) workDeliveryRunPage(id, before int64, actor string, admin bool, limit int) ([]*DeliveryRun, bool, error) {
+	out := []*DeliveryRun{}
 	// Batches bound memory even when the actor cannot see most candidate runs.
 	for {
-		clause := workDeliveryRecordClause(s.db.dialect)
+		clause := workDeliveryRecordClause(s.Driver())
 		args := []any{id, id, id, id}
 		if before > 0 {
 			clause += " AND id<?"
@@ -99,22 +157,41 @@ func (s *Store) WorkDeliveryRecords(id, before int64, actor string, admin bool) 
 			if !admin && !researchRunVisible(v, actor) {
 				continue
 			}
-			if len(out) == 20 {
+			superseded, err := s.newerVisibleWorkStage(v, id, actor, admin)
+			if err != nil {
+				return nil, false, err
+			}
+			if superseded {
+				continue
+			}
+			if len(out) == limit {
 				return out, true, nil
 			}
-			record := s.currentWorkDeliveryRecord(v)
-			record.Changes = nil
-			record.Artifacts = nil
-			record.Steps = nil
-			record.SQLPlans = nil
-			record.Loaded = false
-			out = append(out, record)
+			out = append(out, v)
 		}
 		if len(runs) < 50 {
 			return out, false, nil
 		}
 		before = runs[len(runs)-1].ID
 	}
+}
+
+func (s *Store) WorkDeliveryRecords(id, before int64, actor string, admin bool) ([]WorkDeliveryRecord, bool, error) {
+	runs, more, err := s.workDeliveryRunPage(id, before, actor, admin, 20)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]WorkDeliveryRecord, 0, len(runs))
+	for _, run := range runs {
+		record, err := s.currentWorkDeliveryRecord(run, id, actor, admin)
+		if err != nil {
+			return nil, false, err
+		}
+		record.Changes, record.Artifacts, record.Steps, record.SQLPlans = nil, nil, nil, nil
+		record.Loaded = false
+		out = append(out, record)
+	}
+	return out, more, nil
 }
 func workDeliveryIncludes(run *DeliveryRun, id int64) bool {
 	has := func(items []WorkItem) bool {
@@ -139,6 +216,7 @@ func workDeliveryIncludes(run *DeliveryRun, id int64) bool {
 	return run.Plan.Version != nil && (has(run.Plan.Version.WorkItems) || changes(run.Plan.Version.Changes))
 }
 func registerWorkDeliveryRecordRoutes(mux *http.ServeMux, s *Store) {
+	mux.HandleFunc("GET /api/research/work-items/{id}/changes/{change}/environments", s.serveWorkChangeEnvironments)
 	mux.HandleFunc("GET /api/research/work-items/{id}/delivery-records/{run}", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		runID, _ := strconv.ParseInt(r.PathValue("run"), 10, 64)
@@ -147,7 +225,12 @@ func registerWorkDeliveryRecordRoutes(mux *http.ServeMux, s *Store) {
 			deliveryWriteError(w, 404, "交付记录不存在或不可访问")
 			return
 		}
-		deliveryJSON(w, s.currentWorkDeliveryRecord(run))
+		record, err := s.currentWorkDeliveryRecord(run, id, deliveryActor(r), r.Header.Get("X-Role") == "admin")
+		if err != nil {
+			deliveryWriteError(w, 500, err)
+			return
+		}
+		deliveryJSON(w, record)
 	})
 	mux.HandleFunc("GET /api/research/work-items/{id}/delivery-records", func(w http.ResponseWriter, r *http.Request) {
 		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)

@@ -23,9 +23,9 @@ test "$1" = 'literal; $(touch must-not-execute)'
 printf '%s\n' '{"status":"success","external_id":"fixture-job","values":{"savepoint":"fixture://state"}}' > "$LP_RESULT_FILE"
 `
 
-func scriptFixture(t *testing.T, script string) (*Store, *ReleaseManager, *Artifact) {
+func scriptFixture(t *testing.T, script string, database ...DatabaseConfig) (*Store, *ReleaseManager, *Artifact) {
 	t.Helper()
-	s, _, _ := deliveryFixture(t)
+	s, _, _ := deliveryFixture(t, database...)
 	if err := s.UpsertRunner(BuildRunner{Name: "local", Kind: "local", Enabled: true, MaxParallel: 4}); err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,17 @@ ctl="$repo_dir/deploy/devopsplatformctl"
 [ -f "$archive" ] || { echo "发布包不存在: $archive" >&2; exit 1; }
 [ -f "${archive}.sha256" ] || { echo "校验文件不存在: ${archive}.sha256" >&2; exit 1; }
 
-remote_archive="/tmp/$(basename "$archive")"
-scp "$archive" "${archive}.sha256" "$ctl" "$server:/tmp/"
-ssh -t "$server" "chmod +x /tmp/devopsplatformctl && sudo /tmp/devopsplatformctl apply '$remote_archive'"
+name=$(basename "$archive")
+[[ "$name" =~ ^devopsplatform-[A-Za-z0-9._-]+-linux-(amd64|arm64)\.tar\.gz$ ]] || { echo "发布包文件名无效" >&2; exit 1; }
+stage=$(ssh "$server" 'mktemp -d /tmp/devopsplatform-publish.XXXXXXXX')
+[[ "$stage" =~ ^/tmp/devopsplatform-publish\.[A-Za-z0-9]{8}$ ]] || exit 1
+scp "$archive" "${archive}.sha256" "$ctl" "$server:$stage/"
+ssh -t "$server" "set -e
+  if /usr/local/bin/devopsplatformctl version source 2>/dev/null | grep -Eq '^[0-9a-f]{40}$'; then
+    sudo /usr/local/bin/devopsplatformctl apply '$stage/$name'
+  else
+    chmod +x '$stage/devopsplatformctl'
+    sudo '$stage/devopsplatformctl' apply '$stage/$name'
+  fi
+  rm -rf '$stage'"
 

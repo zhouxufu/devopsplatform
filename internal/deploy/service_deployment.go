@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -25,6 +26,7 @@ type ServiceDeploymentSpec struct {
 	Reason        string           `json:"reason"`
 }
 type ServiceDeploymentGrant struct {
+	Review              *publicationReview     `json:"publication_review,omitempty"`
 	Change              *changeDeploymentGrant `json:"change,omitempty"`
 	Spec                ServiceDeploymentSpec  `json:"spec"`
 	Commit              string                 `json:"commit,omitempty"`
@@ -114,7 +116,7 @@ func (s *Store) deploymentTerms(spec ServiceDeploymentSpec, allowMissing bool) (
 	if env == nil || sv == nil || (target == nil && !allowMissing) {
 		return "", "", nil, fmt.Errorf("应用或目标环境不存在")
 	}
-	if env.Protected || env.Purpose == "production" || target != nil && target.Protected {
+	if env.Protected || (env.Purpose != "development" && env.Purpose != "test") || target != nil && target.Protected {
 		return "", "", nil, fmt.Errorf("一次授权部署仅支持非受保护开发/测试环境；受保护环境请走原审批流程")
 	}
 	effective, e := s.environmentBuildService(sv, spec.Environment)
@@ -288,11 +290,11 @@ func (s *Store) advanceServiceDeployment(t *ServiceDeployment, pr *PipelineRunne
 		if run == nil || run.Service != spec.Service || run.Actor != t.Owner || run.Trigger != "service-deployment:"+t.ID || run.Branch != t.Grant.Commit {
 			return stop("blocked", "原构建身份不匹配")
 		}
-		if run.Status == "running" {
+		if run.Status == "running" || run.Status == "queued" {
 			return nil
 		}
 		if run.Status != "success" && run.Status != "waiting_deploy" {
-			return stop("failed", "构建未成功，未发布："+run.Status)
+			return stop("failed", run.buildFailureMessage())
 		}
 		a := s.artifactForEnvironmentRun(run, spec.Environment)
 		if a == nil || a.Source != "pipeline-run" || a.SourceID != run.ID {
@@ -360,7 +362,11 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 			return
 		}
 		if original, err := s.existingPublication(r, spec); err != nil {
-			deliveryWriteError(w, 500, err)
+			status := http.StatusInternalServerError
+			if errors.Is(err, ErrRunConflict) {
+				status = http.StatusConflict
+			}
+			deliveryWriteError(w, status, err)
 			return
 		} else if original != nil {
 			deliveryJSON(w, struct {
@@ -471,34 +477,51 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 			deliveryJSON(w, map[string]any{})
 			return
 		}
-		deliveryJSON(w, t)
+		deliveryJSON(w, s.serviceDeploymentReceipt(t))
 	})
 	mux.HandleFunc("GET /api/service-deployments/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if t := owned(w, r); t != nil {
-			deliveryJSON(w, t)
+			deliveryJSON(w, s.serviceDeploymentReceipt(t))
 		}
 	})
-	mux.HandleFunc("POST /api/service-deployments/{id}/advance", func(w http.ResponseWriter, r *http.Request) {
+	authorizedAdvance := func(w http.ResponseWriter, r *http.Request) (*ServiceDeployment, preparationRetryRequest) {
+		var req preparationRetryRequest
 		t := owned(w, r)
-		if t == nil {
-			return
-		}
-		var req struct {
-			Revision int64 `json:"revision"`
-		}
-		if !decode(w, r, &req) {
-			return
+		if t == nil || !decode(w, r, &req) {
+			return nil, req
 		}
 		if req.Revision != t.Revision {
 			deliveryWriteError(w, 409, ErrRunConflict)
-			return
+			return nil, req
 		}
 		if t.Authority != r.Header.Get("X-Work-Loop-Authority") || t.AuthorityKeyID != r.Header.Get("X-Work-Loop-Key-ID") {
 			deliveryWriteError(w, 403, "请使用原授权身份推进")
+			return nil, req
+		}
+		return t, req
+	}
+	mux.HandleFunc("POST /api/service-deployments/{id}/preparation-retry-preview", func(w http.ResponseWriter, r *http.Request) {
+		task, req := authorizedAdvance(w, r)
+		if task == nil {
+			return
+		}
+		run, _ := s.failedRefPreview(task)
+		review, _, err := s.reviewPreparationRefs(r, task, req, m, run)
+		if err != nil {
+			deliveryWriteError(w, 409, err)
+			return
+		}
+		deliveryJSON(w, review)
+	})
+	mux.HandleFunc("POST /api/service-deployments/{id}/advance", func(w http.ResponseWriter, r *http.Request) {
+		t, req := authorizedAdvance(w, r)
+		if t == nil {
 			return
 		}
 		var advanceErr error
-		if t.Grant.Change != nil {
+		if req.RetryDigest != "" || req.ReviewedDigest != "" || req.ConfirmationID != "" {
+			advanceErr = s.retryPreparationRefs(r, t, req, m)
+		} else if t.Grant.Change != nil {
 			advanceErr = s.advanceChangeDeployment(mux, r, t, pr, m)
 		} else {
 			advanceErr = s.advanceServiceDeployment(t, pr, m)

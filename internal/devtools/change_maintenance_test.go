@@ -49,10 +49,13 @@ func TestAgentIndependentReadinessValidatesAndConfirmsWholeBatch(t *testing.T) {
 	if err := st.UpdateChange(code); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := svc.Call(context.Background(), token, "confirm_platform_action", map[string]any{"confirmation_id": mapValue(preview)["confirmation_id"], "confirm": true, "reason": "确认就绪"}); err == nil {
-		t.Fatal("accepted stale batch")
+	replacement := mapValue(docCall(t, svc, token, "confirm_platform_action", map[string]any{"confirmation_id": mapValue(preview)["confirmation_id"], "confirm": true, "reason": "确认就绪"}))
+	diff := mapValue(replacement["difference"])
+	items, _ := diff["changed"].([]any)
+	if len(items) != 1 || intArg(mapValue(mapValue(items[0])["after"]), "id", 0) != code.ID || intArg(diff, "unchanged_count", 0) != 1 || st.GetChange(config.ID).Status != deploy.ChangeDraft {
+		t.Fatal("仅变化的代码需要补充确认；本批应仍是草稿", diff)
 	}
-	preview = docCall(t, svc, token, tool, args)
+	preview = replacement
 	token.Applications = []string{"other"}
 	if _, _, _, err := svc.Call(context.Background(), token, "confirm_platform_action", map[string]any{"confirmation_id": mapValue(preview)["confirmation_id"], "confirm": true, "reason": "确认就绪"}); err == nil {
 		t.Fatal("confirmation ignored revoked application access")
@@ -70,6 +73,51 @@ func TestAgentIndependentReadinessValidatesAndConfirmsWholeBatch(t *testing.T) {
 		if st.GetChange(change.ID).Status != deploy.ChangeReady {
 			t.Fatal("missing ready receipt", change.ID)
 		}
+	}
+}
+
+func TestWorkItemReadinessIgnoresUnselectedNewDraft(t *testing.T) {
+	st, err := deploy.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	work := &deploy.WorkItem{Title: "就绪范围隔离"}
+	if err := st.CreateWorkItem(work); err != nil {
+		t.Fatal(err)
+	}
+	save := func(title string) {
+		t.Helper()
+		current, err := st.WorkDelivery(work.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change := deploy.Change{Title: title, Kind: "manual", Reference: "记录结果"}
+		if err := st.SaveWorkDelivery(work.ID, &deploy.WorkDeliverySave{Digest: current.Digest, Changes: []deploy.Change{change}}, "alice", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("待确认的草稿")
+	initial, err := st.WorkDelivery(work.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := deploy.NewLogHub()
+	up := httptest.NewServer(deploy.Routes(st, deploy.NewBuilder(st, t.TempDir(), hub), hub, "", deploy.NewStepLib(t.TempDir())))
+	defer up.Close()
+	store, err := OpenTokenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewToolService(Upstreams{Deploy: up.URL})
+	svc.actions = store
+	token := workflowToken(t, store)
+	preview := docCall(t, svc, token, "mark_work_item_changes_ready", map[string]any{"work_item_id": work.ID, "change_ids": []any{initial.Changes[0].ID}})
+	save("另一窗口后来登记的草稿")
+	result := docConfirm(t, svc, token, preview)
+	current, err := st.WorkDelivery(work.ID)
+	if err != nil || result["state"] != "success" || len(current.Changes) != 2 || current.Changes[0].Status != deploy.ChangeReady || current.Changes[1].Status != deploy.ChangeDraft {
+		t.Fatal("无关新增应保留为草稿，原范围一次确认就绪", result, err)
 	}
 }
 

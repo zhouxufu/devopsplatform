@@ -210,7 +210,18 @@ func (s *Store) researchSummary(v *DeliveryRun) ResearchTask {
 				if p.State == "conflict" || p.State == "failed" || p.State == "uncertain" || ((p.State == "merging" || p.State == "building") && p.LeaseUntil < time.Now().Unix()) {
 					t.PreparationID = p.ID
 					t.Assignees = []string{v.Owner}
-					t.Kind, t.BlockedReason, t.NextAction = "code-conflict", p.Message, "在当前交付的代码节点解决冲突并推送，再点击“验证合并并继续构建”"
+					t.Kind, t.BlockedReason = "code-conflict", p.Message
+					switch {
+					case p.State == "conflict":
+						t.NextAction = "在当前交付的代码节点解决冲突并推送，再点击“验证合并并继续构建”"
+					case p.State == "failed":
+						t.NextAction = "查看原代码准备回执，核对失败原因"
+						if build := p.failedBuild(); build != nil {
+							t.NextAction = fmt.Sprintf("查看 %s 构建 #%d 的失败日志。原配置重试沿用原提交与构建参数", build.Service, build.RunID)
+						}
+					default:
+						t.NextAction = "先核对原代码准备的执行结果及租约"
+					}
 				}
 			}
 		}

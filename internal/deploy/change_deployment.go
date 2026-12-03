@@ -14,22 +14,28 @@ import (
 // Both entry points bind the user's confirmation to these values. A future
 // artifact is identified by the original preparation's verified build receipt.
 type changeDeploymentGrant struct {
-	Batch                *publicationScope `json:"publication_scope,omitempty"`
-	MarkReadyDraftDigest string            `json:"mark_ready_draft_digest,omitempty"`
-	Title                string            `json:"title"`
-	Request              DeliveryRequest   `json:"request"`
-	SourceBranch         string            `json:"source_branch"`
-	SourceCommit         string            `json:"source_commit"`
-	TargetBranch         string            `json:"target_branch"`
-	TargetCommit         string            `json:"target_commit"`
-	GitIdentity          string            `json:"git_identity"`
-	ScopeDigest          string            `json:"scope_digest"`
-	TemplateDigest       string            `json:"template_digest"`
-	PreparationSteps     []DeliveryNode    `json:"preparation_steps"`
-	Steps                []DeliveryNode    `json:"release_steps"`
+	PrerequisiteReceipts map[int64]prerequisiteReceipt `json:"prerequisite_receipts,omitempty"`
+	ReadyOnConfirm       publicationDrafts             `json:"mark_ready_on_confirm,omitempty"`
+	Batch                *publicationScope             `json:"publication_scope,omitempty"`
+	MarkReadyDraftDigest string                        `json:"mark_ready_draft_digest,omitempty"`
+	Title                string                        `json:"title"`
+	Request              DeliveryRequest               `json:"request"`
+	SourceBranch         string                        `json:"source_branch"`
+	SourceCommit         string                        `json:"source_commit"`
+	TargetBranch         string                        `json:"target_branch"`
+	TargetCommit         string                        `json:"target_commit"`
+	GitIdentity          string                        `json:"git_identity"`
+	ScopeDigest          string                        `json:"scope_digest"`
+	TemplateDigest       string                        `json:"template_digest"`
+	PreparationSteps     []DeliveryNode                `json:"preparation_steps"`
+	Steps                []DeliveryNode                `json:"release_steps"`
 }
 
 func (s *Store) previewServiceDeploymentRequest(r *http.Request, m *ReleaseManager, spec ServiceDeploymentSpec) (*ServiceDeploymentGrant, error) {
+	return s.previewChangeDeployment(r, m, spec, nil)
+}
+
+func (s *Store) previewChangeDeployment(r *http.Request, m *ReleaseManager, spec ServiceDeploymentSpec, retry *DeliveryRun) (*ServiceDeploymentGrant, error) {
 	if spec.Delivery != nil {
 		return s.previewPublicationScope(r, m, spec)
 	}
@@ -117,18 +123,20 @@ func (s *Store) previewServiceDeploymentRequest(r *http.Request, m *ReleaseManag
 		if old == nil || old.Owner != deliveryActor(r) || old.Plan.PreparationRequest == nil || old.Plan.Scope == nil || old.Plan.Scope.Type != "changes" || len(old.Plan.Scope.Changes) != 1 || old.Plan.Scope.Changes[0].ID != c.ID || old.Plan.Environment.Name != spec.Environment || old.Plan.PreparationRequest.TemplateID != ep.WorkflowTemplateID {
 			return nil, fmt.Errorf("原准备单身份、环境或范围不匹配")
 		}
-		if old.Status == "failed" || old.Status == "rejected" || old.Status == "canceled" {
+		if (old.Status == "failed" && (retry == nil || old.ID != retry.ID || old.Revision != retry.Revision)) || old.Status == "rejected" || old.Status == "canceled" {
 			return nil, fmt.Errorf("原准备单已经终止")
 		}
 		req = *old.Plan.PreparationRequest
 	}
 	previewReq := req
+	var readyDigest string
 	if c.Status == ChangeDraft {
 		if old != nil {
 			return nil, fmt.Errorf("变更已回到草稿，请先核对原准备单")
 		}
-		previewReq.readyDraftDigest = digestJSON(c)
-		if _, e = s.maintainChange(c.ID, changeMaintenanceRequest{Action: "ready", Service: c.Service, Digest: previewReq.readyDraftDigest, Reason: spec.Reason}, deliveryActor(r), false); e != nil {
+		readyDigest = digestJSON(c)
+		previewReq.readyDrafts = publicationDrafts{c.ID: {Service: c.Service, Digest: readyDigest}}
+		if _, e = s.maintainChange(c.ID, changeMaintenanceRequest{Action: "ready", Service: c.Service, Digest: readyDigest, Reason: spec.Reason}, deliveryActor(r), false); e != nil {
 			return nil, e
 		}
 	}
@@ -173,11 +181,12 @@ func (s *Store) previewServiceDeploymentRequest(r *http.Request, m *ReleaseManag
 	if e != nil {
 		return nil, e
 	}
-	refs, e := discoverGitBranches(r.Context(), repository, conn)
+	refs, e := discoverSelectedGitBranches(r.Context(), repository, conn, c.Reference, cp.TargetBranch)
 	if e != nil {
 		return nil, e
 	}
-	g := &changeDeploymentGrant{MarkReadyDraftDigest: previewReq.readyDraftDigest, Title: c.Title, Request: req, SourceBranch: c.Reference, TargetBranch: cp.TargetBranch, GitIdentity: preparationGitIdentity(repository, conn), ScopeDigest: researchScopeDigest(prep.Scope), TemplateDigest: digestJSON(draft.Template), PreparationSteps: prep.Nodes, Steps: steps}
+	g := &changeDeploymentGrant{MarkReadyDraftDigest: readyDigest, Title: c.Title, Request: req, SourceBranch: c.Reference, TargetBranch: cp.TargetBranch, GitIdentity: preparationGitIdentity(repository, conn), ScopeDigest: researchScopeDigest(prep.Scope), TemplateDigest: digestJSON(draft.Template), PreparationSteps: prep.Nodes, Steps: steps}
+	g.PrerequisiteReceipts = prep.Scope.PrerequisiteReceipts
 	for _, ref := range refs.Branches {
 		if ref.Name == g.SourceBranch {
 			g.SourceCommit = ref.Commit
@@ -191,6 +200,9 @@ func (s *Store) previewServiceDeploymentRequest(r *http.Request, m *ReleaseManag
 	}
 	if old != nil {
 		for _, st := range old.Steps {
+			if retry != nil && old.ID == retry.ID && old.Revision == retry.Revision && st.Status == "failed" && (st.Kind == "code-prepare" || st.Kind == "code-verify") {
+				continue
+			}
 			if (st.Kind == "code-prepare" || st.Kind == "code-verify") && st.Detail != "" {
 				p := s.CodePreparation(st.Detail)
 				if p == nil || p.State != "preview" || !g.matchesCandidate(p, spec, old.ID) {
@@ -347,11 +359,12 @@ func (s *Store) createChangeDeployment(t *ServiceDeployment) error {
 			return nil
 		}
 	}
+	drafts := t.Grant.Change.ReadyOnConfirm
 	if digest := t.Grant.Change.MarkReadyDraftDigest; digest != "" {
-		_, e = s.maintainChangeTx(tx, spec.ChangeID, changeMaintenanceRequest{Action: "ready", Service: spec.Service, Digest: digest, Reason: spec.Reason}, t.Owner, true)
-		if e != nil {
-			return e
-		}
+		drafts = publicationDrafts{spec.ChangeID: {Service: spec.Service, Digest: digest}}
+	}
+	if err := s.applyPublicationReadiness(tx, drafts, t.Owner, spec.Reason, true); err != nil {
+		return err
 	}
 	t.Revision = 1
 	t.UpdatedAt = time.Now().Unix()
@@ -368,8 +381,7 @@ func (s *Store) createChangeDeployment(t *ServiceDeployment) error {
 func claimPublicationChange(tx *deployTx, key string, t *ServiceDeployment) (*ServiceDeployment, error) {
 	spec := t.Grant.Spec
 	var e error
-	var previous string
-	err := tx.QueryRow(`SELECT value FROM deploy_meta WHERE key=?`, key).Scan(&previous)
+	previous, err := publicationClaimOwner(tx, key)
 	switch {
 	case err == nil:
 		var raw string
@@ -429,7 +441,10 @@ func claimPublicationChange(tx *deployTx, key string, t *ServiceDeployment) (*Se
 
 func (s *Store) advanceChangeDeployment(mux *http.ServeMux, r *http.Request, t *ServiceDeployment, pr *PipelineRunner, m *ReleaseManager) error {
 	if t.State != "running" {
-		return nil
+		if !t.stoppedForBuild() || !s.canFollowBuildRetry(t, s.CodePreparation(t.CodeID)) {
+			return nil
+		}
+		t.State, t.Stage = "running", "building"
 	}
 	now := time.Now().Unix()
 	if t.LeaseUntil > now {
@@ -574,6 +589,14 @@ func (s *Store) advanceChangeDeployment(mux *http.ServeMux, r *http.Request, t *
 			case "conflict":
 				return report("running", "waiting_conflict", "请由 Agent 解决冲突；审核后通过原代码任务恢复："+p.ID)
 			case "ready":
+			case "failed":
+				if build := p.failedBuild(); build != nil {
+					if run := s.preparationBuildAttempt(p, build); run != nil && run.Status == "failed" && run.ArtifactID == 0 {
+						t.RunID = run.ID
+						return report("blocked", "waiting_build_retry", run.buildFailureMessage())
+					}
+				}
+				fallthrough
 			default:
 				return block(fmt.Errorf("代码准备 %s：%s", p.State, p.Message))
 			}

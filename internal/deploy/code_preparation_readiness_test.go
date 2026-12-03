@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -79,5 +81,57 @@ func TestDraftCodePreparationExplainsRepairWithoutChangingReadiness(t *testing.T
 	var count int
 	if err := st.db.QueryRow(`SELECT COUNT(*) FROM deploy_meta WHERE key LIKE 'code_preparation:%'`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("draft created an executable preparation", count, err)
+	}
+}
+
+func TestCodePreparationMergePreviewFreezesRefsWithoutClone(t *testing.T) {
+	st, _, req := deliveryFixture(t)
+	service := st.GetService("orders")
+	service.GitURL = "https://example.test/orders.git"
+	if err := st.UpsertService(*service); err != nil {
+		t.Fatal(err)
+	}
+	tpl := &DeliveryTemplate{Name: "Code release", Mode: "version", Owner: "alice", Nodes: []DeliveryNode{{ID: "deploy", Kind: "deploy", Name: "Deploy"}}}
+	if err := st.SaveDeliveryTemplate(tpl); err != nil {
+		t.Fatal(err)
+	}
+	change := &Change{Kind: "code", Title: "Owner recommendation", Service: "orders", Reference: "feature/nickname", Owner: "alice"}
+	if err := st.CreateChange(change); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetChangeReady(change.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	base, source := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	bin := t.TempDir()
+	git := fmt.Sprintf(`#!/bin/sh
+for arg in "$@"; do
+	case "$arg" in
+		clone) exit 1 ;;
+		ls-remote) printf '%%s\trefs/heads/dev\n%%s\trefs/heads/feature/nickname\n' '%s' '%s'; exit 0 ;;
+	esac
+done
+exit 1
+`, base, source)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(git), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	req.TemplateID = tpl.ID
+	req.SourceType = "changes"
+	req.SourceChangeIDs = []int64{change.ID}
+	req.Artifacts = nil
+	req.ArtifactSources = map[string]string{"orders": "build"}
+	req.CodeModes = map[string]string{"orders": "merge"}
+	p, err := st.resolveCodePreparation(context.Background(), CodePreparationRequest{
+		Delivery: req,
+		Policies: map[string]CodePolicy{"orders": {Mode: "integration", TargetBranch: "dev"}},
+	}, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := p.Repositories[0]
+	if repo.BaseCommit != base || repo.TargetCommit != base || len(repo.Sources) != 1 || repo.Sources[0].Commit != source {
+		t.Fatalf("unexpected frozen refs: %+v", repo)
 	}
 }

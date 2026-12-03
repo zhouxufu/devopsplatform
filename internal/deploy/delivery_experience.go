@@ -205,11 +205,12 @@ func (s *Store) SaveVersionArtifacts(id int64, bindings []VersionArtifactBinding
 }
 
 type DeliveryRunSummary struct {
-	Preparation   bool   `json:"preparation"`
-	CurrentKind   string `json:"current_kind,omitempty"`
-	NextAction    string `json:"next_action,omitempty"`
-	BlockedReason string `json:"blocked_reason,omitempty"`
-	UpdatedAt     int64  `json:"updated_at"`
+	Record        deliveryRecord `json:"record"`
+	Preparation   bool           `json:"preparation"`
+	CurrentKind   string         `json:"current_kind,omitempty"`
+	NextAction    string         `json:"next_action,omitempty"`
+	BlockedReason string         `json:"blocked_reason,omitempty"`
+	UpdatedAt     int64          `json:"updated_at"`
 
 	ScopeSummary    string `json:"scope_summary,omitempty"`
 	SourceType      string `json:"source_type,omitempty"`
@@ -251,7 +252,7 @@ func (s *Store) deliveryRunPage(q, status, environment, version, owner string, s
 		}
 		return "json_extract(plan,'" + p + "')"
 	}
-	where, args := []string{"1=1"}, []any{}
+	where, args := []string{latestDeliveryRecordClause(s.Driver())}, []any{}
 	for _, f := range [][2]string{{"owner", owner}, {field("$.environment.name"), environment}} {
 		if f[1] != "" {
 			where = append(where, f[0]+"=?")
@@ -282,16 +283,17 @@ func (s *Store) deliveryRunPage(q, status, environment, version, owner string, s
 	}
 	switch status {
 	case "my_reviews":
-		where = append(where, "status='pending_approval'")
+		where = append(where, "(status='pending_approval' OR (status='success' AND "+field("$.preparation_request")+" IS NOT NULL))")
 	case "in_progress":
-		where = append(where, "status IN ('pending_approval','waiting_confirmation','approved','running','blocked','paused','waiting_manual','waiting_next_batch')")
+		where = append(where, "(status IN ('pending_approval','waiting_confirmation','approved','running','blocked','paused','waiting_manual','waiting_next_batch') OR (status='success' AND "+field("$.preparation_request")+" IS NOT NULL))")
 	case "":
 	default:
-		where = append(where, "(status=? OR status IN ('running','blocked'))")
+		where = append(where, "(status=? OR status IN ('running','blocked') OR (status='success' AND "+field("$.preparation_request")+" IS NOT NULL))")
 		args = append(args, status)
 	}
 	clause := strings.Join(where, " AND ")
-	project := func(r *DeliveryRun, t ResearchTask) DeliveryRunSummary {
+	var coordinators map[int64]preparationCoordinator
+	project := func(r *DeliveryRun, t ResearchTask) (DeliveryRunSummary, error) {
 		v := DeliveryRunSummary{ID: r.ID, TemplateID: r.Plan.Template.ID, Name: r.Plan.Template.Name, Environment: r.Plan.Environment.Name, EnvironmentName: r.Plan.Environment.DisplayName, Owner: r.Owner, Approver: r.Approver, Status: r.Status, CreatedAt: r.CreatedAt, Applications: len(r.Plan.Services), TotalSteps: len(r.Steps), Preparation: r.Plan.PreparationRequest != nil, NextAction: t.NextAction, BlockedReason: t.BlockedReason, UpdatedAt: t.UpdatedAt}
 		if r.Plan.Scope != nil {
 			v.SourceType = r.Plan.Scope.Type
@@ -323,7 +325,19 @@ func (s *Store) deliveryRunPage(q, status, environment, version, owner string, s
 				v.CurrentKind = step.Kind
 			}
 		}
-		return v
+		v.Record = recordForRun(r, t)
+		if v.Preparation && r.Status == "success" {
+			if coordinators == nil {
+				var err error
+				coordinators, err = s.preparationCoordinators()
+				if err != nil {
+					return v, err
+				}
+			}
+			v.Record.applyCoordinator(coordinators)
+		}
+		v.Status, v.NextAction = v.Record.Status, v.Record.NextAction
+		return v, nil
 	}
 	readBatch := func(query string, params []any) ([]*DeliveryRun, error) {
 		rows, err := s.db.Query(query, params...)
@@ -352,7 +366,11 @@ func (s *Store) deliveryRunPage(q, status, environment, version, owner string, s
 			return out, err
 		}
 		for _, r := range rows {
-			out.Items = append(out.Items, project(r, s.researchSummary(r)))
+			item, err := project(r, s.researchSummary(r))
+			if err != nil {
+				return out, err
+			}
+			out.Items = append(out.Items, item)
 		}
 		return out, nil
 	}
@@ -372,7 +390,10 @@ func (s *Store) deliveryRunPage(q, status, environment, version, owner string, s
 		}
 		for _, r := range rows {
 			task := s.researchSummary(r)
-			v := project(r, task)
+			v, err := project(r, task)
+			if err != nil {
+				return out, err
+			}
 			switch status {
 			case "my_reviews":
 				if actor == "" || actor == v.Owner || v.Status != "pending_approval" || task.Kind != "approval" || !slices.Contains(task.Assignees, actor) {
@@ -382,7 +403,9 @@ func (s *Store) deliveryRunPage(q, status, environment, version, owner string, s
 				switch v.Status {
 				case "pending_approval", "waiting_confirmation", "approved", "running", "blocked", "paused", "waiting_manual", "waiting_next_batch":
 				default:
-					continue
+					if !v.Record.Continue {
+						continue
+					}
 				}
 			default:
 				if v.Status != status {

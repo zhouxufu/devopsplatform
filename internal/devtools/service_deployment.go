@@ -11,12 +11,12 @@ import (
 func serviceDeploymentTools() []Tool {
 	str := func(d string) any { return map[string]any{"type": "string", "minLength": 1, "description": d} }
 	props := map[string]any{"service": str("应用稳定标识"), "environment": str("明确开发/测试环境"), "mode": map[string]any{"type": "string", "enum": []string{"auto", "build", "artifact", "change"}}, "branch": str("build 可选分支；默认环境公共目标分支。需求源合并使用已有工作项跟进任务"), "artifact_id": map[string]any{"type": "integer", "minimum": 1}, "reason": str("本次部署目的")}
-	props["change_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "独立代码变更 ID；使用 change 模式，平台从变更解析功能分支"}
+	props["change_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "本次要部署的代码变更编号。平台核对目标环境已发布的跨应用前置代码，命中时由 prerequisite_receipts 返回原回执，只执行本项。"}
 	props["preparation_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "已有准备单时传原编号，接续该单"}
 	return []Tool{
-		{Name: "deploy_service", Title: "一次确认部署服务", Description: "适用于仅部署一个服务制品、分支或单条独立代码变更。多项变更（含同应用的代码与 Nacos）使用 preview_delivery 保留整批编号；reason 仅为说明。省略 mode 时按变更编号、制品编号或分支自动选择。展示应用、环境、冻结提交/制品及目标后，只确认一次 confirm_platform_action；后台自动构建、发布并核对原结果。单个已关联需求或 Bug 的代码变更也可按 change_id 一次确认合并、构建和部署。需求/Bug已有 work_loop 授权时继续原任务。仅非受保护开发/测试，范围变化停止；独立代码变更走 mode=change + change_id，本人独立草稿在同一次确认中校验就绪、合入公共分支、构建并仅发布本次制品，无需工作项编号或网页登录；已有准备单附 preparation_id。不得拆成逐步确认。", Scope: "delivery:execute", InputSchema: objectSchema(props, "service", "environment"), Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false}},
-		{Name: "get_service_deployment", Title: "查询原服务部署任务", Description: "只读查询原任务的阶段、编号和阻塞原因。发布失败时用 release_id 调用 get_release_diagnostics；构建失败时用 run_id 调用 get_build_log。", Scope: "delivery:read", InputSchema: objectSchema(map[string]any{"task_id": str("原任务ID"), "service": str("按变更找回时的应用"), "environment": str("按变更找回时的环境"), "change_id": map[string]any{"type": "integer", "minimum": 1}}), Annotations: readonly("查询原服务部署任务")},
-		{Name: "advance_service_deployment", Title: "继续已授权服务部署", Description: "在原任务冻结授权内推进或核对，不重新询问用户确认；后台通常自动调用。范围变化/授权失效停止，不重放未知执行。", Scope: "delivery:execute", InputSchema: objectSchema(map[string]any{"task_id": str("原任务ID"), "revision": map[string]any{"type": "integer", "minimum": 1}}, "task_id", "revision"), Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false}},
+		{Name: "deploy_service", Title: "部署指定服务", Description: "一个服务制品、分支或单条代码变更的完整发布。多项用 publish_delivery 保留整批编号。按原发布指令核对应用、非受保护开发/测试环境、冻结提交或制品与部署目标；匹配 release_instruction_scope 后调用 confirm_platform_action，直接跟踪原任务，无需再次询问。独立代码草稿可按 change_id 随发布就绪。已有工作项授权继续 work_loop。重试先按 task_id 或 change_id 查原任务及 next_action。", Scope: "delivery:execute", InputSchema: objectSchema(props, "service", "environment"), Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false}},
+		{Name: "get_service_deployment", Title: "查询原服务部署任务", Description: "按任务或变更编号读取原发布回执。失败时直接调用 diagnostics 指向的只读工具，按原构建日志或目标实例回执说明具体原因。原准备单读取 Git 分支失败时可对比当前基线。", Scope: "delivery:read", InputSchema: objectSchema(map[string]any{"task_id": str("原任务ID"), "service": str("按变更找回时的应用"), "environment": str("按变更找回时的环境"), "change_id": map[string]any{"type": "integer", "minimum": 1}, "preview_preparation_retry": map[string]any{"type": "boolean", "description": "只读对比原准备单和当前分支，不恢复任务"}}), Annotations: readonly("查询原服务部署任务")},
+		{Name: "advance_service_deployment", Title: "继续已授权服务部署", Description: "按原冻结授权推进。只读分支准备失败时使用原任务的 retry_preparation_digest，目标提交变化时核对差异。失败构建在原代码任务重试后，若用户已要求发布且原任务返回 can_continue_after_build_retry，按 next_action 继续原发布。仅要求构建时止于构建回执。未知写入先核对回执。", Scope: "delivery:execute", InputSchema: objectSchema(map[string]any{"task_id": str("原任务ID"), "revision": map[string]any{"type": "integer", "minimum": 1}, "retry_preparation_digest": str("原任务返回的可恢复发布摘要，仅用于明确重试")}, "task_id", "revision"), Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false}},
 	}
 }
 func serviceDeploymentAccess(t *AccessToken, spec map[string]any, write bool) error {
@@ -61,10 +61,17 @@ func deploymentGrantAccess(t *AccessToken, grant map[string]any) error {
 	if err := checkPublicationApps(t, grant); err != nil {
 		return err
 	}
-	if stringArg(mapValue(grant["change"]), "mark_ready_draft_digest") != "" && !t.HasScope("changes:write") {
-		return fmt.Errorf("独立草稿就绪需要 changes:write 权限")
+	if err := publicationReadinessAccess(t, mapValue(grant["change"])); err != nil {
+		return err
 	}
 	return serviceDeploymentAccess(t, mapValue(grant["spec"]), true)
+}
+
+func publicationReadinessAccess(t *AccessToken, plan map[string]any) error {
+	if (stringArg(plan, "mark_ready_draft_digest") != "" || len(mapValue(plan["mark_ready_on_confirm"])) > 0) && !t.HasScope("changes:write") {
+		return fmt.Errorf("发布时校验并就绪本人草稿需要 changes:write 权限")
+	}
+	return nil
 }
 func (s *ToolService) prepareServiceDeployment(ctx context.Context, t *AccessToken, args map[string]any, a *PlatformAction) error {
 	if e := serviceDeploymentAccess(t, args, true); e != nil {
@@ -79,7 +86,13 @@ func (s *ToolService) prepareServiceDeployment(ctx context.Context, t *AccessTok
 	if err := deploymentGrantAccess(t, grant); err != nil {
 		return err
 	}
-	if stringArg(spec, "service") != stringArg(args, "service") || stringArg(spec, "environment") != stringArg(args, "environment") || stringArg(grant, "digest") == "" {
+	serviceMatches := stringArg(spec, "service") == stringArg(args, "service")
+	if !serviceMatches && stringArg(grant, "original_task_id") != "" && stringArg(args, "service") == "" {
+		req := mapValue(args["delivery"])
+		ids, _ := req["source_change_ids"].([]any)
+		serviceMatches = stringArg(req, "source_type") == "changes" && len(ids) == 1 && fmt.Sprint(ids[0]) == fmt.Sprint(spec["change_id"])
+	}
+	if !serviceMatches || stringArg(spec, "environment") != stringArg(args, "environment") || stringArg(grant, "digest") == "" {
 		return fmt.Errorf("预览目标身份或摘要不完整")
 	}
 	a.Path = "/api/service-deployments"
@@ -108,45 +121,96 @@ func (s *ToolService) findChangeDeployment(ctx context.Context, t *AccessToken, 
 	if err = checkPublicationApps(t, mapValue(task["grant"])); err != nil {
 		return nil, err
 	}
-	return task, nil
+	return withPreparationRetry(task), nil
+}
+
+func withPreparationRetry(task map[string]any) map[string]any {
+	if digest := stringArg(task, "retry_preparation_digest"); digest != "" {
+		task["next_action"] = map[string]any{"tool": "advance_service_deployment", "requires": "explicit_retry_instruction", "arguments": map[string]any{"task_id": task["id"], "revision": task["revision"], "retry_preparation_digest": digest}}
+	}
+	return task
 }
 func (s *ToolService) callServiceDeployment(ctx context.Context, t *AccessToken, name string, args map[string]any) (any, error) {
 	id := stringArg(args, "task_id")
+	var task map[string]any
 	if id == "" && name == "get_service_deployment" {
-		return s.findChangeDeployment(ctx, t, args)
+		var err error
+		task, err = s.findChangeDeployment(ctx, t, args)
+		if err != nil || len(task) == 0 {
+			return task, err
+		}
+		id = stringArg(task, "id")
+	} else {
+		if !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`).MatchString(id) {
+			return nil, fmt.Errorf("任务ID无效")
+		}
+		value, err := s.platformRequest(ctx, t, "GET", "/api/service-deployments/"+id, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		task = mapValue(value)
 	}
-	if !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`).MatchString(id) {
-		return nil, fmt.Errorf("任务ID无效")
-	}
-	v, e := s.platformRequest(ctx, t, "GET", "/api/service-deployments/"+id, nil, nil)
-	if e != nil {
-		return nil, e
-	}
-	task := mapValue(v)
 	spec := mapValue(mapValue(task["grant"])["spec"])
 	if stringArg(task, "owner") != t.Owner {
 		return nil, fmt.Errorf("仅原授权人可查看任务")
 	}
-	if e = serviceDeploymentAccess(t, spec, name != "get_service_deployment"); e != nil {
-		return nil, e
+	if err := serviceDeploymentAccess(t, spec, name != "get_service_deployment"); err != nil {
+		return nil, err
 	}
 	if err := checkPublicationApps(t, mapValue(task["grant"])); err != nil {
 		return nil, err
 	}
 	if name == "get_service_deployment" {
+		if args["preview_preparation_retry"] == true && task["retry_preparation_digest"] != nil {
+			review, err := s.preparationRetryReview(ctx, t, task, map[string]any{"revision": task["revision"], "retry_preparation_digest": task["retry_preparation_digest"]})
+			if err != nil {
+				return nil, err
+			}
+			task["preparation_retry_preview"] = review
+		}
 		if stringArg(task, "stage") == "waiting_conflict" && stringArg(task, "code_id") != "" {
 			task["next_action"] = map[string]any{"tool": "get_code_conflict", "arguments": map[string]any{"publication_task_id": id, "preparation_id": task["code_id"], "environment": spec["environment"]}}
+		}
+		if task["can_continue_after_build_retry"] == true {
+			if t.HasScope("delivery:execute") {
+				task["next_action"] = map[string]any{"tool": "advance_service_deployment", "requires": "existing_delivery_instruction", "arguments": map[string]any{"task_id": id, "revision": task["revision"]}}
+			}
+			return task, nil
 		}
 		state := stringArg(task, "state")
 		if state == "failed" || state == "blocked" || state == "needs_review" || state == "rollback-failed" {
 			service := stringArg(spec, "service")
-			if releaseID := intArg(task, "release_id", 0); releaseID > 0 && t.HasScope("releases:read") {
+			if failedService := stringArg(task, "failed_build_service"); failedService != "" {
+				if err := t.Allows(failedService, stringArg(spec, "environment")); err != nil {
+					return nil, err
+				}
+				service = failedService
+			}
+			releaseID, runID := intArg(task, "release_id", 0), intArg(task, "run_id", 0)
+			deliveryID := intArg(task, "delivery_id", 0)
+			switch {
+			case service == "" && deliveryID > 0:
+				task["diagnostics"] = map[string]any{"tool": "get_delivery_run", "arguments": map[string]any{"run_id": deliveryID, "environment": spec["environment"]}}
+			case service == "" && stringArg(task, "code_id") != "" && t.HasScope("builds:read"):
+				task["diagnostics"] = map[string]any{"tool": "get_code_preparation", "arguments": map[string]any{"preparation_id": task["code_id"]}}
+			case service != "" && releaseID > 0 && t.HasScope("releases:read"):
 				task["diagnostics"] = map[string]any{"tool": "get_release_diagnostics", "arguments": map[string]any{"service": service, "environment": stringArg(spec, "environment"), "release_id": releaseID}}
-			} else if runID := intArg(task, "run_id", 0); runID > 0 && releaseID == 0 && t.HasScope("builds:read") {
+			case service != "" && runID > 0 && releaseID == 0 && t.HasScope("builds:read"):
 				task["diagnostics"] = map[string]any{"tool": "get_build_log", "arguments": map[string]any{"service": service, "build_id": runID}}
 			}
 		}
-		return v, nil
+		return withPreparationRetry(task), nil
 	}
-	return s.platformRequest(ctx, t, "POST", "/api/service-deployments/"+id+"/advance", nil, map[string]any{"revision": args["revision"]})
+	body := map[string]any{"revision": args["revision"]}
+	if digest := stringArg(args, "retry_preparation_digest"); digest != "" {
+		body["retry_preparation_digest"] = digest
+		review, err := s.preparationRetryReview(ctx, t, task, body)
+		if err != nil {
+			return nil, err
+		}
+		if review["previous_target_commit"] != review["target_commit"] {
+			return s.previewPreparationRetry(t, review)
+		}
+	}
+	return s.platformRequest(ctx, t, "POST", "/api/service-deployments/"+id+"/advance", nil, body)
 }

@@ -14,6 +14,7 @@ import (
 // Persist before sending any write. An interrupted/uncertain request is never
 // automatically replayed, even across a process restart or concurrent calls.
 type PlatformAction struct {
+	ConsentSource      string         `json:"consent_source,omitempty"`
 	TestingScenario    bool           `json:"testing_scenario,omitempty"`
 	TestingServices    []string       `json:"testing_services,omitempty"`
 	Preview            map[string]any `json:"preview,omitempty"`
@@ -398,37 +399,84 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 			return nil, e
 		}
 	}
-	if e := s.actions.addAction(a); e != nil {
+	stored, e := s.actions.storeAction(a)
+	if e != nil {
 		return nil, e
+	}
+	a = stored
+	if a.State != "preview" {
+		return s.actions.actionStatus(t, a.ID)
+	}
+	if a.Preview["difference"] != nil {
+		return publicationConfirmation(a), nil
 	}
 	service := a.Query.Get("service")
 	if name == "report_changes" {
 		service = stringArg(a.Preview, "service")
 	}
-	return map[string]any{"confirmation_id": a.ID, "tool": name, "state": "preview", "expires_at": a.ExpiresAt, "actor": a.Owner, "request": a.Body, "preview": a.Preview, "service": service, "environment": a.Query.Get("environment"), "warning": "尚未执行。请向用户展示此操作与目标，明确同意后调用 confirm_platform_action；不自动重放未知结果。"}, nil
+	result := map[string]any{"confirmation_id": a.ID, "tool": name, "state": "preview", "expires_at": a.ExpiresAt, "actor": a.Owner, "request": a.Body, "preview": a.Preview, "service": service, "environment": a.Query.Get("environment"), "warning": "尚未执行。请向用户展示此操作与目标，明确同意后调用 confirm_platform_action；不自动重放未知结果。"}
+	if scope := releaseInstructionScope(a); scope != nil {
+		result["release_instruction_scope"] = scope
+		result["warning"] = "核对此预览与用户明确的本次发布指令。范围、环境、资源写入与顺序均获授权时，携带匹配的 release_instruction 调用 confirm_platform_action，无需再询问。仅登记、预览或有差异时不得沿用。"
+	}
+	return result, nil
 }
 func (s *TokenStore) addAction(a PlatformAction) error {
+	_, err := s.storeAction(a)
+	return err
+}
+func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 	a.Body = mapValue(cloneJSON(a.Body))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows := []PlatformAction{}
 	for _, old := range s.data.Actions {
 		if old.ExpiresAt > time.Now().Unix() || old.State == "executing" {
+			if a.Tool == "advance_service_deployment" && old.Tool == a.Tool && old.State != "superseded" && old.State != "stale" && old.Owner == a.Owner && old.TokenID == a.TokenID && old.Path == a.Path && old.Baseline == a.Baseline {
+				return old, nil
+			}
+			if (a.Tool == "publish_delivery" || a.Tool == "deploy_service") && (old.State == "preview" || old.State == "executing" || old.State == "uncertain") && old.Tool == a.Tool && old.Path == a.Path && old.TokenID == a.TokenID && old.Owner == a.Owner && old.Baseline == a.Baseline && old.Query.Encode() == a.Query.Encode() && (a.Path == "/api/service-deployments" || publicationSnapshot(a)["execution_digest"] != nil) {
+				return old, nil
+			}
 			rows = append(rows, old)
 		}
 	}
 	if len(rows) >= 100 {
-		return fmt.Errorf("待确认操作过多，请先处理已有操作")
+		return a, fmt.Errorf("待确认操作过多，请先处理已有操作")
 	}
+	original := s.data.Actions
 	s.data.Actions = append(rows, a)
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.data.Actions = original
+		return a, err
+	}
+	return a, nil
 }
 func (s *TokenStore) actionStatus(t *AccessToken, id string) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.data.Actions {
 		if a.ID == id && a.TokenID == t.ID && a.Owner == t.Owner {
-			return map[string]any{"confirmation_id": a.ID, "tool": a.Tool, "state": a.State, "expires_at": a.ExpiresAt, "result": a.Result, "error": a.Error, "reason": a.ConfirmationReason, "message": "executing / uncertain 表示须先核对平台记录，不得重新发送写入；Bug 操作可使用同 ID 查询来源回写记录。"}, nil
+			if a.State == "superseded" {
+				for _, replacement := range s.data.Actions {
+					if replacement.ID == stringArg(mapValue(a.Result), "confirmation_id") && replacement.Owner == a.Owner && replacement.TokenID == a.TokenID && replacement.State == "preview" {
+						return map[string]any{"confirmation_id": a.ID, "state": a.State, "result": publicationConfirmation(replacement)}, nil
+					}
+				}
+			}
+			receipt := map[string]any{"confirmation_id": a.ID, "tool": a.Tool, "state": a.State, "expires_at": a.ExpiresAt, "result": a.Result, "error": a.Error, "reason": a.ConfirmationReason, "consent_source": a.ConsentSource, "message": "executing / uncertain 表示须先核对平台记录，不得重新发送写入；Bug 操作可使用同 ID 查询来源回写记录。"}
+			if a.State == "uncertain" && a.Path == "/api/service-deployments" && strings.Contains(a.Error, "不能另起流程") {
+				review := publicationReviewRows(publicationActionReview(a))
+				if len(review) == 1 {
+					for changeID, change := range review {
+						if changeID > 0 && stringArg(change, "service") != "" {
+							receipt["next_action"] = map[string]any{"tool": "get_service_deployment", "arguments": map[string]any{"change_id": changeID, "service": change["service"], "environment": a.Query.Get("environment"), "preview_preparation_retry": true}}
+							receipt["message"] = "原准备单占用此变更。请按此入口只读核对原任务、失败回执和最新基线；用户已同意同一差异时从原单接续。"
+						}
+					}
+				}
+			}
+			return receipt, nil
 		}
 	}
 	return nil, fmt.Errorf("本令牌没有此操作")
@@ -447,6 +495,10 @@ func (s *TokenStore) confirmationEnvironment(t *AccessToken, id string) (string,
 }
 
 func (s *TokenStore) claimAction(t *AccessToken, id string, reason ...string) (PlatformAction, bool, error) {
+	return s.claimAuthorizedAction(t, id, nil, reason...)
+}
+
+func (s *TokenStore) claimAuthorizedAction(t *AccessToken, id string, instruction any, reason ...string) (PlatformAction, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.data.Actions {
@@ -463,12 +515,19 @@ func (s *TokenStore) claimAction(t *AccessToken, id string, reason ...string) (P
 		if a.ExpiresAt <= time.Now().Unix() {
 			return *a, false, fmt.Errorf("确认已过期，请重新预览")
 		}
+		if instruction != nil {
+			if err := validateReleaseInstruction(*a, instruction); err != nil {
+				return *a, false, err
+			}
+			a.ConsentSource = "explicit_release_instruction"
+		}
 		a.State = "executing"
 		if len(reason) > 0 {
 			a.ConfirmationReason = truncate(scrubString(reason[0]), 2000)
 		}
 		if e := s.saveLocked(); e != nil {
 			a.State = "preview"
+			a.ConsentSource, a.ConfirmationReason = "", ""
 			return *a, false, e
 		}
 		return *a, true, nil
@@ -491,7 +550,7 @@ func (s *TokenStore) finishAction(id, state string, result any, err error) error
 	}
 	return fmt.Errorf("操作不存在")
 }
-func (s *ToolService) checkReasonMayBeOmitted(ctx context.Context, t *AccessToken, env string) error {
+func (s *ToolService) checkConfirmationEnvironment(ctx context.Context, t *AccessToken, env string, releaseInstruction bool) error {
 	value, err := s.platformRequest(ctx, t, "GET", "/api/environments", nil, nil)
 	if err != nil {
 		return err
@@ -500,6 +559,9 @@ func (s *ToolService) checkReasonMayBeOmitted(ctx context.Context, t *AccessToke
 	for _, v := range rows {
 		row := mapValue(v)
 		if stringArg(row, "name") == env && row["protected"] == false {
+			if releaseInstruction && row["purpose"] != "development" && row["purpose"] != "test" {
+				return fmt.Errorf("原发布指令仅适用于明确的非受保护开发/测试环境")
+			}
 			return nil
 		}
 	}
@@ -513,7 +575,8 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 		return nil, fmt.Errorf("请明确确认这份操作预览")
 	}
 	id := stringArg(args, "confirmation_id")
-	if stringArg(args, "reason") == "" {
+	instruction := args["release_instruction"]
+	if stringArg(args, "reason") == "" || instruction != nil {
 		env, protected, err := s.actions.confirmationEnvironment(t, id)
 		if err != nil {
 			return nil, err
@@ -522,12 +585,12 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 			return nil, fmt.Errorf("受保护环境须填写操作原因")
 		}
 		if env != "" {
-			if err := s.checkReasonMayBeOmitted(ctx, t, env); err != nil {
+			if err := s.checkConfirmationEnvironment(ctx, t, env, instruction != nil); err != nil {
 				return nil, err
 			}
 		}
 	}
-	a, claimed, e := s.actions.claimAction(t, id, stringArg(args, "reason"))
+	a, claimed, e := s.actions.claimAuthorizedAction(t, id, args["release_instruction"], stringArg(args, "reason"))
 	if e != nil {
 		return nil, e
 	}
@@ -590,6 +653,8 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 		var accessErr error
 		if a.Tool == "resume_code_preparation" {
 			accessErr = s.publicationRecoveryAccess(ctx, t, stringArg(a.Preview, "publication_task_id"), stringArg(mapValue(a.Preview["code_preparation"]), "id"), a.Query.Get("environment"))
+		} else if a.Tool == "advance_service_deployment" {
+			accessErr = s.unprotectedDeliveryEnvironment(ctx, t, a.Query.Get("environment"))
 		} else {
 			accessErr = s.deliveryEnvironment(ctx, t, a.Query.Get("environment"))
 		}
@@ -653,7 +718,31 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 			}
 		}
 	}
-	baseline, e := s.actionBaseline(ctx, t, &a)
+	baseline := a.Baseline
+	if a.Tool == "advance_service_deployment" {
+		var result any
+		var handled bool
+		result, handled, e = s.refreshPreparationRetry(ctx, t, a)
+		if handled {
+			return result, e
+		}
+	} else if a.Tool == "mark_independent_changes_ready" || a.Tool == "mark_work_item_changes_ready" {
+		var result any
+		var handled bool
+		result, handled, e = s.refreshReadiness(ctx, t, &a)
+		if handled {
+			return result, e
+		}
+	} else if a.Tool == "deploy_service" || a.Tool == "publish_delivery" && (a.Path == "/api/service-deployments" || publicationSnapshot(a)["execution_digest"] != nil) {
+		var result any
+		var handled bool
+		result, handled, e = s.refreshPublication(ctx, t, &a)
+		if handled {
+			return result, e
+		}
+	} else {
+		baseline, e = s.actionBaseline(ctx, t, &a)
+	}
 	if e != nil || baseline != a.Baseline {
 		if e == nil {
 			e = fmt.Errorf("目标状态或配置已变化，请重新预览")

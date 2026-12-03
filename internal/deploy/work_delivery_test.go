@@ -104,3 +104,43 @@ func TestWorkDeliveryNacosAndAPI(t *testing.T) {
 		t.Fatal("duplicate config key accepted")
 	}
 }
+
+func TestReadyDigestsCheckOnlySelectedChangesInTransaction(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	item := &WorkItem{Title: "逐项就绪"}
+	if err := store.CreateWorkItem(item); err != nil {
+		t.Fatal(err)
+	}
+	work, err := store.WorkDelivery(item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveWorkDelivery(item.ID, &WorkDeliverySave{Digest: work.Digest, Changes: []Change{
+		{Kind: "manual", Title: "A", Reference: "核对 A"}, {Kind: "manual", Title: "B", Reference: "核对 B"},
+	}}, "alice", false); err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.WorkDelivery(item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := before.Changes[0], before.Changes[1]
+	digests := map[int64]string{first.ID: digestJSON(first), second.ID: digestJSON(second)}
+	second.Reference = "新的核对说明"
+	if err := store.SaveWorkDelivery(item.ID, &WorkDeliverySave{Digest: before.Digest, Changes: []Change{second}}, "alice", false); err != nil {
+		t.Fatal(err)
+	}
+	ready := WorkDeliverySave{Digest: before.Digest, ReadyDigests: digests, MarkReady: true, Changes: before.Changes}
+	if err := store.SaveWorkDelivery(item.ID, &ready, "alice", false); err == nil || store.GetChange(first.ID).Status != ChangeDraft {
+		t.Fatal("选中项变化应原子拒绝整笔提交")
+	}
+	ready.Changes = []Change{first}
+	delete(digests, second.ID)
+	if err := store.SaveWorkDelivery(item.ID, &ready, "alice", false); err != nil || store.GetChange(second.ID).Status != ChangeDraft {
+		t.Fatal("未选中的草稿不应阻止就绪或被连带修改", err)
+	}
+}

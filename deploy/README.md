@@ -4,6 +4,12 @@
 
 插件当前安装与开发方式见 [插件协议 v1](PLUGIN-PROTOCOL.md)；后续逐步统一插件机制的规划见 [Future：全局插件协议与渐进演进](FUTURE-PLUGIN-ARCHITECTURE.md)。Future 是设计草案，尚未实现。
 
+## 平台测试环境
+
+用 `./scripts/release-linux.sh amd64 0.9.26-test` 从远端 `origin/main` 创建独立检出。命令运行前端测试、生产构建和 Go 竞态回归，输出的包名带上实际提交号。设置已有的 `SKIP_WEB_BUILD=1` 可复用该提交内已经验证的前端资源。`DEVOPS_TEST_PREREQUISITE_MYSQL_DSN` 可指向一次性空库以运行 MySQL 的跨应用发布回归。
+
+测试包将主干历史的提交号和源码树分别写入 `support/MAIN-COMMITS`、`support/MAIN-TREES`，两者都纳入校验清单。`devopsplatformctl version source` 可查看正在使用的完整提交号。`upgrade` 和 `apply` 在停服前核对新包是否包含当前提交。从版本号带十二位摘要的旧测试包首次升级时，平台会用该摘要查找主干历史中的提交或源码树。匹配失败时保留运行中的版本，并在回执中给出缺少的基线。主动回退使用 `devopsplatformctl rollback`。
+
 ## 最简生产部署
 
 本机只需要执行一次发布脚本。第二个参数是版本号；省略时使用 UTC 时间戳，因此每次升级天然生成不同版本：

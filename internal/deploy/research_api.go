@@ -518,6 +518,10 @@ func registerResearchRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, ma
 			deliveryWriteError(w, 404, "流程不存在")
 			return
 		}
+		if err := s.readDeliveryRecord(v); err != nil {
+			deliveryWriteError(w, 500, err)
+			return
+		}
 		deliveryJSON(w, v)
 	})
 	mux.HandleFunc("POST /api/delivery/preparations/runs/{id}/advance", func(w http.ResponseWriter, r *http.Request) {

@@ -418,6 +418,35 @@ verify_release() {
   [ -x "$source/bin/devopsplatform" ] && [ -x "$source/bin/victoria-logs-prod" ] || die "发布包二进制不可执行"
   if command -v sha256sum >/dev/null 2>&1; then (cd "$source" && sha256sum -c SHA256SUMS); else (cd "$source" && shasum -a 256 -c SHA256SUMS); fi
 }
+check_main_upgrade() {
+  local source=$1 version=$2 history=support/MAIN-COMMITS trees=support/MAIN-TREES current_revision incoming_revision current_version legacy_id
+  if [ -f "$source/$history" ]; then
+    grep -Eq '[[:space:]]\*?(\./)?support/MAIN-COMMITS$' "$source/SHA256SUMS" || die "校验清单未覆盖主干提交记录"
+    IFS= read -r incoming_revision < "$source/$history" || die "发布包缺少主干提交号"
+    [[ "$incoming_revision" =~ ^[0-9a-f]{40}$ && "$version" == *"-test-${incoming_revision:0:12}" ]] || die "发布包版本与主干提交不一致"
+  fi
+  if [ -f "$current_link/$history" ]; then
+    IFS= read -r current_revision < "$current_link/$history" || die "无法核对当前主干提交"
+    [[ "$current_revision" =~ ^[0-9a-f]{40}$ ]] || die "当前主干提交记录无效"
+    if [ ! -f "$source/$history" ] || ! grep -Fxq "$current_revision" "$source/$history"; then
+      die "升级包未包含当前主干提交 ${current_revision}。请使用 release-linux.sh 构建主干测试包，需要回退时用 rollback"
+    fi
+  elif [ -f "$current_link/VERSION" ]; then
+    current_version=$(tr -d '\r\n' < "$current_link/VERSION")
+    if [[ "$current_version" != "$version" && "$current_version" =~ -test-([0-9a-f]{12})$ ]]; then
+      legacy_id=${BASH_REMATCH[1]}
+      local -a identities=("$source/$history")
+      [ -f "$source/$history" ] || die "升级包缺少主干来源，无法核对现有测试版 $current_version"
+      if [ -f "$source/$trees" ]; then
+        grep -Eq '[[:space:]]\*?(\./)?support/MAIN-TREES$' "$source/SHA256SUMS" || die "校验清单未覆盖主干源码树"
+        identities+=("$source/$trees")
+      fi
+      awk -v prefix="$legacy_id" 'length($0)==40 && /^[0-9a-f]+$/ && index($0,prefix)==1 { found[$0]=1 }
+        END { for (digest in found) count++; exit(count!=1) }' "${identities[@]}" ||
+        die "主干没有唯一匹配现有测试版 $current_version 的提交或源码树，服务仍在运行。请先将该基线纳入 main"
+    fi
+  fi
+}
 prepare_storage() {
   local target=$1 version hash destination old_version old_hash
   [ "$vl_mode" = local ] || return 0
@@ -494,6 +523,7 @@ apply_archive() {
   verify_release "$source_dir"
   version=$(tr -d '\r\n' < "$source_dir/VERSION")
   case "$version" in *[!0-9A-Za-z._-]*|'') die "发布包版本无效" ;; esac
+  check_main_upgrade "$source_dir" "$version"
   target="$releases_dir/$version"; hash=$(sha_file "$archive")
   load_storage
   check_managed_unit "$unit_file" "$current_link/bin/devopsplatform"
@@ -600,7 +630,7 @@ usage() {
   devopsplatformctl restart [victorialogs]       默认只重启平台；指定后重启本机存储与平台
   devopsplatformctl status                      查看两项服务和存储健康
   devopsplatformctl logs [platform|victorialogs] 默认跟踪两项服务
-  devopsplatformctl version [victorialogs]       查看平台或本机存储版本
+  devopsplatformctl version [source|victorialogs] 查看平台版本、主干提交或本机存储版本
   devopsplatformctl rollback                    回滚平台；不降级存储或回滚数据
 USAGE
 }
@@ -621,7 +651,12 @@ case "$command_name" in
   logs)
     load_storage
     case "${2:-all}" in platform) journalctl -u "$service_name" -f ;; victorialogs) [ "$vl_mode" = local ] || die "外部日志请到对应实例查看"; journalctl -u "$vl_name" -f ;; all) if [ "$vl_mode" = local ]; then journalctl -u "$service_name" -u "$vl_name" -f; else journalctl -u "$service_name" -f; fi ;; *) die "logs 参数无效" ;; esac ;;
-  version) if [ "${2:-platform}" = victorialogs ]; then if [ -f "$vl_link/VERSION" ]; then cat "$vl_link/VERSION"; else echo '未托管本机 VictoriaLogs'; fi; else if [ -f "$current_link/VERSION" ]; then cat "$current_link/VERSION"; else echo '未安装'; fi; fi ;;
+  version)
+    case "${2:-platform}" in
+      source) [ -f "$current_link/support/MAIN-COMMITS" ] || die "当前版本没有主干提交记录"; head -n 1 "$current_link/support/MAIN-COMMITS" ;;
+      victorialogs) if [ -f "$vl_link/VERSION" ]; then cat "$vl_link/VERSION"; else echo '未托管本机 VictoriaLogs'; fi ;;
+      *) if [ -f "$current_link/VERSION" ]; then cat "$current_link/VERSION"; else echo '未安装'; fi ;;
+    esac ;;
   _wait-storage) load_storage; wait_storage ;;
   help|-h|--help) usage ;;
   *) usage; exit 2 ;;

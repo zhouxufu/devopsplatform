@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"logplatform/pkg/workflownode"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -81,8 +82,8 @@ type DeliveryRequest struct {
 	changeDeploymentID string
 	publication        *deliveryPublication
 	reviewerDirectory  string
-	readyDraftDigest   string // Internal one-change deployment preview. Never accepted from JSON.
-	previewDrafts      bool   // Set only by the read-only preview route, never from JSON.
+	readyDrafts        publicationDrafts
+	previewDrafts      bool // Set only by the read-only preview route, never from JSON.
 }
 type DeliveryService struct {
 	PendingTarget     bool               `json:"pending_target,omitempty"`
@@ -92,6 +93,7 @@ type DeliveryService struct {
 	DestinationDigest string             `json:"destination_digest"`
 }
 type DeliveryPlan struct {
+	ReadyOnConfirm            publicationDrafts        `json:"mark_ready_on_confirm,omitempty"`
 	ExecutionMode             string                   `json:"execution_mode,omitempty"`
 	MaxActiveNodes            int                      `json:"max_active_nodes,omitempty"`
 	SkippedNodes              map[string]string        `json:"skipped_nodes,omitempty"`
@@ -134,6 +136,7 @@ type DeliveryManualRecovery struct {
 }
 
 type DeliveryStep struct {
+	RefReadFailed      bool                    `json:"ref_read_failed,omitempty"`
 	Disposition        *DeliveryDisposition    `json:"disposition,omitempty"`
 	APIReports         []workflowAPIReport     `json:"api_reports,omitempty"`
 	PreviousReleaseIDs []int64                 `json:"previous_release_ids,omitempty"`
@@ -152,6 +155,7 @@ type DeliveryStep struct {
 	Reviews            []ApprovalDecision      `json:"reviews,omitempty"`
 }
 type DeliveryRun struct {
+	Record            *deliveryRecord    `json:"record,omitempty"`
 	NextIndex         *int               `json:"next_step_index,omitempty"`
 	SQLStageBaselines []SQLStageBaseline `json:"sql_stage_baselines,omitempty"`
 	ID                int64              `json:"id"`
@@ -481,6 +485,7 @@ func (s *Store) resolveDelivery(req DeliveryRequest, manager *ReleaseManager, be
 	}
 	p := &DeliveryPlan{RequestDigest: deliveryRequestDigest(req), StrategyKind: draft.StrategyKind, StrategyVersion: draft.StrategyVersion, PolicySnapshot: &draft.PolicySnapshot, PolicyDigest: draft.PolicyDigest, CodePreparationID: req.CodePreparationID, Template: *tpl, Environment: *env, Reason: strings.TrimSpace(req.Reason), Nodes: nodes, Services: []DeliveryService{}, Blockers: []string{}, Warnings: []string{}}
 	p.Scene, p.PreparationRunID = req.Scene, req.PreparationRunID
+	p.ReadyOnConfirm = req.readyDrafts
 	if err := configureDeliverySchedule(p, req); err != nil {
 		return nil, nil, err
 	}
@@ -854,7 +859,7 @@ func (s *Store) resolveDelivery(req DeliveryRequest, manager *ReleaseManager, be
 			for _, id := range ids {
 				redisAllocated[id]++
 				c := s.GetChange(id)
-				if c == nil || (c.Status != ChangeReady && !(req.previewDrafts && tpl.Workbench != "" && c.Status == ChangeDraft)) {
+				if !req.resourceReady(c, tpl.Workbench) {
 					p.Blockers = append(p.Blockers, fmt.Sprintf("Redis 变更 #%d 尚未就绪", id))
 					ready = false
 				}
@@ -898,7 +903,7 @@ func (s *Store) resolveDelivery(req DeliveryRequest, manager *ReleaseManager, be
 			for _, id := range ids {
 				nacosAllocated[id]++
 				c := s.GetChange(id)
-				if c == nil || (c.Status != ChangeReady && !(req.previewDrafts && tpl.Workbench != "" && c.Status == ChangeDraft)) {
+				if !req.resourceReady(c, tpl.Workbench) {
 					p.Blockers = append(p.Blockers, fmt.Sprintf("Nacos 变更 #%d 尚未就绪", id))
 					ready = false
 				}
@@ -959,7 +964,7 @@ func (s *Store) resolveDelivery(req DeliveryRequest, manager *ReleaseManager, be
 			for _, id := range ids {
 				sqlAllocated[id]++
 				c := s.GetChange(id)
-				if c == nil || (c.Status != ChangeReady && !(req.previewDrafts && tpl.Workbench != "" && c.Status == ChangeDraft)) {
+				if !req.resourceReady(c, tpl.Workbench) {
 					p.Blockers = append(p.Blockers, fmt.Sprintf("SQL 变更 #%d 尚未就绪", id))
 					ready = false
 				}
@@ -1042,6 +1047,11 @@ func (s *Store) CreateDeliveryRun(req DeliveryRequest, actor string, manager *Re
 	} else if old != nil {
 		return old, nil
 	}
+	if req.publication != nil {
+		if err := s.previewPublicationDrafts(&req, actor); err != nil {
+			return nil, err
+		}
+	}
 	if (req.StrategyKind == "standard" || req.ExecutionMode == dependencyExecution) && req.PreflightToken == "" {
 		return nil, fmt.Errorf("标准交付必须先预检并使用有效凭证")
 	}
@@ -1114,6 +1124,9 @@ func (s *Store) CreateDeliveryRun(req DeliveryRequest, actor string, manager *Re
 	}
 	defer tx.Rollback()
 	if err := checkChangeDeliveryOwner(tx, req, p); err != nil {
+		return nil, err
+	}
+	if err := s.applyPublicationReadiness(tx, req.readyDrafts, actor, req.Reason, true); err != nil {
 		return nil, err
 	}
 	if err := lockArtifactReferences(tx, planArtifactIDs(p)...); err != nil {
@@ -1286,6 +1299,15 @@ func (s *Store) advanceDeliveryRun(id int64, actor string, confirmManual bool, m
 
 func (s *Store) validateDeliveryExecution(v *DeliveryRun) (*Environment, error) {
 	env := s.GetEnvironment(v.Plan.Environment.Name)
+	if scope := v.Plan.Scope; scope != nil && len(scope.PrerequisiteReceipts) > 0 {
+		current, err := s.externalPrerequisiteReceipts(scope, v.Plan.Environment.Name)
+		if err != nil {
+			return nil, err
+		}
+		if !maps.Equal(scope.PrerequisiteReceipts, current) {
+			return nil, fmt.Errorf("前置变更的目标环境发布回执已变化，请重新预检")
+		}
+	}
 	if err := s.checkDeliveryPolicy(&v.Plan); err != nil {
 		return nil, err
 	}
@@ -1666,13 +1688,20 @@ func registerDeliveryRoutes(mux *http.ServeMux, st *Store, manager *ReleaseManag
 	}
 	mux.HandleFunc("POST /api/delivery/templates", saveTemplate)
 	mux.HandleFunc("PUT /api/delivery/templates/{id}", saveTemplate)
-	mux.HandleFunc("POST /api/delivery/preview", func(w http.ResponseWriter, r *http.Request) {
+	preview := func(w http.ResponseWriter, r *http.Request) {
 		var req DeliveryRequest
 		if err := decode(w, r, &req); err != nil {
 			reply(w, nil, err)
 			return
 		}
-		req.previewDrafts = true
+		if r.URL.Path == "/api/delivery/publications/preview" {
+			if err := st.previewPublicationDrafts(&req, actor(r)); err != nil {
+				reply(w, nil, err)
+				return
+			}
+		} else {
+			req.previewDrafts = true
+		}
 		req.reviewerDirectory = r.Header.Get("X-Reviewer-Directory")
 		p, secrets, err := st.ResolveDelivery(req, manager)
 		if p != nil {
@@ -1686,16 +1715,25 @@ func registerDeliveryRoutes(mux *http.ServeMux, st *Store, manager *ReleaseManag
 				p.PreflightToken, p.PreflightExpires = st.signDeliveryPreflight(req, p, secrets, actor(r))
 			}
 			p.NacosPlans = publicNacosPlans(p.NacosPlans)
-			if err == nil && p.ExecutionMode == dependencyExecution {
+			if err == nil {
+				var dispatch *[]string
+				if p.ExecutionMode == dependencyExecution {
+					ids := initialDeliveryDispatch(p)
+					dispatch = &ids
+				}
 				reply(w, struct {
 					*DeliveryPlan
-					InitialDispatch []string `json:"initial_dispatch"`
-				}{p, initialDeliveryDispatch(p)}, nil)
+					InitialDispatch *[]string          `json:"initial_dispatch,omitempty"`
+					Review          *publicationReview `json:"publication_review,omitempty"`
+					ExecutionDigest string             `json:"execution_digest"`
+				}{p, dispatch, reviewPublication(p, []any{deliveryRequestDigest(req), secrets}), deliveryPreflightHash(req, p, secrets)}, nil)
 				return
 			}
 		}
 		reply(w, p, err)
-	})
+	}
+	mux.HandleFunc("POST /api/delivery/preview", preview)
+	mux.HandleFunc("POST /api/delivery/publications/preview", preview)
 	mux.HandleFunc("GET /api/delivery/runs", func(w http.ResponseWriter, r *http.Request) { reply(w, st.DeliveryRuns(), nil) })
 	mux.HandleFunc("POST /api/delivery/runs", func(w http.ResponseWriter, r *http.Request) {
 		var req DeliveryRequest
@@ -1717,7 +1755,7 @@ func registerDeliveryRoutes(mux *http.ServeMux, st *Store, manager *ReleaseManag
 			reply(w, nil, fmt.Errorf("编排执行单不存在"))
 			return
 		}
-		reply(w, v, nil)
+		reply(w, v, st.readDeliveryRecord(v))
 	})
 	for _, action := range []string{"approve", "reject", "advance", "cancel"} {
 		action := action
