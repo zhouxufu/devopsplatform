@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,7 +23,7 @@ func TestServiceDeploymentMCPConfirmOnceAndNarrowApplication(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/api/environments":
-			json.NewEncoder(w).Encode([]map[string]any{{"name": "test", "protected": protected.Load()}})
+			json.NewEncoder(w).Encode([]map[string]any{{"name": "test", "purpose": "test", "protected": protected.Load()}})
 		case "/api/service-deployments/preview":
 			json.NewEncoder(w).Encode(map[string]any{"spec": spec, "digest": digest})
 		case "/api/service-deployments":
@@ -50,13 +51,25 @@ func TestServiceDeploymentMCPConfirmOnceAndNarrowApplication(t *testing.T) {
 	if creates.Load() != 0 {
 		t.Fatal("preview wrote")
 	}
-	confirmation := map[string]any{"confirmation_id": mapValue(p)["confirmation_id"], "confirm": true}
+	scope := mapValue(cloneJSON(mapValue(p)["release_instruction_scope"]))
+	if scope["branch"] != "shared-test" || scope["environment"] != "test" {
+		t.Fatal("发布预览应给出核对原指令所需的分支和环境", scope)
+	}
+	confirmation := map[string]any{"confirmation_id": mapValue(p)["confirmation_id"], "confirm": true, "release_instruction": scope}
 	protected.Store(true)
 	if _, _, _, err := svc.Call(context.Background(), tok, "confirm_platform_action", confirmation); err == nil || creates.Load() != 0 {
 		t.Fatal("protected target accepted empty reason")
 	}
 	protected.Store(false)
-	docCall(t, svc, tok, "confirm_platform_action", confirmation)
+	scope["branch"] = "other"
+	if _, _, _, err := svc.Call(context.Background(), tok, "confirm_platform_action", confirmation); err == nil || creates.Load() != 0 {
+		t.Fatal("范围不一致的原指令不能执行或消耗预览")
+	}
+	scope["branch"] = "shared-test"
+	receipt := docCall(t, svc, tok, "confirm_platform_action", confirmation)
+	if mapValue(receipt)["consent_source"] != "explicit_release_instruction" {
+		t.Fatal("缺少本次发布指令的授权回执", receipt)
+	}
 	docCall(t, svc, tok, "confirm_platform_action", confirmation)
 	if creates.Load() != 1 {
 		t.Fatal("duplicate confirmation dispatched")
@@ -67,8 +80,13 @@ func TestServiceDeploymentMCPConfirmOnceAndNarrowApplication(t *testing.T) {
 	}
 	stale := docCall(t, svc, tok, "deploy_service", spec)
 	digest = "changed"
-	if _, _, _, e := svc.Call(context.Background(), tok, "confirm_platform_action", map[string]any{"confirmation_id": mapValue(stale)["confirmation_id"], "confirm": true, "reason": "confirmed"}); e == nil {
-		t.Fatal("drift ignored")
+	candidate := docCall(t, svc, tok, "confirm_platform_action", map[string]any{"confirmation_id": mapValue(stale)["confirmation_id"], "confirm": true, "reason": "confirmed"})
+	if mapValue(candidate)["difference"] == nil || mapValue(candidate)["confirmation_id"] == mapValue(stale)["confirmation_id"] {
+		t.Fatal("发生变化应返回差异预览", candidate)
+	}
+	confirmation["confirmation_id"] = mapValue(candidate)["confirmation_id"]
+	if _, _, _, err := svc.Call(context.Background(), tok, "confirm_platform_action", confirmation); err == nil {
+		t.Fatal("差异需要核对，不能再次使用原发布指令")
 	}
 	if creates.Load() != 1 {
 		t.Fatal("drift dispatched")
@@ -253,5 +271,126 @@ func TestPublishDeliveryRoutesCodeAndRecoversOriginal(t *testing.T) {
 				t.Fatal("original publication not recovered", original)
 			}
 		})
+	}
+}
+
+func TestJointPublicationDraftWriteScope(t *testing.T) {
+	store, err := OpenTokenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := workflowToken(t, store)
+	key.Applications = []string{"*"}
+	key.Environments = []string{"dev"}
+	key.Scopes = []string{"delivery:read", "delivery:write", "delivery:execute", "delivery:prepare", "changes:read", "builds:read", "builds:trigger"}
+	change := map[string]any{"mark_ready_on_confirm": map[string]any{"77": map[string]any{"service": "house", "digest": "original"}}}
+	grant := map[string]any{"spec": map[string]any{"mode": "change", "environment": "dev", "delivery": map[string]any{"source_change_ids": []any{77, 78}}}, "change": change}
+	if err := deploymentGrantAccess(key, grant); err == nil {
+		t.Fatal("含草稿的联合发布缺少变更写权限")
+	}
+	key.Scopes = append(key.Scopes, "changes:write")
+	if err := deploymentGrantAccess(key, grant); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreparationRetryUsesOriginalTaskAcrossPublicationTools(t *testing.T) {
+	const taskID = "11111111111111111111111111111111"
+	const base = "/api/service-deployments/"
+	store, err := OpenTokenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := workflowToken(t, store)
+	key.Applications, key.Environments = []string{"*"}, []string{"dev"}
+	key.Scopes = []string{"delivery:read", "delivery:write", "delivery:execute", "delivery:prepare", "changes:read", "builds:read", "builds:trigger"}
+	spec := map[string]any{"service": "orders", "environment": "dev", "mode": "change", "change_id": 78}
+	grant := map[string]any{"spec": spec, "digest": "original"}
+	task := map[string]any{"id": taskID, "owner": key.Owner, "authority_key_id": key.ID, "revision": 7, "preparation_id": 35, "retry_preparation_digest": "original", "state": "blocked", "grant": grant}
+	var generation, writes atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var value any
+		switch r.URL.Path {
+		case "/api/environments":
+			value = []any{map[string]any{"name": "dev", "purpose": "development", "protected": false}}
+		case "/api/environments/dev/delivery-policy":
+			value = map[string]any{"workflow_template_id": 2}
+		case base + "preview":
+			value = map[string]any{"spec": spec, "digest": "original", "original_task_id": taskID}
+		case base + taskID, base + "by-change":
+			value = task
+		case base + taskID + "/preparation-retry-preview":
+			target := "new-target"
+			if generation.Load() != 0 {
+				target = "newer-target"
+			}
+			value = map[string]any{"task_id": taskID, "revision": 7, "preparation_id": 35, "change_id": 78, "service": "orders", "environment": "dev", "retry_preparation_digest": "original", "source_commit": "source", "previous_target_commit": "old-target", "target_commit": target, "digest": "review-" + target}
+		case base + taskID + "/advance":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["reviewed_retry_digest"] != "review-newer-target" || body["confirmation_id"] == nil || body["retry_preparation_digest"] != "original" {
+				t.Error("unexpected write", body, err)
+			}
+			writes.Add(1)
+			value = map[string]any{"id": taskID, "preparation_id": 35, "state": "running"}
+		default:
+			t.Error("unexpected endpoint", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		json.NewEncoder(w).Encode(value)
+	}))
+	defer up.Close()
+	svc := NewToolService(Upstreams{Deploy: up.URL})
+	svc.actions = store
+	request := map[string]any{"source_change_ids": []any{78}, "environment": "dev", "code_modes": map[string]any{"orders": "merge"}}
+	history := PlatformAction{ID: strings.Repeat("2", 32), Owner: key.Owner, TokenID: key.ID, Tool: "publish_delivery", State: "uncertain",
+		Path: "/api/service-deployments", Query: url.Values{"environment": {"dev"}}, Error: "平台返回 409: 请核对原准备单 #35，不能另起流程",
+		Preview: map[string]any{"publication_review": map[string]any{"items": []any{map[string]any{"id": 78, "service": "orders"}}}},
+	}
+	if err := store.addAction(history); err != nil {
+		t.Fatal(err)
+	}
+	historical := mapValue(docCall(t, svc, key, "get_platform_action", map[string]any{"confirmation_id": history.ID}))
+	lookup := mapValue(mapValue(historical["next_action"])["arguments"])
+	if historical["state"] != "uncertain" || intArg(lookup, "change_id", 0) != 78 || lookup["preview_preparation_retry"] != true {
+		t.Fatal("prior conflict should point to a read-only lookup", historical)
+	}
+	original := mapValue(docCall(t, svc, key, "publish_delivery", map[string]any{"request": request}))
+	if original["id"] != taskID || original["confirmation_id"] != nil {
+		t.Fatal("cross-entry retry created another publication", original)
+	}
+	args := mapValue(mapValue(original["next_action"])["arguments"])
+	key.Applications = []string{"orders"}
+	readOnly := mapValue(docCall(t, svc, key, "get_service_deployment", map[string]any{"task_id": taskID, "preview_preparation_retry": true}))
+	if mapValue(readOnly["preparation_retry_preview"])["target_commit"] != "new-target" || readOnly["confirmation_id"] != nil || writes.Load() != 0 {
+		t.Fatal("read-only inspection changed the original task", readOnly)
+	}
+	preview := mapValue(docCall(t, svc, key, "advance_service_deployment", args))
+	duplicate := mapValue(docCall(t, svc, key, "advance_service_deployment", args))
+	if preview["confirmation_id"] == nil || preview["confirmation_id"] != duplicate["confirmation_id"] || writes.Load() != 0 {
+		t.Fatal("identical retry should return the original difference preview")
+	}
+	generation.Add(1)
+	confirm := map[string]any{"confirmation_id": preview["confirmation_id"], "confirm": true, "reason": "同意原准备单上显示的目标提交"}
+	next := mapValue(docCall(t, svc, key, "confirm_platform_action", confirm))
+	if mapValue(next["difference"])["target_commit"] != "newer-target" || next["confirmation_id"] == preview["confirmation_id"] || writes.Load() != 0 {
+		t.Fatal("changed target did not supersede the difference", next)
+	}
+	confirm["confirmation_id"] = next["confirmation_id"]
+	key.Scopes = key.Scopes[:len(key.Scopes)-1]
+	if _, _, _, err := svc.Call(context.Background(), key, "confirm_platform_action", confirm); err == nil || writes.Load() != 0 {
+		t.Fatal("revoked permission allowed dispatch")
+	}
+	key.Scopes = append(key.Scopes, "builds:trigger")
+	next = mapValue(docCall(t, svc, key, "advance_service_deployment", args))
+	confirm["confirmation_id"] = next["confirmation_id"]
+	for range 2 {
+		receipt := mapValue(docCall(t, svc, key, "confirm_platform_action", confirm))
+		if receipt["state"] != "success" || mapValue(receipt["result"])["id"] != taskID {
+			t.Fatal("missing receipt of original task", receipt)
+		}
+	}
+	if writes.Load() != 1 {
+		t.Fatal("expected one resumed dispatch", writes.Load())
 	}
 }

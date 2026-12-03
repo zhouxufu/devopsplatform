@@ -52,10 +52,14 @@ type deliveryWorkPage struct {
 }
 
 func deliveryWorkProof(c Change) string {
-	if len(c.Prerequisites) > 0 {
-		return digestJSON([]any{c.Kind, c.Title, c.Service, c.Reference, c.Summary, c.RiskLevel, c.RollbackPlan, c.SQL, c.Nacos, c.Redis, c.Prerequisites})
+	fields := []any{c.Kind, c.Title, c.Service, c.Reference, c.Summary, c.RiskLevel, c.RollbackPlan, c.SQL, c.Nacos, c.Redis}
+	if c.XXLJob != nil {
+		fields = append(fields, c.XXLJob)
 	}
-	return digestJSON([]any{c.Kind, c.Title, c.Service, c.Reference, c.Summary, c.RiskLevel, c.RollbackPlan, c.SQL, c.Nacos, c.Redis})
+	if len(c.Prerequisites) > 0 {
+		fields = append(fields, c.Prerequisites)
+	}
+	return digestJSON(fields)
 }
 
 func (f *deliveryWorkFilter) validate(s *Store) error {

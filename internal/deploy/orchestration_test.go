@@ -12,9 +12,13 @@ import (
 	"testing"
 )
 
-func deliveryFixture(t *testing.T) (*Store, *ReleaseManager, DeliveryRequest) {
+func deliveryFixture(t *testing.T, database ...DatabaseConfig) (*Store, *ReleaseManager, DeliveryRequest) {
 	t.Helper()
-	st, err := Open(t.TempDir())
+	var config DatabaseConfig
+	if len(database) > 0 {
+		config = database[0]
+	}
+	st, err := OpenDatabase(t.TempDir(), config)
 	if err != nil {
 		t.Fatal(err)
 	}

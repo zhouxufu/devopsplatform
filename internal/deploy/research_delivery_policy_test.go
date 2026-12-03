@@ -163,7 +163,7 @@ func TestResearchPolicyOwnershipPerChangeAggregationAndFrozenScope(t *testing.T)
 	snapshot := DeliveryPlan{Environment: Environment{Name: "prod"}, Scope: &DeliveryScope{WorkItems: []WorkItem{*main}, Changes: before.Changes}}
 	raw, _ := json.Marshal(snapshot)
 	s.db.Exec(`INSERT INTO delivery_runs(plan,digest,status,execution,env_secrets,owner,approver,created_at,revision) VALUES(?,'frozen','success','[]','{}','bob','',1,1)`, string(raw))
-	tracking, err := s.researchWorkTracking(origin.ID)
+	tracking, err := s.researchWorkTracking(origin.ID, "admin", true)
 	if err != nil || len(tracking["deliveries"].([]ResearchTask)) != 1 {
 		t.Fatal("participant cannot trace source change through main item", tracking, err)
 	}

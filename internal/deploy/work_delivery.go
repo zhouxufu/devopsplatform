@@ -84,6 +84,7 @@ type WorkDelivery struct {
 	Changes       []Change         `json:"changes"`
 }
 type WorkDeliverySave struct {
+	ReadyDigests        map[int64]string `json:"ready_change_digests,omitempty"`
 	tracking            *WorkLoop
 	loopReceiptKey      string // server-only; committed with the same transaction
 	loopCommitAttempted bool   // distinguish validation rollback from uncertain commit
@@ -266,12 +267,24 @@ func (s *Store) SaveWorkDelivery(id int64, req *WorkDeliverySave, actor string, 
 	if err != nil {
 		return err
 	}
-	if id > 0 && (req.Digest == "" || req.Digest != current.Digest) {
-		return fmt.Errorf("交付内容已被其他操作修改；草稿已保留，请重新载入后核对")
-	}
 	existing := map[int64]Change{}
 	for _, c := range current.Changes {
 		existing[c.ID] = c
+	}
+	if len(req.ReadyDigests) > 0 {
+		if id <= 0 || !req.MarkReady || len(req.AlsoWorkItemIDs) != 0 || len(req.ReadyDigests) != len(req.Changes) {
+			return fmt.Errorf("就绪摘要须对应本次选中的已有变更")
+		}
+		seenIDs := make(map[int64]bool)
+		for _, change := range req.Changes {
+			currentChange, ok := existing[change.ID]
+			if !ok || seenIDs[change.ID] || req.ReadyDigests[change.ID] != digestJSON(currentChange) {
+				return fmt.Errorf("变更 #%d 的就绪内容已变化，请核对差异", change.ID)
+			}
+			seenIDs[change.ID] = true
+		}
+	} else if id > 0 && (req.Digest == "" || req.Digest != current.Digest) {
+		return fmt.Errorf("交付内容已被其他操作修改；草稿已保留，请重新载入后核对")
 	}
 	resourceKinds := map[string]map[string]string{}
 	services := []string{}

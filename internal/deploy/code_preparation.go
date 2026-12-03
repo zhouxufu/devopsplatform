@@ -226,6 +226,14 @@ func (s *Store) resolveCodePreparation(ctx context.Context, req CodePreparationR
 	p.Request.CodePreparationID = ""
 	group := map[string]int{}
 	sessions := map[string]*gitSession{}
+	remoteTips := map[string]map[string]string{}
+	branchTip := func(key, service, branch string) string {
+		if session := sessions[key]; session != nil {
+			tip, _ := session.branch(ctx, branch)
+			return tip
+		}
+		return remoteTips[service][branch]
+	}
 	defer func() {
 		for _, g := range sessions {
 			g.close()
@@ -292,28 +300,50 @@ func (s *Store) resolveCodePreparation(ctx context.Context, req CodePreparationR
 			return nil, e
 		}
 		key := url + "\x00" + policy.TargetBranch
-		if req.Delivery.CodeModes[sv.Name] == "direct" {
+		mode := req.Delivery.CodeModes[sv.Name]
+		if mode != "" && mode != "direct" && mode != "merge" {
+			return nil, fmt.Errorf("未知发布方式：%s", mode)
+		}
+		direct := mode == "direct"
+		if direct {
 			key += "\x00direct"
+		} else if remoteTips[sv.Name] == nil {
+			branches := []string{policy.BaseBranch, policy.TargetBranch}
+			for _, selected := range scope.Changes {
+				if selected.Service == sv.Name && selected.Kind == "code" && validPreparationBranch(selected.Reference) {
+					branches = append(branches, selected.Reference)
+				}
+			}
+			refs, err := discoverSelectedGitBranches(ctx, url, c, branches...)
+			if err != nil {
+				return nil, &preparationRefReadError{err}
+			}
+			tips := map[string]string{}
+			for _, ref := range refs.Branches {
+				tips[ref.Name] = ref.Commit
+			}
+			remoteTips[sv.Name] = tips
 		}
 		index, exists := group[key]
 		if !exists {
 			if len(group) >= 10 {
 				return nil, fmt.Errorf("代码准备最多 10 个仓库目标")
 			}
-			g, e := newGitSession(url, c)
-			if e != nil {
-				return nil, e
+			if direct {
+				session, err := newGitSession(url, c)
+				if err != nil {
+					return nil, err
+				}
+				sessions[key] = session
+				if err := session.clone(ctx, url); err != nil {
+					return nil, err
+				}
 			}
-			sessions[key] = g
-			e = g.clone(ctx, url)
-			if e != nil {
-				return nil, e
-			}
-			base, e := g.branch(ctx, policy.BaseBranch)
-			if e != nil {
+			base := branchTip(key, sv.Name, policy.BaseBranch)
+			if base == "" {
 				return nil, fmt.Errorf("基线分支不存在或无法读取")
 			}
-			target, _ := g.branch(ctx, policy.TargetBranch)
+			target := branchTip(key, sv.Name, policy.TargetBranch)
 			if policy.Mode == "isolated" && target != "" && !p.VerifyOnly {
 				return nil, fmt.Errorf("独立发布分支已存在，请使用新的分支名称")
 			}
@@ -328,11 +358,9 @@ func (s *Store) resolveCodePreparation(ctx context.Context, req CodePreparationR
 			p.Repositories = append(p.Repositories, PreparedRepository{URL: url, Service: sv.Name, Policy: policy, BaseBranch: policy.BaseBranch, BaseCommit: base, TargetBranch: policy.TargetBranch, TargetCommit: target, ConnectionDigest: preparationGitIdentity(url, c), Status: "pending", Services: []string{}, Sources: []PreparedSource{}})
 		}
 		r := &p.Repositories[index]
-		mode := req.Delivery.CodeModes[sv.Name]
-		if mode != "" && mode != "direct" && mode != "merge" {
-			return nil, fmt.Errorf("未知发布方式：%s", mode)
+		if !direct && (r.BaseCommit != remoteTips[sv.Name][policy.BaseBranch] || r.TargetCommit != remoteTips[sv.Name][policy.TargetBranch]) {
+			return nil, fmt.Errorf("同仓库应用的目标或基线在预览期间发生变化")
 		}
-		direct := mode == "direct"
 		if direct && (policy.Mode != "integration" || r.TargetCommit == "") {
 			return nil, fmt.Errorf("直接构建需要已存在的公共分支")
 		}
@@ -349,12 +377,11 @@ func (s *Store) resolveCodePreparation(ctx context.Context, req CodePreparationR
 			}
 		}
 		if !found {
-			g := sessions[key]
-			commit, e := g.branch(ctx, change.Reference)
-			if e != nil {
+			commit := branchTip(key, sv.Name, change.Reference)
+			if commit == "" {
 				return nil, fmt.Errorf("关联源分支不存在或无法读取")
 			}
-			if direct && !g.ancestor(ctx, commit, r.TargetCommit) {
+			if direct && !sessions[key].ancestor(ctx, commit, r.TargetCommit) {
 				return nil, fmt.Errorf("应用 %s 的公共分支尚未包含所选提交，请选择合并后发布", sv.Name)
 			}
 			r.Sources = append(r.Sources, PreparedSource{Branch: change.Reference, Commit: commit, Changes: []int64{change.ID}})

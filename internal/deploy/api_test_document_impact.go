@@ -191,7 +191,42 @@ func (s *Store) apiTestDocumentImpacts(app string, c *apiTestCase, targetID int6
 	}
 	return out, nil
 }
+
+type apiTestDocumentOrigin struct {
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+	Protocol    string `json:"protocol"`
+	SnapshotID  int64  `json:"snapshot_id"`
+	OperationID string `json:"operation_id"`
+	WorkItemID  int64  `json:"work_item_id,omitempty"`
+}
+
+func (s *Store) validateTestDocumentOrigin(app string, origin *apiTestDocumentOrigin) error {
+	if origin == nil {
+		return nil
+	}
+	document, err := s.apiDocumentSnapshot(app, origin.SnapshotID)
+	if err != nil || origin.Service != document.Service || origin.Environment != document.Environment || origin.Protocol != document.Protocol {
+		return fmt.Errorf("来源应用、环境或协议与文档快照不匹配")
+	}
+	if origin.WorkItemID < 0 || (origin.WorkItemID > 0 && s.GetWorkItem(origin.WorkItemID) == nil) {
+		return fmt.Errorf("来源工作项不存在")
+	}
+	_, operations, _, err := apidoc.Parse(document.Document)
+	if err == nil && origin.OperationID != "" {
+		for _, operation := range operations {
+			if operation.ID == origin.OperationID {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("来源接口不在所选快照中")
+}
+
 func (s *Store) validateCaseDocumentLinks(app string, c *apiTestCase) error {
+	if err := s.validateTestDocumentOrigin(app, c.DocumentOrigin); err != nil {
+		return err
+	}
 	if c.DocumentID < 0 {
 		return fmt.Errorf("文档快照标识无效")
 	}

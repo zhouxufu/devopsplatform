@@ -12,10 +12,18 @@ import (
 
 func testingTools() []Tool {
 	str := func(description string) any { return map[string]any{"type": "string", "description": description} }
+	scenarioTarget := objectSchema(map[string]any{
+		"key": str("所选入口 key"), "fingerprint": str("入口指纹"), "variables_digest": str("应用环境变量摘要"),
+		"parameters": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string", "maxLength": 4096}, "description": "仅可传该入口 run_parameters 中列出的普通本次参数；missing_bindings 在应用环境中配置"},
+	}, "key", "fingerprint", "variables_digest")
 	makeTool := func(name, title, scope string, extra map[string]any, required ...string) Tool {
 		props := map[string]any{"service": str("应用稳定标识；用例/画布及执行工具省略时使用跨应用业务场景，每个HTTP或Dubbo节点必须指定service"), "environment": str("具体环境；必须在 Key 授权范围内")}
 		for k, v := range extra {
 			props[k] = v
+		}
+		if name == "execute_api_test" {
+			props["targets"] = map[string]any{"type": "object", "description": "业务场景按应用稳定标识提供本次入口与参数", "additionalProperties": scenarioTarget}
+			props["bug_id"] = map[string]any{"type": "integer", "minimum": 1, "description": "回归时可传已有 Bug 的平台工作项 ID。终态报告关联该 Bug，保留其状态；需具备工作项读取、写入及跨应用权限"}
 		}
 		keys := []string{"environment"}
 		if !supportsScenarioTool(name) {
@@ -46,7 +54,7 @@ func testingTools() []Tool {
 		makeTool("save_api_test_suite", "预览新增或修改测试集，冻结全部用例修订；明确确认后保存，不执行", "apitests:write", map[string]any{"suite": map[string]any{"type": "object", "description": "完整测试集id/revision/name/visibility/case_ids/bindings；保留读取的修订"}}, "suite"),
 		makeTool("stop_api_test_run", "预览停止本人指定测试运行；确认后取消后续调度及在途接收，不代表业务回滚，继续读取原报告", "apitests:execute", map[string]any{"run_id": map[string]any{"type": "integer", "minimum": 1}}, "run_id"),
 		makeTool("save_api_test_layout", "预览保存本人画布布局，不修改用例执行修订", "apitests:write", map[string]any{"case_id": map[string]any{"type": "integer", "minimum": 1}, "workspace": str("工作区标识，默认standalone"), "layout": map[string]any{"type": "object", "description": "get_api_test_layout返回的revision、positions{node_id:{x,y}}、zoom、pan{x,y}。仅允许布局字段。"}}, "case_id", "layout"),
-		makeTool("save_api_test_case", "预览新增或修改用例；完整定义携带id/revision/steps，明确确认后保存，不执行测试", "apitests:write", map[string]any{"case": map[string]any{"type": "object", "description": "get_api_test_case返回的case，保留步骤id；图模式增加graph{entry,concurrency,edges:[{from,to,branch}]}；步骤kind支持http/dubbo/condition/parallel/join；condition配置variable(step.NAME/data.NAME/case.NAME)、operator(equals/not_equals/greater/less/exists)、expected{type,value}；条件连线branch=true/false；新用例id/revision为0。与页面共用步骤定义和CAS。"}}, "case"),
+		makeTool("save_api_test_case", "预览保存单条或批量新增用例。case 与 cases 二选一，整批只确认一次，保存不执行测试", "apitests:write", map[string]any{"case": map[string]any{"type": "object", "description": "get_api_test_case返回的case，保留步骤id；图模式增加graph{entry,concurrency,edges:[{from,to,branch}]}；步骤kind支持http/dubbo/condition/parallel/join；condition配置variable(step.NAME/data.NAME/case.NAME)、operator(equals/not_equals/greater/less/exists)、expected{type,value}；条件连线branch=true/false；新用例id/revision为0。与页面共用步骤定义和CAS。"}, "cases": map[string]any{"type": "array", "minItems": 1, "maxItems": 50, "items": map[string]any{"type": "object"}, "description": "同一应用或跨应用场景的完整新增用例数组；每条 id/revision 为 0，整批 JSON 最多 2 MiB。用于 Apifox 等批量导入，一次预览和确认，全部保存或全部不保存。"}}),
 		makeTool("configure_api_testing", "预览保存测试入口与认证配置（管理员）；凭据只引用 {{var.NAME}}", "apitests:write", map[string]any{"profile": map[string]any{"type": "object", "description": "get_api_test_profile 返回的 profile，携带 revision；base_url/auth 为默认入口；entries 数组各项 key、label、kind(direct/gateway)、base_url、path_prefix、auth。auth 支持 mode(none/bearer/login)、base_url(独立登录地址)、path、body_type(json/form)、body、headers、token_pointer、token_variable、injection(header/query/cookie)、header/name、prefix、identity_pointer、expires_in_seconds、refresh_mode(per_request)。"}}, "profile"),
 		makeTool("verify_api_authentication", "预览仅验证登录和 Token 提取，不发送业务请求；身份只以配置的登录响应字段为证据", "apitests:execute", map[string]any{"target_key": str("get_api_test_context 返回的入口 key"), "target_fingerprint": str("当前目标 fingerprint"), "reason": str("验证目的；受保护环境必填")}, "target_key", "target_fingerprint"),
 		makeTool("execute_api_test", "预览执行 HTTP/SSE/Dubbo 调试请求、已保存用例或测试集（不自动重试）", "apitests:execute", map[string]any{"suite_id": map[string]any{"type": "integer", "minimum": 1, "description": "执行单应用测试集，与case_id和request互斥"}, "suite_revision": map[string]any{"type": "integer", "minimum": 1}, "case_revisions": map[string]any{"type": "object", "description": "get_api_test_context返回的case_revisions；测试集中每个用例ID映射准确修订"}, "targets": map[string]any{"type": "object", "description": "跨应用场景必填：按service映射get_api_test_context中的key/fingerprint/variables_digest；省略service，提供case_id/case_revision，不传request"}, "target_key": str("当前目标 key"), "target_fingerprint": str("当前目标 fingerprint"), "name": str("测试名称"), "request": map[string]any{"type": "object", "description": "Dubbo 使用 mode=dubbo、rpc{interface,method,group,version,parameter_types}、body=有序JSON数组、headers=Attachments；Dubbo 断言 rpc_success/exception/json/duration，目标选已配置 Dubbo 入口。HTTP/SSE Request：method、path(相对路径)、headers、body_type、body、form、mode、timeout_seconds、max_events、assertions；凭据使用受保护变量引用"}, "case_id": map[string]any{"type": "integer", "minimum": 1}, "case_revision": map[string]any{"type": "integer", "minimum": 1}, "reason": str("执行目的；受保护环境必填")}, "target_key", "target_fingerprint"),
@@ -67,6 +75,25 @@ func testingAccess(t *AccessToken, service, environment string) error {
 		return fmt.Errorf("接口测试需要平台网关验证的 Key 绑定用户")
 	}
 	return t.Allows(service, environment)
+}
+
+func (s *ToolService) regressionBug(ctx context.Context, t *AccessToken, id int64) (map[string]any, error) {
+	if !t.HasScope("workitems:read") || !t.HasScope("workitems:write") {
+		return nil, fmt.Errorf("关联回归 Bug 需要 workitems:read 和 workitems:write 权限")
+	}
+	if err := globalWorkScope(t); err != nil {
+		return nil, err
+	}
+	value, err := s.platformRequest(ctx, t, "GET", fmt.Sprintf("/api/research/work-items/%d", id), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	detail := mapValue(value)
+	item := mapValue(detail["item"])
+	if intArg(item, "id", 0) != id || stringArg(item, "kind") != "bug" || stringArg(detail, "source_error") != "" {
+		return nil, fmt.Errorf("请核对回归 Bug #%d 的平台编号及来源访问权限", id)
+	}
+	return map[string]any{"id": id, "title": item["title"]}, nil
 }
 func (s *ToolService) callTestingRead(ctx context.Context, t *AccessToken, name string, args map[string]any) (any, error) {
 	service, env := stringArg(args, "service"), stringArg(args, "environment")
@@ -157,6 +184,16 @@ func (s *ToolService) prepareTestingAction(ctx context.Context, t *AccessToken, 
 	}
 	if stringArg(args, "service") == "" && args["suite_id"] != nil {
 		return fmt.Errorf("测试集需要明确应用")
+	}
+	if name == "save_api_test_case" {
+		_, single := args["case"]
+		_, batch := args["cases"]
+		if single == batch {
+			return fmt.Errorf("单条用例 case 与批量用例 cases 须且只能传一个")
+		}
+		if batch {
+			return s.prepareTestCaseBatch(ctx, t, args, a)
+		}
 	}
 	service, env := stringArg(args, "service"), stringArg(args, "environment")
 	if service == "" && supportsScenarioTool(name) {
@@ -455,6 +492,15 @@ func testingOutput(tool string, value any) any {
 	v := mapValue(value)
 	if v == nil {
 		return scrubAny(value)
+	}
+	if tool == "save_api_test_case" && stringArg(v, "state") == "preview" && mapValue(v["request"])["cases"] != nil {
+		// The receipt lists all cases. The agent already has the submitted definitions.
+		delete(v, "request")
+	}
+	if tool == "execute_api_test" && stringArg(v, "state") == "preview" {
+		for _, target := range mapValue(mapValue(v["request"])["targets"]) {
+			delete(mapValue(target), "parameters")
+		}
 	}
 	profile, has := v["profile"]
 	delete(v, "profile")

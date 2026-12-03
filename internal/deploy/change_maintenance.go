@@ -419,7 +419,7 @@ func (s *Store) independentReadiness(req independentReadinessRequest, actor stri
 			return nil, fmt.Errorf("变更 #%d：%w", id, err)
 		}
 		digests = append(digests, digest)
-		items = append(items, map[string]any{"id": id, "kind": change.Kind, "title": change.Title})
+		items = append(items, map[string]any{"id": id, "kind": change.Kind, "title": change.Title, "digest": digest, "summary": change.Summary, "reference": change.Reference})
 	}
 	digest := digestJSON(digests)
 	if req.Digest != "" && req.Digest != digest {

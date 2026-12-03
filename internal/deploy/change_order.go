@@ -49,12 +49,22 @@ func changeNodeMatches(node DeliveryNode, c Change) bool {
 func orderChangeNodes(nodes []DeliveryNode, scope *DeliveryScope, suggest bool) ([]DeliveryNode, error) {
 	relevant := map[int64]bool{}
 	changes := map[int64]Change{}
+	crossApplicationOrder := false
 	if scope != nil {
 		for _, c := range scope.Changes {
 			changes[c.ID] = c
+		}
+		for _, c := range scope.Changes {
 			for _, dep := range c.Prerequisites {
-				relevant[dep.ChangeID] = true
 				relevant[c.ID] = true
+				prior, selected := changes[dep.ChangeID]
+				if !selected && scope.PrerequisiteReceipts[dep.ChangeID].ReleaseID > 0 {
+					continue
+				}
+				relevant[dep.ChangeID] = true
+				if selected && (prior.Kind == "code" || prior.Kind == "artifact") && (c.Kind == "code" || c.Kind == "artifact") && prior.Service != c.Service {
+					crossApplicationOrder = true
+				}
 			}
 		}
 	}
@@ -62,6 +72,9 @@ func orderChangeNodes(nodes []DeliveryNode, scope *DeliveryScope, suggest bool) 
 		return nodes, nil
 	}
 	if suggest {
+		if crossApplicationOrder {
+			nodes = expandScheduleApplications(nodes, &DeliveryTemplate{}, scope)
+		}
 		var split []DeliveryNode
 		replacements := map[string][]string{}
 		for _, node := range nodes {
@@ -124,7 +137,7 @@ func orderChangeNodes(nodes []DeliveryNode, scope *DeliveryScope, suggest bool) 
 	for id := range relevant {
 		c, ok := changes[id]
 		if !ok {
-			return nil, fmt.Errorf("前置变更 #%d 未选入本次范围，请核对；不会自动追加", id)
+			return nil, fmt.Errorf("前置变更 #%d 未选入本次范围，且缺少可复用的目标环境发布回执，请核对前置变更", id)
 		}
 		pos := -1
 		for i, node := range nodes {
@@ -146,7 +159,11 @@ func orderChangeNodes(nodes []DeliveryNode, scope *DeliveryScope, suggest bool) 
 	}
 	for _, c := range scope.Changes {
 		for _, dep := range c.Prerequisites {
-			from, to := positions[dep.ChangeID], positions[c.ID]
+			from, selected := positions[dep.ChangeID]
+			if !selected {
+				continue
+			}
+			to := positions[c.ID]
 			if from == to || !suggest && from > to {
 				return nil, fmt.Errorf("#%d 必须先于 #%d 单独完成：%s", dep.ChangeID, c.ID, dep.Reason)
 			}

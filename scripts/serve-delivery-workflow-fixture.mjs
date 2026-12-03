@@ -14,13 +14,18 @@ const execute={id:'verify',kind:'manual',name:'发布后验收',instructions:'�
 const templates=[{id:1,name:'标准开发交付（夹具）',mode:'version',owner:'alice',services:[],preparation:[review,code],nodes:[execute]},{id:2,name:'生产热修复（夹具）',mode:'version',owner:'alice',services:[],preparation:[review,code],nodes:[{id:'qa',kind:'approval',name:'测试审批',approvers:['qa'],approval_mode:'any'},execute]}]
 const policies={dev:{revision:1,workflow_template_id:1,stages:[],defaults:{applications:{}}},prod:{revision:1,workflow_template_id:2,hotfix_template_id:2,stages:[],defaults:{applications:{}}}}
 const scope={type:'work_items',work_items:[work],changes:[change],digest:'fixture-scope'}
+const repairMode=process.env.WORKFLOW_REPAIR_FIXTURE==='1',draftRequests=[]
+if(repairMode){
+ templates[1]={...templates[1],name:'更新后的开发流程（夹具）'}
+ scope.changes.push({...change,id:10,title:'本次排除的检查'})
+}
 const services=[{name:'orders',artifact_type:'jar',git_url:'https://example.invalid/fixture/orders.git'}]
 const clone=x=>JSON.parse(JSON.stringify(x))
 function preparation(req){const template=clone(templates.find(t=>t.id===req.template_id));template.workbench='research';template.nodes=template.preparation;return {template,scope:clone(scope),environment:envs.find(e=>e.name===req.environment),nodes:clone(template.nodes),preparation_request:clone(req),scene:req.scene||'',blockers:[],warnings:[]}}
 const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://fixture'),original=url.pathname,p=original.replace(/^\/api\/resources\//,'/api/').replace(/^\/api\/plugins\/[^/]+/,'')
  const json=(v,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(v))}
- if(original==='/__fixture/status')return json({calls,unknown,runs:[...runs.values()].map(r=>({id:r.id,status:r.status}))})
+ if(original==='/__fixture/status')return json({calls,unknown,draftRequests,runs:[...runs.values()].map(r=>({id:r.id,status:r.status}))})
  if(p.startsWith('/api/'))calls.push(req.method+' '+p)
  let input={};if(req.method!=='GET'){try{let raw='';for await(const b of req)raw+=b;input=JSON.parse(raw||'{}')}catch{return json({error:'invalid fixture request'},400)}}
 
@@ -58,7 +63,16 @@ const server=http.createServer(async(req,res)=>{
  if(p==='/api/changes')return json([change])
  if(p==='/api/delivery/runs/owners')return json(['alice'])
  if(p==='/api/delivery/runs/page')return json({items:[],total:0,page:1,page_size:20})
- if(p==='/api/delivery/draft-plan')return json({strategy_kind:'custom',template:templates.find(t=>t.id===input.template_id)||templates[0],scope,nodes:[execute],defaults:policies[input.environment]?.defaults||{},policy_snapshot:{stages:[]},blockers:[],warnings:[]})
+ if(p==='/api/delivery/draft-plan'){
+  let selection=scope
+  if(repairMode&&input.environment==='dev'){
+   if(!draftRequests.length)policies.dev={...policies.dev,workflow_template_id:2,revision:2}
+   draftRequests.push({template:input.template_id,work_items:input.work_item_ids,selected:input.selected_change_ids})
+   if(input.template_id!==policies.dev.workflow_template_id)return json({error:`目标环境已绑定交付流程 #${policies.dev.workflow_template_id}，请按绑定流程重新生成交付`},400)
+   if(input.selected_change_ids)selection={...scope,changes:scope.changes.filter(row=>input.selected_change_ids.includes(row.id))}
+  }
+  return json({strategy_kind:'custom',template:templates.find(t=>t.id===input.template_id)||templates[0],scope:selection,nodes:[execute],defaults:policies[input.environment]?.defaults||{},policy_snapshot:{stages:[]},blockers:[],warnings:[]})
+ }
  if(p==='/api/delivery/preparations/preview')return json({plan:preparation(input),digest:'fixture-preview-only'})
  if(p==='/api/delivery/preparations/runs'&&req.method==='POST'){const plan=preparation(input);const run={id:101,status:'waiting_confirmation',owner:'alice',digest:'fixture-confirm-only',plan,steps:plan.nodes.map(n=>({node_id:n.id,name:n.name,kind:n.kind,status:n.kind==='code-prepare'?'success':'pending',detail:n.kind==='code-prepare'?'本次无需构建代码，已跳过':'',reviews:[]}))};runs.set(run.id,run);return json(run)}
  if(p==='/api/delivery/preparations/runs/101')return json(runs.get(101)||{error:'fixture run missing'})

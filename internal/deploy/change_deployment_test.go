@@ -70,9 +70,16 @@ func TestJointCodeAndNacosPreparationKeepsScopeUntilReady(t *testing.T) {
 }
 
 func TestChangeDeploymentOneConfirmation(t *testing.T) {
-	for _, authority := range []string{"page", "mcp", "drift", "draft", "linked", "direct", "mixed", "conflict", "sql"} {
+	for _, authority := range []string{"page", "mcp", "drift", "draft", "linked", "direct", "mixed", "mixed_drafts", "conflict", "sql", "ref_retry", "ref_rebase", "prior_deployment", "prior_deployment_mysql"} {
 		t.Run(authority, func(t *testing.T) {
-			s, m, pr, git, work, bare, _ := serviceBuildFixture(t, true)
+			var config DatabaseConfig
+			if authority == "prior_deployment_mysql" {
+				config = DatabaseConfig{Driver: "mysql", DSN: os.Getenv("DEVOPS_TEST_PREREQUISITE_MYSQL_DSN")}
+				if config.DSN == "" {
+					t.Skip("set DEVOPS_TEST_PREREQUISITE_MYSQL_DSN to an empty disposable MySQL 8 schema")
+				}
+			}
+			s, m, pr, git, work, bare, _ := serviceBuildFixture(t, true, config)
 			git("-C", work, "checkout", "-b", "feature/commute")
 			if e := os.WriteFile(filepath.Join(work, "feature"), []byte("commute"), 0600); e != nil {
 				t.Fatal(e)
@@ -93,7 +100,7 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			if authority != "draft" {
+			if authority != "draft" && authority != "mixed_drafts" {
 				if _, e := s.SetChangeReady(c.ID, true); e != nil {
 					t.Fatal(e)
 				}
@@ -136,7 +143,7 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 			r.Header.Set("X-User", "alice")
 			r.Header.Set("X-Reviewer-Directory", `["alice"]`)
 			r.Header.Set("X-Work-Loop-Authority", "page")
-			if authority == "mcp" || authority == "draft" {
+			if authority == "mcp" || authority == "draft" || authority == "ref_retry" || authority == "ref_rebase" {
 				r.Header.Set("X-Work-Loop-Authority", "mcp")
 				r.Header.Set("X-Work-Loop-Key-ID", "fixture")
 			}
@@ -180,7 +187,8 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 				git("-C", work, "push", bare, "HEAD:shared-test")
 				spec.Delivery = &DeliveryRequest{Environment: "test", SourceType: "work_items", WorkItemIDs: []int64{s.GetChange(c.ID).WorkItems[0].ID}, SelectedChangeIDs: []int64{c.ID}, CodeModes: map[string]string{"orders": "direct"}}
 			}
-			if authority == "mixed" {
+			multipleApps := authority == "mixed" || authority == "mixed_drafts"
+			if multipleApps {
 				sv := *s.GetService("orders")
 				sv.Name = "billing"
 				sv.ApplicationID = ""
@@ -197,8 +205,10 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 				if err := s.CreateChange(cb); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := s.SetChangeReady(cb.ID, true); err != nil {
-					t.Fatal(err)
+				if authority == "mixed" {
+					if _, err := s.SetChangeReady(cb.ID, true); err != nil {
+						t.Fatal(err)
+					}
 				}
 				spec.Service = ""
 				spec.ChangeID = 0
@@ -234,6 +244,29 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 			id := strings.Repeat("c", 32)
 			var task ServiceDeployment
 			submit := map[string]any{"id": id, "spec": grant.Spec, "expected_digest": grant.Digest}
+			if authority == "mixed_drafts" {
+				secondID := spec.Delivery.SourceChangeIDs[1]
+				if len(grant.Change.ReadyOnConfirm) != 2 || s.GetChange(c.ID).Status != ChangeDraft || s.GetChange(secondID).Status != ChangeDraft || len(s.DeliveryRuns()) != 0 {
+					t.Fatal("联合预览必须保留两条原草稿，且不建单")
+				}
+				stale := grant
+				second := s.GetChange(secondID)
+				second.Summary = "更新第二个应用的说明"
+				if err := s.UpdateChange(second); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.createChangeDeployment(&ServiceDeployment{ID: id, Owner: "alice", Grant: stale}); err == nil || s.GetChange(c.ID).Status != ChangeDraft || s.GetChange(secondID).Status != ChangeDraft {
+					t.Fatal("事务内第二项摘要失效时必须回滚整次就绪和任务认领")
+				}
+				grant = ServiceDeploymentGrant{}
+				if err := loopCall(mux, r, "/api/service-deployments/preview", spec, &grant); err != nil {
+					t.Fatal(err)
+				}
+				if grant.Review.Context != stale.Review.Context || grant.Review.Items[0].Digest != stale.Review.Items[0].Digest || grant.Review.Items[1].Digest == stale.Review.Items[1].Digest {
+					t.Fatal("只需重新核对有变化的第二项", grant.Review)
+				}
+				submit["expected_digest"] = grant.Digest
+			}
 			if authority == "draft" {
 				c.Summary = "updated after preview"
 				if err := s.UpdateChange(c); err != nil {
@@ -256,7 +289,7 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 			if s.GetChange(c.ID).Status != ChangeReady {
 				t.Fatal("original change not ready after confirmation")
 			}
-			if authority == "mixed" {
+			if multipleApps {
 				var recovered struct {
 					OriginalTaskID string `json:"original_task_id"`
 				}
@@ -265,6 +298,9 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 				}
 			}
 			expectedCommit := ""
+			if authority == "ref_retry" || authority == "ref_rebase" {
+				verifyOriginalRefRetry(t, s, mux, r, &task, git, bare, work, authority == "ref_rebase")
+			}
 			if authority == "direct" {
 				expectedCommit = git("-C", work, "rev-parse", "HEAD")
 				git("-C", work, "-c", "user.email=fixture@example.test", "-c", "user.name=Fixture", "commit", "--allow-empty", "-m", "later change")
@@ -319,7 +355,7 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 			if task.RunID == 0 || task.ArtifactID == 0 || task.DeliveryID == 0 || task.ReleaseID == 0 || spec.PreparationID > 0 && task.PreparationID != spec.PreparationID {
 				t.Fatal("lost original receipts", task)
 			}
-			if authority == "mixed" {
+			if multipleApps {
 				if len(task.Artifacts) != 2 || len(task.Releases) != 2 {
 					t.Fatal("incomplete receipts", task)
 				}
@@ -350,6 +386,9 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 			}
 			if r := s.GetRun(task.RunID); r.Branch != expectedCommit {
 				t.Fatalf("wrong build commit %s", r.Branch)
+			}
+			if authority == "prior_deployment" || authority == "prior_deployment_mysql" {
+				verifyDownstreamDeployment(t, s, mux, r, task, *s.GetChange(c.ID))
 			}
 		})
 	}

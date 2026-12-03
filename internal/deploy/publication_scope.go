@@ -215,6 +215,9 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 	if req.StrategyKind == "" {
 		req.StrategyKind = "custom"
 	}
+	if err := s.previewPublicationDrafts(&req, deliveryActor(r)); err != nil {
+		return nil, err
+	}
 	draft, e := s.DraftDelivery(req)
 	if e != nil {
 		return nil, e
@@ -336,6 +339,9 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 		}
 	}
 	if spec.PreparationID != 0 {
+		if len(req.readyDrafts) != 0 {
+			return nil, fmt.Errorf("已准备的范围包含草稿，请核对原准备单 #%d", spec.PreparationID)
+		}
 		if err := checkPreparationUnpublished(s.db, spec.PreparationID); err != nil {
 			return nil, err
 		}
@@ -400,9 +406,13 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 	batch.Resources, batch.Checklist, batch.ResourceDigest = plan.ResourceTargets, plan.Checklist, publicationResourceDigest(plan)
 	batch.ResourcePreview = publicationDifferences(plan)
 	spec.Mode = "change"
-	g := &changeDeploymentGrant{Batch: batch, Request: req, ScopeDigest: researchScopeDigest(prep.Scope), TemplateDigest: digestJSON(draft.Template), PreparationSteps: prep.Nodes, Steps: plan.Nodes}
+	drafts := req.readyDrafts
+	req.readyDrafts = nil
+	g := &changeDeploymentGrant{Batch: batch, ReadyOnConfirm: drafts, Request: req, ScopeDigest: researchScopeDigest(prep.Scope), TemplateDigest: digestJSON(draft.Template), PreparationSteps: prep.Nodes, Steps: plan.Nodes}
+	g.PrerequisiteReceipts = prep.Scope.PrerequisiteReceipts
 	grant := &ServiceDeploymentGrant{Spec: spec, Change: g}
 	grant.Digest = digestJSON(grant)
+	grant.Review = reviewPublication(plan, []any{spec, draft.Template, prep.Nodes, batch.Applications, batch.Builds, candidate.PolicyRevision, candidate.VerifyOnly}, batch.Repositories...)
 	return grant, nil
 }
 
@@ -500,10 +510,57 @@ func checkPreparationUnpublished(db interface{ QueryRow(string, ...any) *sql.Row
 	return fmt.Errorf("准备单 #%d 已生成执行单 #%d，请查看原单", id, runID)
 }
 
+func (s *Store) claimedSinglePublication(r *http.Request, spec ServiceDeploymentSpec) (*ServiceDeployment, error) {
+	req := spec.Delivery
+	if req.SourceType != "changes" || len(req.SourceChangeIDs) != 1 || req.Environment != spec.Environment || len(req.WorkItemIDs) != 0 || req.VersionID != 0 ||
+		len(req.SelectedChangeIDs) > 0 && !slices.Equal(req.SelectedChangeIDs, req.SourceChangeIDs) {
+		return nil, nil
+	}
+	change := s.GetChange(req.SourceChangeIDs[0])
+	if change == nil || change.Kind != "code" || spec.Service != "" && spec.Service != change.Service {
+		return nil, nil
+	}
+	var id string
+	err := s.db.QueryRow(`SELECT value FROM deploy_meta WHERE key=?`, changeDeploymentClaim(ServiceDeploymentSpec{Service: change.Service, Environment: spec.Environment, ChangeID: change.ID})).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	task, err := s.serviceDeployment(id)
+	if err != nil {
+		return nil, err
+	}
+	if task.Owner != deliveryActor(r) || task.Grant.Spec.ChangeID != change.ID || task.Grant.Change == nil || task.Grant.Change.Batch != nil ||
+		task.Authority != r.Header.Get("X-Work-Loop-Authority") || task.AuthorityKeyID != r.Header.Get("X-Work-Loop-Key-ID") {
+		return nil, nil
+	}
+	if task.State != "running" {
+		if failed, _ := s.failedRefPreview(task); failed == nil {
+			return nil, nil
+		}
+	}
+	original := task.Grant.Change.Request
+	if spec.PreparationID != 0 && spec.PreparationID != task.PreparationID || req.TemplateID != 0 && req.TemplateID != original.TemplateID ||
+		req.StrategyKind != "" && req.StrategyKind != original.StrategyKind || req.Scene != original.Scene ||
+		req.ExecutionMode != "" && req.ExecutionMode != original.ExecutionMode && !(req.ExecutionMode == dependencyExecution && len(task.Grant.Change.Steps) == 1) ||
+		req.MaxActiveNodes != 0 || req.PreparationRunID != 0 || req.PreflightToken != "" || req.ClientRequestID != "" || req.CodePreparationID != "" ||
+		len(req.Nodes) != 0 || len(req.SkippedNodes) != 0 || len(req.Artifacts) != 0 ||
+		len(req.CodeModes) > 0 && !(len(req.CodeModes) == 1 && req.CodeModes[change.Service] == "merge") ||
+		len(req.ArtifactSources) > 0 && !(len(req.ArtifactSources) == 1 && req.ArtifactSources[change.Service] == "build") {
+		return nil, fmt.Errorf("请求与准备单 #%d 的原发布方式不同，请先核对任务 %s：%w", task.PreparationID, task.ID, ErrRunConflict)
+	}
+	return task, nil
+}
+
 // Reconnect to the same owner's active authorization before resolving moving branch heads.
 func (s *Store) existingPublication(r *http.Request, spec ServiceDeploymentSpec) (*ServiceDeployment, error) {
 	if spec.Delivery == nil {
 		return nil, nil
+	}
+	if task, err := s.claimedSinglePublication(r, spec); task != nil || err != nil {
+		return task, err
 	}
 	rows, err := s.db.Query(`SELECT value FROM deploy_meta WHERE key LIKE 'service_deployment:%' AND json_extract(value,'$.owner')=? AND json_extract(value,'$.state')='running'`, deliveryActor(r))
 	if err != nil {

@@ -19,11 +19,17 @@ func (s *Store) workflowBindingDiagnostic(environment string) (map[string]any, e
 		return nil, err
 	}
 	out := map[string]any{"environment": e.Name, "environment_display_name": e.DisplayName, "policy_revision": p.Revision, "workflow_template_id": p.WorkflowTemplateID, "hotfix_template_id": p.HotfixTemplateID, "protected": e.Protected, "purpose": e.Purpose, "checked_at": time.Now().Unix(), "status": "unbound", "missing_phases": []string{"preparation"}}
+	if p.HotfixTemplateID > 0 {
+		if hotfix := s.DeliveryTemplate(p.HotfixTemplateID); hotfix != nil {
+			out["hotfix_template_name"] = hotfix.Name
+		}
+	}
 	if p.WorkflowTemplateID > 0 {
 		t := s.DeliveryTemplate(p.WorkflowTemplateID)
 		if t == nil {
 			out["status"] = "template_missing"
 		} else {
+			out["template_name"] = t.Name
 			out["template_revision_digest"] = digestJSON(t)
 			out["template_mode"] = t.Mode
 			out["preparation_node_count"] = len(t.Preparation)
@@ -112,6 +118,18 @@ func (s *Store) applicationCodePolicy(service, environment string) (map[string]a
 	return map[string]any{"service": service, "environment": environment, "policy_revision": state.Revision, "policy_digest": digestJSON([]any{p, sv, nodes, binding["template_revision_digest"]}), "code_policy": effectivePolicy, "application_code_policy": v.CodePolicy, "code_nodes": nodes, "requires_scope_resolution": len(nodes) > 1, "policy_precedence": "node application override > application environment > node default; placeholders resolved only with explicit scope", "branch_type": branchType, "application_default_branch": sv.Branch, "requirement_source": "change.reference (selected change IDs; never substitutes for target branch)", "merge_method": "git merge --no-ff", "build_variant": map[string]any{"name": v.BuildVariant.Name, "maven_profiles": effective.MavenProfiles, "gradle_tasks": effective.GradleTasks, "maven_property_names": propertyNames(effective.MavenProperties), "gradle_project_property_names": propertyNames(effective.GradleProjectProperties), "gradle_system_property_names": propertyNames(effective.GradleSystemProperties)}, "build_configuration": map[string]any{"tool": sv.BuildTool, "artifact_type": sv.ArtifactType, "maven_goals": sv.MavenGoals, "custom_command_configured": sv.BuildCmd != "", "steps_count": len(sv.Steps)}, "artifact_rules": map[string]any{"source": source, "glob": sv.ArtifactGlob, "requires_environment_provenance": v.BuildVariant.Name != ""}, "workflow_binding": binding, "git_refs_resolved": false, "sha_evidence": "get_code_preparation: repositories[].sources[].commit / target_commit / result_commit; result_commit exists only after merge"}, nil
 }
 func registerAgentPolicyRoutes(mux *http.ServeMux, s *Store) {
+	mux.HandleFunc("GET /api/environments/workflow-bindings", func(w http.ResponseWriter, r *http.Request) {
+		items := map[string]any{}
+		for _, env := range s.Environments() {
+			value, err := s.workflowBindingDiagnostic(env.Name)
+			if err != nil {
+				items[env.Name] = map[string]string{"status": "read_error"}
+			} else {
+				items[env.Name] = value
+			}
+		}
+		deliveryJSON(w, items)
+	})
 	mux.HandleFunc("GET /api/environments/{name}/workflow-diagnostic", func(w http.ResponseWriter, r *http.Request) {
 		v, e := s.workflowBindingDiagnostic(r.PathValue("name"))
 		if e != nil {

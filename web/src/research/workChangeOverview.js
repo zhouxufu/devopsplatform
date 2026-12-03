@@ -1,8 +1,16 @@
 export const changeKinds = {code:'代码',mysql:'SQL',nacos:'Nacos',redis:'Redis',xxl_job:'定时任务',manual:'人工操作',artifact:'制品','data-sync':'数据同步'}
-export function overviewGroups(changes=[], {application='',kind='',query=''}={}) {
+export function changeBlocker(change) {
+ if(change.blocked_reason)return change.blocked_reason
+ if(change.delivery_ownership?.mode==='draft')return '待确定交付归属'
+ if(change.kind==='code'&&change.status==='draft'&&!change.reference?.trim())return '待补代码分支'
+ if(change.status==='blocked')return '变更校验受阻'
+ return ''
+}
+export function overviewGroups(changes=[], {application='',kind='',query='',state=''}={}) {
  const groups=new Map(),term=query.trim().toLocaleLowerCase()
  for(const change of changes){
   if(application&&change.service!==application||kind&&change.kind!==kind)continue
+  if(state==='blocked'?!changeBlocker(change):state&&change.status!==state)continue
   // Read-only projection: keep every saved identity and the original ordering.
   // Two requirements/apps may share a branch; that does not merge their changes.
   if(term&&!JSON.stringify([change.id,change.title,change.service,change.reference,change.summary,change.sql,change.nacos,change.redis,change.owner]).toLocaleLowerCase().includes(term))continue

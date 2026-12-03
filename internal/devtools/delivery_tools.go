@@ -37,15 +37,18 @@ func deliveryTools() []Tool {
 	phase := map[string]any{"type": "string", "enum": []string{"preparation", "release"}, "description": "preparation=环境绑定流程的范围确认/代码准备阶段；release=完成准备后的环境预检/发布阶段"}
 	makeTool := func(name, title, scope string, props map[string]any, required ...string) Tool {
 		t := Tool{Name: name, Title: title, Description: title + "。仅开发/测试；保留现有审批、资源预检和制品来源校验。写入只生成冻结预览，展示实际目标并明确同意后确认；未知结果查询原操作/执行单，不自动重试。", Scope: scope, InputSchema: objectSchema(props, required...), Annotations: readonly(title)}
+		if name == "publish_delivery" {
+			t.Description = title
+		}
 		if isWriteScope(scope) {
 			t.Annotations = map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true}
 		}
 		return t
 	}
 	return []Tool{
-		makeTool("preview_delivery", "解析交付准备范围或执行环境预检。多条独立变更按完整编号联合预览，包含同应用代码与 Nacos 等配套项。受阻时保留原范围，草稿校验并就绪后整批重试。不创建执行单、不合并构建或发布", "delivery:read", map[string]any{"phase": phase, "request": request}, "phase", "request"),
+		makeTool("preview_delivery", "只读核对交付准备范围或环境预检。用户要发布时用 publish_delivery，可以携带本人独立草稿和已就绪项的全部编号直接生成发布预览", "delivery:read", map[string]any{"phase": phase, "request": request}, "phase", "request"),
 		makeTool("create_delivery_run", "仅用户明确要求单独建单时使用。要完成发布请用 publish_delivery 或 deploy_service", "delivery:write", map[string]any{"phase": phase, "request": request}, "phase", "request"),
-		makeTool("publish_delivery", "单服务或多服务一次确认发布。代码范围可自动识别待构建应用，code_modes 按应用选 direct 或 merge；关联需求用 work_item_ids 加 selected_change_ids。此入口从准备推进到部署，不应转为逐步确认。已有制品时展示目标环境、不可变制品、SQL、配置及步骤顺序；确认后后台推进一小时，独立审批和人工步骤由指定人员处理。仅非受保护开发/测试环境。", "delivery:execute", map[string]any{"request": request}, "request"),
+		makeTool("publish_delivery", "联合发布到非受保护开发/测试环境。source_change_ids 携带全批原编号，包含可随发布就绪的本人草稿；关联工作项传 work_item_ids 和 selected_change_ids。按应用选 direct/merge。核对冻结预览、资源写入和顺序与用户发布指令匹配后，携带 release_instruction 直接 confirm_platform_action，无需再询问。差异只询问受影响项；按原批准顺序推进，人工节点暂停，未知结果核对原编号。", "delivery:execute", map[string]any{"request": request}, "request"),
 		makeTool("advance_delivery", "仅用于人工逐步维护原执行单。普通发布由 publish_delivery 后台推进", "delivery:execute", map[string]any{"run_id": id, "environment": str("执行单实际环境")}, "run_id", "environment"),
 		makeTool("resume_code_preparation", "按解决提交预览原任务恢复。确认后校验远端并构建，已授权的整次发布继续执行", "delivery:prepare", map[string]any{"preparation_id": str("原代码准备任务ID"), "environment": str("任务实际环境"), "publication_task_id": str("如来自整次发布，填等待冲突处理的原发布任务ID"), "expected_revision": id, "scope_digest": str("读取冲突上下文返回的冻结范围摘要"), "target_commits": map[string]any{"type": "array", "items": str("按repository_index顺序，解决后远端目标分支完整SHA"), "minItems": 1, "maxItems": 100}}, "preparation_id", "environment", "expected_revision", "scope_digest", "target_commits"),
 		makeTool("start_code_preparation", "预览开始已冻结的统一流程代码任务；确认后可能合并、推送和构建，不执行部署", "delivery:prepare", map[string]any{"preparation_id": str("由统一交付代码节点生成的原任务ID"), "environment": str("代码任务实际环境")}, "preparation_id", "environment"),
@@ -132,7 +135,7 @@ func deliveryPreviewPath(phase string) string {
 	return "/api/delivery/preview"
 }
 
-func (s *ToolService) deliveryPreview(ctx context.Context, t *AccessToken, phase string, req map[string]any) (any, error) {
+func (s *ToolService) deliveryPreview(ctx context.Context, t *AccessToken, phase string, req map[string]any, publication bool) (any, error) {
 	props := deliveryTools()[0].InputSchema["properties"].(map[string]any)
 	if err := validateToolArgs(props["request"].(map[string]any), req); err != nil {
 		return nil, err
@@ -149,7 +152,11 @@ func (s *ToolService) deliveryPreview(ctx context.Context, t *AccessToken, phase
 	if err := s.resolvePublicationOrder(ctx, t, phase, req); err != nil {
 		return nil, err
 	}
-	v, err := s.platformRequest(ctx, t, "POST", deliveryPreviewPath(phase), nil, req)
+	path := deliveryPreviewPath(phase)
+	if publication {
+		path = "/api/delivery/publications/preview"
+	}
+	v, err := s.platformRequest(ctx, t, "POST", path, nil, req)
 	if err != nil {
 		return nil, err
 	}
@@ -162,6 +169,11 @@ func (s *ToolService) deliveryPreview(ctx context.Context, t *AccessToken, phase
 	}
 	if err := checkPlanApps(t, plan); err != nil {
 		return nil, err
+	}
+	if publication {
+		if err := publicationReadinessAccess(t, plan); err != nil {
+			return nil, err
+		}
 	}
 	return v, nil
 }
@@ -224,7 +236,7 @@ func (s *ToolService) resolveDeliveryMCPRequest(ctx context.Context, t *AccessTo
 
 func (s *ToolService) callDeliveryRead(ctx context.Context, t *AccessToken, name string, args map[string]any) (any, error) {
 	if name == "preview_delivery" {
-		return s.deliveryPreview(ctx, t, stringArg(args, "phase"), mapValue(cloneJSON(args["request"])))
+		return s.deliveryPreview(ctx, t, stringArg(args, "phase"), mapValue(cloneJSON(args["request"])), false)
 	}
 	return nil, fmt.Errorf("未知交付查询")
 }
@@ -292,7 +304,7 @@ func (s *ToolService) prepareDeliveryAction(ctx context.Context, t *AccessToken,
 				return err
 			}
 		}
-		v, err := s.deliveryPreview(ctx, t, phase, req)
+		v, err := s.deliveryPreview(ctx, t, phase, req, name == "publish_delivery")
 		if err != nil {
 			return err
 		}
@@ -329,6 +341,7 @@ func (s *ToolService) prepareDeliveryAction(ctx context.Context, t *AccessToken,
 					return fmt.Errorf("仅开发/测试环境支持一次确认发布")
 				}
 				a.Path = "/api/delivery/publications"
+				a.Baseline = stringArg(plan, "execution_digest")
 				a.Preview["executes_resources"] = true
 				a.Preview["effect"] = "确认后按冻结清单推进一小时，含 SQL、配置和服务发布，人工节点暂停"
 			}
@@ -685,6 +698,16 @@ func (s *ToolService) prepareChangesReady(ctx context.Context, t *AccessToken, a
 	a.Method = "PUT"
 	a.Baseline = fingerprint(digest)
 	a.Body = map[string]any{"digest": digest, "changes": rows, "mark_ready": true}
+	frozen := map[string]string{}
+	for _, row := range rows {
+		key := fmt.Sprint(mapValue(row)["id"])
+		if value := stringArg(mapValue(current["change_digests"]), key); value != "" {
+			frozen[key] = value
+		}
+	}
+	if len(frozen) == len(rows) {
+		a.Body["ready_change_digests"] = frozen
+	}
 	a.Preview = map[string]any{"work_item_id": id, "changes": rows, "state_after": "ready", "executes_resources": false}
 	return nil
 }

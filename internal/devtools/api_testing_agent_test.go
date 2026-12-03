@@ -58,6 +58,32 @@ func testingAgentFixture(t *testing.T) (*ToolService, *AccessToken, *atomic.Int3
 	return svc, tok, writes
 }
 
+func TestAgentDiscoveryReportsOnlyClientSuppliedCapabilities(t *testing.T) {
+	svc, token, _ := testingAgentFixture(t)
+	read := func(args map[string]any) map[string]any {
+		t.Helper()
+		value, err := svc.compareAgentCapabilities(token, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mapValue(mapValue(value)["client_check"])
+	}
+	if read(nil)["tools"] != "not_reported" || read(nil)["skills"] != "not_reported" {
+		t.Fatal("assumed client state")
+	}
+	var available []string
+	for _, tool := range svc.VisibleTools(token) {
+		available = append(available, tool.Name)
+	}
+	if read(map[string]any{"client_tools": available})["tools"] != "in_sync" {
+		t.Fatal("matching discovery flagged")
+	}
+	report := read(map[string]any{"client_tools": available[1:], "installed_skills": map[string]string{"devops-api-testing": "1.4.0"}})
+	if report["missing_tools"].([]string)[0] != available[0] || report["skills"] != "update_available" {
+		t.Fatal(report)
+	}
+}
+
 func TestAPITestCredentialTemplatesRoundTripThroughMCP(t *testing.T) {
 	svc, token, _ := testingAgentFixture(t)
 	consumer := map[string]any{"path": "/share?shareToken={{step.share}}&page=2", "headers": map[string]any{"Authorization": "Bearer {{step.share}}", "User-Agent": "house/2"}}

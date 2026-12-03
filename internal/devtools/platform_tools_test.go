@@ -269,6 +269,63 @@ func TestWorkflowReadsFilterActualApplicationAndEnvironment(t *testing.T) {
 	}
 }
 
+func TestDeliveryRecordMCPReadsBothStagesWithBoundPermissions(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/delivery/runs/33":
+			w.Write([]byte(`{"id":33,"steps":[{"node_id":"build"}],"plan":{"environment":{"name":"test"},"services":[{"service":"orders"}],"preparation_request":{}},"record":{"id":33,"execution_id":34}}`))
+		case "/api/delivery/runs/page":
+			params := r.URL.Query()
+			if params.Get("page") != "2" || params.Get("status") != "success" || params.Get("environment") != "test" {
+				t.Errorf("incorrect list filters: %s", r.URL.RawQuery)
+			}
+			w.Write([]byte(`{"page":2,"page_size":20,"total":21,"items":[{"id":34,"record":{"id":33,"execution_id":34}}]}`))
+		case "/api/delivery/runs/34":
+			w.Write([]byte(`{"id":34,"steps":[{"release_id":79}],"plan":{"environment":{"name":"test"},"services":[{"service":"gateway"}],"preparation_run_id":33},"record":{"id":33,"execution_id":34,"status":"success","can_continue_preparation":false}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer up.Close()
+	store, err := OpenTokenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := workflowToken(t, store)
+	service := NewToolService(Upstreams{Deploy: up.URL})
+	service.actions = store
+	listArgs := map[string]any{"environment": "test", "status": "success", "page": 2}
+	value, _, _, err := service.Call(context.Background(), token, "list_delivery_records", listArgs)
+	if err != nil || intArg(mapValue(value), "total", 0) != 21 {
+		t.Fatal(value, err)
+	}
+	for _, env := range []string{"prod", " "} {
+		if _, _, _, err := service.Call(context.Background(), token, "list_delivery_records", map[string]any{"environment": env}); err == nil {
+			t.Fatal("environment scope not enforced")
+		}
+	}
+	token.Applications = []string{"orders"}
+	if _, _, _, err := service.Call(context.Background(), token, "list_delivery_records", listArgs); err == nil {
+		t.Fatal("list leaked cross-application summary")
+	}
+	for _, number := range []int{33, 34} {
+		args := map[string]any{"run_id": number, "environment": "test"}
+		token.Applications = []string{"orders", "gateway"}
+		value, _, _, err := service.Call(context.Background(), token, "get_delivery_run", args)
+		run := mapValue(value)
+		if err != nil || intArg(run, "id", 0) != 34 || intArg(mapValue(run["record"]), "id", 0) != 33 || len(run["preparation_steps"].([]any)) != 1 {
+			t.Fatal(number, value, err)
+		}
+		for _, allowed := range []string{"orders", "gateway"} {
+			token.Applications = []string{allowed}
+			if _, _, _, err := service.Call(context.Background(), token, "get_delivery_run", args); err == nil {
+				t.Fatalf("#%d returned a stage outside %s", number, allowed)
+			}
+		}
+	}
+}
+
 func TestTokenOwnerCannotBeChosenInRequestOrRevokedByAnotherUser(t *testing.T) {
 	store, _ := OpenTokenStore(t.TempDir())
 	h := Routes(store, NewToolService(Upstreams{}))

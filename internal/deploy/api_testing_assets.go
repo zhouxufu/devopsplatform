@@ -107,15 +107,7 @@ func registerAPITestAssetRoutes(mux *http.ServeMux, st *Store, wj func(http.Resp
 			fail(w, 409, "新用例修订号无效")
 			return
 		}
-		if err := validateAPITestCase(&c); err != nil {
-			fail(w, 400, err)
-			return
-		}
-		if _, err := st.apiTestDocument(sv.ApplicationID, c.DocumentID); err != nil {
-			fail(w, 400, err)
-			return
-		}
-		if err := st.validateCaseDocumentLinks(sv.ApplicationID, &c); err != nil {
+		if err := st.validateApplicationTestCase(sv.ApplicationID, &c); err != nil {
 			fail(w, 400, err)
 			return
 		}

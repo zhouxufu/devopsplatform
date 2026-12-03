@@ -270,6 +270,35 @@ func TestXXLJobUpdateRefusesDriftAndNeverReplaysUncertainWrite(t *testing.T) {
 	}
 }
 
+func TestXXLJobApplicationPickerUsesEffectiveBindings(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	store, _, _ := xxlFixture(t, server, "test")
+	resources := store.ApplicationResources("orders")
+	resources.Requirements = append(resources.Requirements, ApplicationResourceRequirement{Alias: "other", Kind: xxlJobKind})
+	second := resources.Bindings[0]
+	second.Alias = "other"
+	resources.Bindings = append(resources.Bindings, second)
+	if err := store.SaveApplicationResources("orders", resources); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	Routes(store, nil, nil, "", nil).ServeHTTP(recorder, httptest.NewRequest("GET", "/api/xxl-job/applications", nil))
+	var apps map[string][]string
+	if recorder.Code != 200 || json.Unmarshal(recorder.Body.Bytes(), &apps) != nil ||
+		len(apps) != 1 || !slices.Equal(apps["test"], []string{"orders"}) {
+		t.Fatalf("unexpected environment/application choices: %s", recorder.Body)
+	}
+	// A declaration without a binding and a database named xxl_job must both be excluded.
+	unbound := ApplicationResources{
+		Requirements: []ApplicationResourceRequirement{{Alias: "scheduler", Kind: xxlJobKind}, {Alias: "xxl_job", Kind: "mysql"}},
+		Bindings:     []ApplicationEnvironmentResource{{Alias: "xxl_job", Environment: "dev"}},
+	}
+	if len(effectiveXXLJobBindings(unbound)) != 0 {
+		t.Fatal("unbound executor appeared in the picker")
+	}
+}
+
 func TestXXLJobWorkbenchScopesAndExactManualRunIDs(t *testing.T) {
 	var dispatches atomic.Int32
 	scheduler := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

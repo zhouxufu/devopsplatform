@@ -43,8 +43,15 @@ func TestMySQLResearchMetadataWorkflowAndCaseSensitiveActors(t *testing.T) {
 		t.Fatalf("metadata query %+v %v", page, err)
 	}
 	c := &Change{Title: "check", Kind: "manual", Summary: "check", Owner: "Alice"}
-	s.CreateChange(c)
-	s.SetChangeWorkItems(c.ID, []int64{w.ID})
+	if err = s.CreateChange(c); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetChangeWorkItems(c.ID, []int64{w.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SetChangeReady(c.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	tpl := &DeliveryTemplate{Name: "MySQL flow", Mode: "version", Workbench: "research", Owner: "Alice", Nodes: []DeliveryNode{{ID: "confirm", Kind: "manual", Name: "confirm", Instructions: "check", AssigneeSource: "work_item_resolvers", ApprovalMode: "all"}}}
 	if err = saveUnifiedPreparationFixture(s, tpl); err != nil {
 		t.Fatal(err)

@@ -40,7 +40,7 @@ func TestDeliveryReadModelsAgreeWithoutWriting(t *testing.T) {
 			t.Fatalf("status filter raw instead of projected: %+v %v", filtered, err)
 		}
 		workID := run.Plan.Scope.WorkItems[0].ID
-		tracking, err := s.researchWorkTracking(workID)
+		tracking, err := s.researchWorkTracking(workID, "alice", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +71,7 @@ func TestDeliveryReadCompletedAndCanceledPreserveLedger(t *testing.T) {
 	if got := s.DeliveryRun(run.ID); got.Status != "success" {
 		t.Fatal("completed legacy ledger remains running", got)
 	}
-	page, err := s.DeliveryRunPage("", "success", "dev", "", "alice", 0, 0, 1, 20)
+	page, err := s.DeliveryRunPage("", "prepared", "dev", "", "alice", 0, 0, 1, 20)
 	if err != nil || page.Total != 1 || page.Items[0].Completed != 2 {
 		t.Fatal(page, err)
 	}
@@ -110,12 +110,12 @@ func TestDeliveryProjectedStatusPaginationAcrossBatches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page, err := s.DeliveryRunPage("", "success", "dev", "", "alice", 0, 0, 2, 20)
+	page, err := s.DeliveryRunPage("", "prepared", "dev", "", "alice", 0, 0, 2, 20)
 	if err != nil || page.Total != 105 || len(page.Items) != 20 {
 		t.Fatal("projected pagination truncated", page, err)
 	}
 	for _, r := range page.Items {
-		if r.Status != "success" {
+		if r.Status != "prepared" {
 			t.Fatal("raw state leaked", r)
 		}
 	}

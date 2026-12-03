@@ -22,6 +22,7 @@ const router = useRouter()
 const route = useRoute()
 const environments = ref([])
 const applications = ref([])
+const boundNames = ref({})
 const connections = ref([])
 const me = ref({})
 const tab = ref('tasks')
@@ -44,7 +45,7 @@ const search = ref('')
 const query = ref('')
 const offset = ref(0)
 const pageSize = 20
-const loading = ref(false)
+const loading = ref(true)
 const detailLoading = ref(false)
 const logLoading = ref(false)
 const error = ref('')
@@ -64,6 +65,10 @@ let logRequest = 0
 
 const admin = computed(() => me.value.role === 'admin' || me.value.username === 'local')
 const envOptions = computed(() => environments.value.map(item => ({ value: item.name, label: item.display_name || item.name })))
+const applicationOptions = computed(() => {
+  const catalog = new Map(applications.value.map(app => [app.name, app]))
+  return (boundNames.value[environment.value] || []).map(name => applicationOption(catalog.get(name) || { name }))
+})
 const connectionOptions = computed(() => connections.value.filter(item => item.kind === 'xxl_job' && item.config?.environment === environment.value)
   .map(item => ({ value: item.name, label: item.name })))
 const bindOptions = computed(() => bindings.value.map(item => ({ value: item.alias, label: `${item.alias} · ${item.config?.app_name}` })))
@@ -79,17 +84,21 @@ const message = value => String(value || '').replace(/<br\s*\/?>/gi, '\n').repla
 const schedulerPath = name => 'api/xxl-job/connections/'+encodeURIComponent(name)+'/groups'
 
 async function initialize() {
+  loading.value = true
+  error.value = ''
   try {
-    const [envs, apps, centers, identity] = await Promise.all([
-      api('api/environments'), api('api/services'), api('api/connections'), api('/api/me').catch(() => ({})),
+    const [envs, apps, centers, identity, names] = await Promise.all([
+      api('api/environments'), api('api/services'), api('api/connections'), api('/api/me').catch(() => ({})), api('api/xxl-job/applications'),
     ])
     environments.value = envs || []
     applications.value = apps || []
     connections.value = centers || []
     me.value = identity
-    environment.value = envs.find(item => item.name === route.query.environment)?.name || envs.find(item => item.purpose === 'development')?.name || envs[0]?.name || ''
-    service.value = apps.find(item => item.name === route.query.service)?.name || ''
+    environment.value = envs.find(item => item.name === (environment.value || route.query.environment))?.name || envs.find(item => item.purpose === 'development')?.name || envs[0]?.name || ''
+    service.value ||= route.query.service || ''
+    boundNames.value = names
   } catch (err) {
+    loading.value = false
     error.value = err.message
   }
 }
@@ -97,11 +106,13 @@ async function initialize() {
 async function loadScope() {
   const sequence = ++scopeRequest
   bindings.value = []
+  taskPage.value = { items: [], total: 0 }
   group.value = null
   canTrigger.value = false
   clearTask()
   error.value = ''
   if (!service.value || !environment.value) {
+    alias.value = ''
     loading.value = false
     return
   }
@@ -260,10 +271,14 @@ function openBindings() {
   modal.value = ''
   showBindings.value = true
 }
-function closeBindings() {
+async function closeBindings() {
   showBindings.value = false
   refreshConnections()
-  loadScope()
+  try {
+    boundNames.value = await api('api/xxl-job/applications')
+  } catch (err) {
+    error.value = err.message
+  }
 }
 async function submit() {
   if (busy.value) return
@@ -314,7 +329,13 @@ async function submit() {
   }
 }
 
-watch([service, environment], () => {
+watch([service, environment, applicationOptions], () => {
+  const options = applicationOptions.value
+  const nextService = options.find(option => option.value === service.value)?.value || options[0]?.value || ''
+  if (nextService !== service.value) {
+    service.value = nextService
+    return
+  }
   offset.value = 0
   savedDraft.value = null
   loadScope()
@@ -335,18 +356,21 @@ onMounted(initialize)
     </Tabs>
     <div class="flex flex-wrap items-end gap-3 border-b pb-4">
       <Field class="w-44"><FieldLabel as="div">环境</FieldLabel><OptionPicker v-model="environment" :options="envOptions" placeholder="选择环境"/></Field>
-      <Field class="w-56"><FieldLabel as="div">应用</FieldLabel><OptionPicker v-model="service" :options="applications.map(applicationOption)" searchable placeholder="选择应用"/></Field>
+      <Field class="w-56"><FieldLabel as="div">应用</FieldLabel><OptionPicker v-model="service" :options="applicationOptions" :disabled="!applicationOptions.length" searchable placeholder="选择已绑定应用"/></Field>
       <Field v-if="bindings.length" class="w-56"><FieldLabel as="div">执行器</FieldLabel><OptionPicker :model-value="alias" :options="bindOptions" @update:model-value="selectAlias"/></Field>
-      <Button v-if="tab==='executors' && admin && service" variant="outline" @click="openBindings">应用资源绑定</Button>
+      <Button v-if="tab==='executors' && admin" variant="outline" @click="openBindings">应用资源绑定</Button>
     </div>
     <div v-if="savedDraft && tab==='tasks'" class="flex flex-wrap items-center gap-2 text-sm" role="status">
       <span>变更草稿 #{{ savedDraft.id }} 已保存</span><Button size="sm" variant="link" @click="router.push({path:'/changes',query:{item:savedDraft.id}})">查看变更及关联需求 / Bug</Button>
     </div>
     <div v-if="error" role="alert" class="flex flex-wrap items-center gap-3 text-sm text-destructive">
-      {{ error }}<Button variant="outline" size="sm" :disabled="loading" @click="service?loadScope():initialize()">重试</Button>
+      {{ error }}<Button variant="outline" size="sm" :disabled="loading" @click="initialize">重试</Button>
     </div>
     <div v-else-if="loading && !group" class="flex items-center gap-2 py-10 text-sm text-muted-foreground" role="status"><Spinner/>正在读取执行器与任务</div>
-    <div v-else-if="!service && tab==='tasks'" class="rounded-lg border px-5 py-10 text-sm text-muted-foreground">选择应用，查看该环境的任务和运行记录。</div>
+    <div v-else-if="!service && tab==='tasks'" class="rounded-lg border px-5 py-10">
+      <p class="text-sm text-muted-foreground">当前环境暂无绑定 XXL-JOB 执行器的应用。</p>
+      <Button v-if="admin" class="mt-3" variant="outline" @click="openBindings">应用资源绑定</Button>
+    </div>
     <div v-else-if="!selectedBinding && tab==='tasks'" class="rounded-lg border px-5 py-10">
       <h2 class="text-base font-medium">此应用尚未绑定执行器</h2>
       <Button v-if="admin" class="mt-3" variant="outline" @click="openBindings">应用资源绑定</Button>
@@ -372,7 +396,7 @@ onMounted(initialize)
           <span class="text-muted-foreground">{{ selectedBinding.connection }} · {{ group.addressType===1?'手动配置':'自动注册' }}</span>
           <code v-for="address in group.registryList" :key="address" class="break-all">{{ address }}</code>
         </div>
-        <p v-else class="px-4 py-5 text-sm text-muted-foreground">{{ service?'此环境暂无执行器绑定。':'选择应用查看执行器绑定。' }}</p>
+        <p v-else class="px-4 py-5 text-sm text-muted-foreground">此环境暂无执行器绑定。</p>
       </section>
     </div>
     <div v-else class="grid items-start gap-4" :class="task?'xl:grid-cols-[minmax(0,1.65fr)_minmax(22rem,1fr)]':''">
@@ -449,7 +473,7 @@ onMounted(initialize)
       </aside>
     </div>
 
-    <ApplicationResourcesEditor v-if="showBindings" :show="showBindings" :services="applications" :initial-service="service" @close="closeBindings"/>
+    <ApplicationResourcesEditor v-if="showBindings" :show="showBindings" :services="applications" :initial-service="service" allow-service-change @close="closeBindings"/>
     <Dialog :open="!!modal" @update:open="value=>{if(!value&&!busy)modal=''}">
       <DialogContent v-if="modal" class="max-h-[88dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
@@ -481,7 +505,7 @@ onMounted(initialize)
         </form>
         <DialogFooter>
           <Button variant="outline" :disabled="busy" @click="modal=''">{{ form.created || form.runIDs?.length?'关闭':'取消' }}</Button>
-          <Button v-if="form.created && service" :disabled="busy" @click="openBindings">应用资源绑定</Button>
+          <Button v-if="form.created" :disabled="busy" @click="openBindings">应用资源绑定</Button>
           <Button v-else-if="!form.created&&!form.runIDs?.length" type="submit" form="xxl-job-form" :disabled="busy">
             <Spinner v-if="busy"/>{{ {executor:'创建执行器',trigger:'确认执行一次',draft:'保存变更草稿'}[modal] }}
           </Button>

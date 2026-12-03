@@ -36,6 +36,6 @@ export function casePayload(draft){
  })
  if(draft.graph)validateGraph(steps,draft.graph)
  const data_rows=validateDataRows(draft.data_rows||[],steps.map(s=>({...s,request:{headers:{},assertions:[],...s.request}})))
- return {...(draft.scope==='scenario'?{scope:'scenario'}:{}),...(draft.graph?{graph:draft.graph}:{}),data_rows,...Object.fromEntries(['definition_version','visibility','id','revision','document_id','name','module','priority','preconditions','test_data'].map(k=>[k,draft[k]])),steps}
+ return {...(draft.scope==='scenario'?{scope:'scenario'}:{}),...(draft.graph?{graph:draft.graph}:{}),...(draft.document_origin?{document_origin:draft.document_origin}:{}),data_rows,...Object.fromEntries(['definition_version','visibility','id','revision','document_id','name','module','priority','preconditions','test_data'].map(k=>[k,draft[k]])),steps}
 }
 export function recordSource(run){return run.case_id>0||run.suite_id>0?'case':'manual'}

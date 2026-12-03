@@ -2,7 +2,7 @@
 name: devops-api-testing
 description: 通过研发效能平台 MCP 创建或修改接口测试用例、测试集与画布，编排条件、并行与汇合，执行回归、检索报告和停止指定运行。适用于平台接口测试与回归任务；普通编码或文档维护不自动创建或执行测试。
 metadata:
-  version: "1.4.0"
+  version: "1.5.2"
 ---
 
 # 接口测试与画布
@@ -10,6 +10,8 @@ metadata:
 使用用户已连接的研发效能平台 MCP。下文工具名为逻辑名称，调用客户端实际暴露的对应工具；地址和凭据沿用客户端配置。先读取 `get_agent_capabilities`，按本次任务需要核对工具、图定义版本和限制。工具缺失时说明平台版本/连接缺项，不绕过 MCP 直连管理端口。
 
 ## 确定范围与预期
+
+读取场景执行上下文后，按每个入口的 `input_status` 处理。`needs_bindings` 列出的 `missing_bindings` 需在应用环境配置中绑定；`needs_parameters` 的普通样本取自 `run_parameters`，通过 `targets[应用].parameters` 传入本次值。`invalid_target` 需核对入口，`ready` 可以继续预览。确认预览列出所提供的参数名。若上下文未返回 `input_status`，核对已有的缺项和入口字段。工具缺失时，可向 `get_agent_capabilities` 提供当前连接实际发现的 `client_tools` 和已核对的 `installed_skills` 版本。
 
 - 区分本次目标：生成草稿、保存用例、编辑布局或执行测试。用户要求创建画布时创建测试定义；保存完成后按该定义显示节点与连线，不因保存自动执行。
 - 用 `list_applications`、`list_environments` 和用户已确认的上下文确定应用及具体环境，沿用已有入口。单应用用例传顶层 `service`；跨应用业务场景省略顶层 `service`，每个 HTTP 节点填 `service/application_id`（稳定身份由校验补齐），控制节点不绑定应用。场景不属于某个应用；本次环境用于授权和执行，不为每个环境复制用例。
@@ -26,6 +28,8 @@ metadata:
 4. `save_api_test_case` 返回完整定义的前后预览与 `confirmation_id`。展示应用、环境、原修订、节点/连线/参数/断言的实际变化；在用户看过本次预览并明确同意后，调用 `confirm_platform_action` 保存。保存不等于执行或通过。
 5. 确认成功后核对回执中的用例ID和新修订；需要时重新读取。发生修订冲突时保留候选、重读差异再预览，不能只替换修订号覆盖他人修改。
 
+**批量新增（例如迁移 Apifox）**：读取 `get_agent_capabilities.testing.batch_case_save`。先用已有 ID／回执和完整定义核对已保存的用例，从本批排除已确认保存的条目；同名不足以判断重复。将余下的新用例一起通过 `save_api_test_case` 的 `cases` 提交，省略 `case`。每条 `id/revision` 为 0，同批使用同一个应用，或省略 `service` 以保存跨应用场景。最多 50 条、整批 2 MiB。展示整批的应用、环境、用例清单和重要断言变化，说明仅保存。用户确认一次后调用 `confirm_platform_action`，按回执逐项核对用例 ID 和修订。平台在一个事务保存整批。遇到 `executing/uncertain` 时核对原 `confirmation_id` 和列表，禁止重复提交。旧服务若未公开批量能力，说明限制，保留待保存的完整定义。
+
 有序步骤、条件和并行都引用同一套请求/断言定义。条件使用上游提取变量或明确的数据/用例输入；并行分支隔离输入，汇合后才可消费各分支输出。控制节点不发送HTTP。按需读取参考文件中的图限制，不推断支持循环、任意脚本、失败恢复分支或自动重试。
 
 ## 测试集与整组回归
@@ -36,6 +40,7 @@ metadata:
 
 ## 执行与核对
 
+- 从 Bug 发起回归时，在 `execute_api_test` 一并传入原 Bug 的平台工作项编号 `bug_id`。核对预览 `regression_bug` 的编号和标题后确认一次。终态报告自动关联原 Bug。若 `bug_evidence_error` 提示回写失败，在原报告点「重试关联回归结果」补回证据。仅具备测试权限或客户端工具未暴露 `bug_id` 时，指出具体缺项，保留原回归意图。
 - 用户要求执行时，先读 `get_api_test_context` 获取当前入口 `key/fingerprint` 和可用变量名，读取待执行用例或测试集及全部成员的准确修订。入口列表为空、引用变量缺失或认证方案无效时，指出具体配置缺项；不得以猜测地址或直接传明文凭据补齐。HTTP 200 仅为传输状态，业务成功还需明确的字段/状态断言。凭据使用环境已绑定的受保护变量引用，不接收明文密码、Token，也不把文档的 `servers` 当成实际执行目标。
 - 调用 `execute_api_test`，传 `service/environment/target_key/target_fingerprint/case_id/case_revision` 和执行目的。执行已保存用例时不同时传 `request`。先展示此次执行预览；用户在看到具体目标、修订、参数组和影响后明确同意，再确认原 `confirmation_id`。保护环境沿用服务端管理员/目的要求。
 - 跨应用场景调用相同工具但省略顶层 `service`。`get_api_test_context` 必须带 `case_id/environment`，只使用各应用都绑定的同一环境；逐项选择返回的 `applications[].targets`，执行时提交 `targets:{service:{key,fingerprint,variables_digest}}` 和准确 `case_id/case_revision`。预览展示全部应用、入口和保护状态。`{{var.NAME}}` 使用当前节点应用的变量及认证；跨节点业务数据用 `{{step.NAME}}` 传递。Key 必须同时覆盖每个节点应用，不能因场景无归属而扩大授权。旧单应用用例可复制成场景，保留原用例和报告。
