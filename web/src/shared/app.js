@@ -4,6 +4,7 @@ import {SidebarProvider} from '@/components/ui/sidebar'
 import FeedbackHost from './components/FeedbackHost.vue'
 import './shadcn.css'
 import './business.css'
+import './status.css'
 import {installWorkspaceNavigation,installWorkspaceRouterSync} from './workspaceNavigation.js'
 installWorkspaceNavigation()
 export function createApp(App){

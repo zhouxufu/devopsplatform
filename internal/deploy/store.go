@@ -610,6 +610,9 @@ func (s *Store) DeleteService(name string) error {
 	if err := instanceOperationBusy(tx, name, "", ""); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(`DELETE FROM api_test_client_links WHERE application_id=(SELECT application_id FROM services WHERE name=?)`, name); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(`DELETE FROM service_environment_hosts WHERE service=?`, name); err == nil {
 		_, err = tx.Exec(`DELETE FROM service_environments WHERE service=?`, name)
 	}

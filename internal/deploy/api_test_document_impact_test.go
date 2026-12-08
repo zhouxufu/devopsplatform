@@ -24,6 +24,17 @@ func impactSnapshot(t *testing.T, st *Store, env, version, typ string, removed b
 func TestAPIDocumentImpactReviewsIsolationAndNewRevision(t *testing.T) {
 	st, h := apiTestingFixture(t)
 	base := impactSnapshot(t, st, "test", "1", "integer", false)
+	origin := &apiTestDocumentOrigin{Service: "orders", Environment: "test", Protocol: "http", SnapshotID: base, OperationID: "get /orders/{id}"}
+	if err := st.validateTestDocumentOrigin(st.GetService("orders").ApplicationID, origin); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*apiTestDocumentOrigin){func(o *apiTestDocumentOrigin) { o.Environment = "prod" }, func(o *apiTestDocumentOrigin) { o.OperationID = "delete /missing" }, func(o *apiTestDocumentOrigin) { o.Service = "other" }, func(o *apiTestDocumentOrigin) { o.WorkItemID = -1 }} {
+		wrong := *origin
+		change(&wrong)
+		if err := st.validateTestDocumentOrigin(st.GetService("orders").ApplicationID, &wrong); err == nil {
+			t.Fatalf("invalid origin accepted: %+v", wrong)
+		}
+	}
 	c := saveTeamCase(t, h, "alice", "member", apiTestCase{Name: "查询订单", Visibility: "team", DocumentID: base, Steps: []apiTestStep{{Name: "查询", DocumentID: base, OperationID: "get /orders/{id}", Request: apitest.Request{Path: "/orders/7"}}}})
 	private := saveTeamCase(t, h, "alice", "member", apiTestCase{Name: "私人", DocumentID: base, Request: apitest.Request{Path: "/orders/7"}})
 	next := impactSnapshot(t, st, "test", "2", "string", false)

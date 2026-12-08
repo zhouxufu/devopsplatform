@@ -88,3 +88,21 @@ test('opening or editing a test case keeps the workspace title renderable',()=>{
  assert.equal(workspaceTitle(execution,workspaces),'执行测试')
  assert.equal(workspaceTitle(report,workspaces),'执行测试 · 测试报告 · orders')
 })
+
+test('a scenario regression round trip resumes its own list and execution workspace',()=>{
+ const context='bug=7&environment=test'
+ const list=ws(1,'#/test-cases?service=&'+context)
+ const run=ws(2,'#/test-execution?scope=scenario&service=&case=3&'+context)
+ const returnLink='#/test-cases?scope=scenario&'+context
+ const runLink='#/test-execution?scope=scenario&case=3&'+context
+ assert.equal(chooseWorkspace([list,run],plugin.name,returnLink).workspace.id,1)
+ assert.equal(chooseWorkspace([list,run],plugin.name,runLink).workspace.id,2)
+ const runtime=runtimeWorkspaceHash(runLink,plugin.name)
+ assert.equal(workspaceTarget(plugin.name,runtime).key,workspaceTarget(plugin.name,run.hash).key)
+ for(const other of [returnLink.replace('bug=7','bug=8'),returnLink.replace('environment=test','environment=dev'),runLink.replace('case=3','case=4'),runLink.replace('scope=scenario&','')]){
+  assert.equal(chooseWorkspace([list,run],plugin.name,other),null)
+ }
+ const single=ws(3,'#/test-cases?service=orders&target=entry&'+context)
+ assert.equal(chooseWorkspace([single],plugin.name,single.hash.replace('target=entry','target=host')),null)
+ assert.equal(chooseWorkspace([single],plugin.name,single.hash.replace('service=orders','service=other')),null)
+})

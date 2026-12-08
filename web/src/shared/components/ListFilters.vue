@@ -1,12 +1,12 @@
 <script setup>
 import {SlidersHorizontalIcon} from '@lucide/vue'
 import {Badge,Button,Collapsible,CollapsibleContent,CollapsibleTrigger} from '../shadcn-ui.js'
-defineProps({modelValue:Boolean,activeCount:{type:Number,default:0}})
+defineProps({modelValue:Boolean,compact:Boolean,activeCount:{type:Number,default:0}})
 defineEmits(['update:modelValue'])
 </script>
 
 <template>
-  <Collapsible :open="modelValue" @update:open="$emit('update:modelValue',$event)" data-slot="list-filters" class="mb-5 min-w-0 space-y-3" aria-label="列表筛选">
+  <Collapsible :open="modelValue" @update:open="$emit('update:modelValue',$event)" data-slot="list-filters" class="min-w-0" :class="compact?'mb-2 space-y-2':'mb-5 space-y-3'" aria-label="列表筛选">
     <div class="flex min-w-0 flex-wrap items-center gap-2 [&>input]:min-w-48 [&>input]:max-w-sm [&>input]:flex-1 [&>[data-slot=input-group]]:min-w-48 [&>[data-slot=input-group]]:max-w-sm [&>[data-slot=input-group]]:flex-1">
       <slot/>
       <div class="ml-auto flex min-w-0 flex-wrap items-center gap-2">

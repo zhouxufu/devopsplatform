@@ -349,6 +349,12 @@ func (s *Store) DeleteEnvironment(name string) error {
 	if _, err = tx.Exec(`DELETE FROM deploy_meta WHERE key=?`, "delivery_policy:"+name); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(`DELETE FROM api_test_environment_clients WHERE environment=?`, name); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`DELETE FROM api_test_client_links WHERE environment=?`, name); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(`DELETE FROM environments WHERE name=?`, name); err != nil {
 		return err
 	}
@@ -691,6 +697,9 @@ func (s *Store) DeleteServiceEnvironment(service, environment string) error {
 		return err
 	}
 	if err := instanceOperationBusy(tx, service, environment, ""); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM api_test_client_links WHERE environment=? AND application_id=(SELECT application_id FROM services WHERE name=?)`, environment, service); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM service_environment_hosts WHERE service=? AND environment=?`, service, environment); err != nil {

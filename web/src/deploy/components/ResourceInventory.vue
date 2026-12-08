@@ -7,10 +7,11 @@ import {PlusIcon,RefreshCwIcon} from '@lucide/vue'
 import DataTable from '../../shared/components/DataTable.vue'
 import OptionPicker from '../../shared/components/OptionPicker.vue'
 import {filterResourceInventory,resourceInventory} from '../resourceWorkspace.js'
-import {resourceConnectionStatus} from '../resourceExperience.js'
+import {resourceCheckLabels,resourceConnectionStatus} from '../resourceExperience.js'
 import {resourceKindLabels} from '../resourceConnections.js'
+import {openWorkspace} from '../../research/api.js'
 import {Badge,Button,DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuTrigger,Empty,EmptyHeader,EmptyTitle,EmptyDescription,EmptyContent,Input,Spinner} from '../../shared/shadcn-ui.js'
-const props=defineProps({connections:Array,hosts:Array,environments:Array,connectionKinds:Array,allowHosts:Boolean,hostOnly:Boolean,loading:Boolean,error:String,showAgents:Boolean,hostPending:Object,connectionPending:Object,hostTests:Object,connectionTests:Object,agentState:Function})
+const props=defineProps({request:{type:Function,required:true},connections:Array,hosts:Array,environments:Array,connectionKinds:Array,allowHosts:Boolean,hostOnly:Boolean,loading:Boolean,error:String,showAgents:Boolean,hostPending:Object,connectionPending:Object,hostTests:Object,connectionTests:Object,agentState:Function})
 const emit=defineEmits(['create','edit','fork','remove','test','refresh','agent-config','agent-check','agent-install','agent-deployment','audit'])
 const query=ref(''),kind=ref(''),page=ref(1)
 const kinds=computed(()=>[...(props.allowHosts?[{value:'host',label:'主机（SSH）'}]:[]),...(props.connectionKinds||[])])
@@ -27,10 +28,38 @@ const pending=row=>row.category==='hosts'?props.hostPending||{}:props.connection
 const testing=row=>(row.category==='hosts'?props.hostTests:props.connectionTests)?.[row.name]
 const busy=row=>props.loading||!!pending(row)[row.name]||testing(row)==='testing'
 const columns=computed(()=>props.hostOnly?[{id:'name',label:'主机',size:200,required:true,flex:true},{id:'endpoint',label:'地址',size:220,flex:true},{id:'environmentLabel',label:'环境',size:120},{id:'agent',label:'Agent 状态',size:160,enabled:props.showAgents},{id:'actions',label:'操作',size:420,required:true,pin:'right'}]:[{id:'name',label:'名称',size:200,required:true},{id:'typeLabel',label:'类型',size:180},{id:'endpoint',label:'地址 / 实例',size:280,flex:true},{id:'environmentLabel',label:'适用范围',size:140},{id:'status',label:'连接状态',size:120},{id:'actions',label:'操作',size:220,required:true,pin:'right'}])
+const usageName=ref(''),usage=ref(null),usageError=ref('')
+let usageRequest=0
+async function showUsage(name){
+ const request=++usageRequest
+ usageName.value=name;usage.value=null;usageError.value=''
+ try{
+  const data=await props.request('api/connections/'+encodeURIComponent(name)+'/usage')
+  if(!Array.isArray(data.items))throw Error('绑定应用读取失败')
+  if(request===usageRequest)usage.value=data
+ }catch(e){if(request===usageRequest)usageError.value=e.message}
+}
+function openBinding(item){
+ const query=new URLSearchParams({environment:item.environment,alias:item.alias})
+ openWorkspace('deploy','#/svc/'+encodeURIComponent(item.service)+'/resources?'+query)
+}
 function clear(){query.value='';kind.value=''}
 </script>
 <template>
  <section :aria-label="hostOnly?'主机管理':'服务连接管理'" class="min-w-0 space-y-4">
+  <section v-if="usageName" aria-label="连接使用位置" class="space-y-2 border-b pb-3">
+   <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-sm font-semibold">{{usageName}} · 使用位置</h3><Button size="sm" variant="ghost" @click="usageName='';usageRequest++">收起</Button></div>
+   <p v-if="usageError" role="alert">{{usageError}} <Button size="sm" variant="outline" @click="showUsage(usageName)">重新读取</Button></p>
+   <p v-else-if="!usage" role="status">正在读取绑定应用…</p>
+   <template v-else>
+    <p v-if="usage.incomplete_applications?.length" class="text-sm">以下应用的配置需要核对：{{usage.incomplete_applications.join('、')}}</p>
+    <p v-if="!usage.items.length" class="text-sm text-muted-foreground">已读取的绑定中没有使用此连接的应用。</p>
+    <ul class="divide-y"><li v-for="item in usage.items" :key="JSON.stringify([item.service,item.environment,item.alias])" class="flex flex-wrap items-center gap-x-4 gap-y-1 py-1.5 text-sm">
+     <Button variant="link" size="sm" @click="openBinding(item)">{{item.service}} / {{item.environment}} · {{item.alias}}</Button>
+     <span v-if="item.group">共享组 {{item.group}}</span><span class="text-muted-foreground">{{item.checked_at?new Date(item.checked_at*1000).toLocaleString('zh-CN')+' · '+(resourceCheckLabels[item.status]||item.status):'尚无绑定校验记录'}}</span>
+    </li></ul>
+   </template>
+  </section>
   <div class="flex flex-wrap items-center gap-3">
    <Input v-model="query" class="w-full sm:max-w-sm" :placeholder="hostOnly?'搜索主机名称、环境或地址':'搜索名称、类型或地址'" :aria-label="hostOnly?'搜索主机':'搜索服务连接'"/>
    <OptionPicker v-if="!hostOnly" v-model="kind" :options="[{value:'',label:'全部类型'},...kinds]" width="190px" aria-label="资源类型"/>
@@ -53,7 +82,7 @@ function clear(){query.value='';kind.value=''}
      <template v-if="hostOnly&&showAgents"><Button variant="ghost" size="sm" :disabled="busy(r)" @click="emit('agent-check',r)"><Spinner v-if="pending(r)[r.name]==='agent-check'"/>检测 Agent</Button><Button variant="ghost" size="sm" :disabled="busy(r)" @click="emit('agent-config',r)"><Spinner v-if="pending(r)[r.name]==='config-read'"/>采集配置</Button></template>
      <DropdownMenu><DropdownMenuTrigger as-child><Button variant="ghost" size="sm" :disabled="busy(r)">更多</Button></DropdownMenuTrigger><DropdownMenuContent align="end">
       <template v-if="r.category==='hosts'&&showAgents"><DropdownMenuItem @select="emit('agent-deployment',r)">部署 Agent 接入</DropdownMenuItem><DropdownMenuItem @select="emit('agent-install',r)">安装 / 升级 Agent</DropdownMenuItem></template>
-      <DropdownMenuItem v-if="r.category!=='hosts'" @select="emit('fork',r)">新建专用连接</DropdownMenuItem><DropdownMenuItem @select="emit('audit',r)">操作记录</DropdownMenuItem><DropdownMenuItem class="text-destructive" @select="emit('remove',r)">删除资源</DropdownMenuItem>
+      <DropdownMenuItem v-if="r.category!=='hosts'" @select="showUsage(r.name)">查看绑定应用</DropdownMenuItem><DropdownMenuItem v-if="r.category!=='hosts'" @select="emit('fork',r)">新建专用连接</DropdownMenuItem><DropdownMenuItem @select="emit('audit',r)">操作记录</DropdownMenuItem><DropdownMenuItem class="text-destructive" @select="emit('remove',r)">删除资源</DropdownMenuItem>
      </DropdownMenuContent></DropdownMenu>
     </div></template>
     <template #empty><Empty><EmptyHeader><EmptyTitle>{{loading?'正在读取资源':all.length?'没有匹配的资源':hostOnly?'尚未登记主机':'尚未添加服务连接'}}</EmptyTitle><EmptyDescription v-if="!all.length&&!loading">{{hostOnly?'登记主机后即可在应用环境直接选择；需要采集日志时再配置 Agent。':'添加所需服务连接，再在应用中按环境绑定。'}}</EmptyDescription></EmptyHeader><EmptyContent v-if="all.length&&!loading"><Button variant="outline" @click="clear">清空筛选</Button></EmptyContent></Empty></template>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {deliveryChangePayload,deliveryEntryProgress,deliveryResourceOptions,deliveryNextWorkspace,savedDeliverySelection} from './deliveryEntry.js'
+import {deliveryChangePayload,deliveryEntryProgress,deliveryResourceOptions,deliveryNextWorkspace,savedDeliverySelection,workItemDeliveryHash} from './deliveryEntry.js'
 import {deliveryRows,expandDeliveryRows} from './deliveryContent.js'
 import {validateDeliveryChange} from './deliveryValidation.js'
 test('saving a new row preserves its selected identity without choosing an old or ambiguous title',()=>{
@@ -42,6 +42,8 @@ test('resource options show useful descriptions or config filenames but submit s
  assert.deepEqual(deliveryResourceOptions(undefined,'mysql'),[])
 })
 test('next-step navigation retains work item identity and never starts execution',()=>{
+ assert.equal(workItemDeliveryHash(24,[71,70]),'#/orchestration?work_items=24&selected_changes=71,70')
+ for(const ids of [[],[71,0],['70']])assert.equal(workItemDeliveryHash(24,ids),null)
  assert.deepEqual(deliveryNextWorkspace('changes',[21,12]),{plugin:'deploy',hash:'#/orchestration?changes=21,12'})
  for(const ids of [[],[0],[1,'2&publish=1']])assert.equal(deliveryNextWorkspace('changes',ids),null)
  assert.deepEqual(deliveryNextWorkspace('delivery',42),{plugin:'deploy',hash:'#/orchestration?work_items=42'})

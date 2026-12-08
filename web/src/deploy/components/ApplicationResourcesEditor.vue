@@ -11,7 +11,7 @@ import OptionPicker from '../../shared/components/OptionPicker.vue'
 import {toast} from '../../shared/composables/toast.js'
 import {confirmAction} from '../../shared/shadcnFeedback.js'
 import {Accordion,AccordionContent,AccordionItem,AccordionTrigger,Badge,Button,Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle,Empty,EmptyHeader,EmptyDescription,Field,FieldLabel,Spinner,Table,TableBody,TableCell,TableHead,TableHeader,TableRow,Tabs,TabsList,TabsTrigger} from '../../shared/shadcn-ui.js'
-const props=defineProps({show:Boolean,services:Array,initialService:String})
+const props=defineProps({show:Boolean,services:Array,initialService:String,initialAlias:String,initialEnvironment:String,allowServiceChange:Boolean})
 const emit=defineEmits(['close'])
 const api=inject('api'),resourcePlugin=inject('resourcePlugin','deploy')
 const directAPI=!location.pathname.startsWith('/api/plugins/')
@@ -46,6 +46,7 @@ watch(()=>props.show,async show=>{
  tab.value='bindings';mode.value='application';checkEnvironment.value='';shared.value=[];latest.value=null;baseline.value=null;loading.value=true
  try{[connections.value,environments.value,resourceGroups.value]=await Promise.all([api('api/connections'),api('api/environments'),api('api/resource-groups')]);service.value=props.initialService||props.services?.[0]?.name||'';await readResources()}
  catch(e){loadFailed.value=true;toast(e.message,'error')}finally{loading.value=false}
+ if(props.show&&!loadFailed.value&&props.initialAlias)locate({alias:props.initialAlias,environment:props.initialEnvironment})
 },{immediate:true})
 async function closeEditor(){if(busy.value)return;if(mode.value==='connections'&&!await connectionView.value?.closeAgentFlow?.())return;if(draftDirty.value&&!await confirmAction('关闭将放弃未保存的资源绑定修改。','保留草稿继续编辑？',{confirmButtonText:'放弃修改',cancelButtonText:'继续编辑'}))return;emit('close')}
 async function changeService(value){if(busy.value||value===service.value)return;if(draftDirty.value&&!await confirmAction('切换应用将放弃当前未保存的资源绑定，是否继续？'))return;service.value=value;await readResources()}
@@ -69,14 +70,25 @@ async function compareLatest(){if(busy.value)return;loading.value=true;try{lates
 function adoptRebase(){if(!rebased.value||rebased.value.conflicts.length)return;resources.value=rebased.value.draft;baseline.value=latest.value;latest.value=null;choices.value={};conflicted.value=false;checkedTargets=targetMap();toast('已合并最新配置与草稿，请核对差异后保存','success')}
 function applyCandidates(items){try{resources.value=mergeDiscoveredResources(resources.value,items);tab.value='changes';toast('候选已加入草稿，请核对环境映射后保存','success')}catch(e){toast(e.message,'error')}}
 function targetLabel(row){if(!row)return '无绑定';return [row.connection,...Object.entries(row.config||{}).map(([k,v])=>k+'='+v)].join(' / ')}
-function locate(check){tab.value='bindings';nextTick(()=>{if(resources.value.requirements.some(r=>r.alias===check.alias))bindingFields.value?.focusBinding(check.alias,check.environment);else if(resources.value.nacos_configs.some(r=>r.alias===check.alias))nacosPicker.value?.focusReference(check.alias,check.environment);else{shared.value=['groups'];toast('此资源来自共享组，请在共享资源中维护：'+check.alias,'info')}})}
+async function locate(check){
+ tab.value='bindings'
+ await nextTick()
+ if(resources.value.requirements.some(r=>r.alias===check.alias))bindingFields.value?.focusBinding(check.alias,check.environment)
+ else if(resources.value.nacos_configs.some(r=>r.alias===check.alias&&r.environment===check.environment))nacosPicker.value?.focusReference(check.alias,check.environment)
+ else if(inherited.value.some(group=>group.bindings?.some(r=>r.alias===check.alias&&r.environment===check.environment))){
+  shared.value=['groups'];toast('请在共享资源组中维护 '+check.alias,'info')
+ }else{
+  bindingFields.value?.focusInvalid({selector:'.add-resource'})
+  toast('当前环境缺少 '+check.alias+' 的绑定，请补充资源声明或环境映射','info')
+ }
+}
 </script>
 <template>
  <Dialog :open="show" @update:open="value=>{if(!value)closeEditor()}"><DialogContent class="flex h-[90dvh] max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(1240px,94vw)]" :show-close-button="!busy" @interact-outside="event=>event.preventDefault()" @escape-key-down="event=>{if(busy)event.preventDefault()}">
   <DialogHeader class="shrink-0 border-b px-5 py-4 pr-12"><DialogTitle>{{mode==='connections'?'资源连接':'应用资源绑定'}}</DialogTitle><DialogDescription class="sr-only">按环境维护资源映射、核验目标与核对差异；保存不执行发布</DialogDescription></DialogHeader>
   <div v-if="mode==='connections'" class="min-h-0 flex-1 overflow-auto p-4"><Button variant="ghost" @click="returnToApplication">← 返回应用绑定，保留草稿</Button><ResourcesView ref="connectionView" initial-section="connections" @state="connectionState=$event" :plugin="resourcePlugin" :directAPI="directAPI"/></div>
   <div v-show="mode!=='connections'" class="flex min-h-0 flex-1 flex-col">
-   <div class="shrink-0 space-y-3 border-b px-5 py-3"><div class="flex flex-wrap items-center justify-between gap-2"><OptionPicker v-if="!initialService" :model-value="service" :options="(services||[]).map(applicationOption)" :disabled="busy" aria-label="绑定应用" @update:model-value="changeService"/><strong v-else>{{services?.find(s=>s.name===service)?.display_name||service}}</strong><div class="flex flex-wrap gap-1"><Badge variant="secondary">修订 {{resources.revision||0}}</Badge><Button variant="ghost" size="sm" :disabled="busy" @click="openConnections">连接管理</Button><Button variant="ghost" size="sm" :disabled="busy||connectionReading" @click="refreshConnections"><Spinner v-if="connectionReading"/>刷新连接</Button></div></div><Tabs v-model="tab"><TabsList class="max-w-full flex-wrap h-auto!"><TabsTrigger value="bindings">资源配置</TabsTrigger><TabsTrigger value="overview">环境对照</TabsTrigger><TabsTrigger value="checks">目标核验</TabsTrigger><TabsTrigger value="discover">识别依赖</TabsTrigger><TabsTrigger value="changes">保存差异 <Badge variant="secondary">{{diff.bindings.length}}</Badge></TabsTrigger></TabsList></Tabs></div>
+   <div class="shrink-0 space-y-3 border-b px-5 py-3"><div class="flex flex-wrap items-center justify-between gap-2"><OptionPicker v-if="allowServiceChange||!initialService" :model-value="service" :options="(services||[]).map(applicationOption)" :disabled="busy" aria-label="绑定应用" @update:model-value="changeService"/><strong v-else>{{services?.find(s=>s.name===service)?.display_name||service}}</strong><div class="flex flex-wrap gap-1"><Badge variant="secondary">修订 {{resources.revision||0}}</Badge><Button variant="ghost" size="sm" :disabled="busy" @click="openConnections">连接管理</Button><Button variant="ghost" size="sm" :disabled="busy||connectionReading" @click="refreshConnections"><Spinner v-if="connectionReading"/>刷新连接</Button></div></div><Tabs v-model="tab"><TabsList class="max-w-full flex-wrap h-auto!"><TabsTrigger value="bindings">资源配置</TabsTrigger><TabsTrigger value="overview">环境对照</TabsTrigger><TabsTrigger value="checks">目标核验</TabsTrigger><TabsTrigger value="discover">识别依赖</TabsTrigger><TabsTrigger value="changes">保存差异 <Badge variant="secondary">{{diff.bindings.length}}</Badge></TabsTrigger></TabsList></Tabs></div>
    <div class="min-h-0 min-w-0 flex-1 overflow-auto p-5">
     <div v-if="loading" class="flex items-center gap-2 py-3" role="status"><Spinner/>读取资源配置…</div>
     <div v-show="!loading" class="space-y-4">

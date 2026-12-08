@@ -47,6 +47,10 @@ func validBugAction(a string) bool {
 	return false
 }
 func (s *ToolService) actionBaseline(ctx context.Context, t *AccessToken, a *PlatformAction) (string, error) {
+	if a.Tool == "save_api_test_case" && a.Path == apiTestCaseBatchPath {
+		_, digest, err := s.previewTestCaseBatch(ctx, t, a)
+		return digest, err
+	}
 	if a.Tool == "mark_independent_changes_ready" {
 		result, err := s.platformRequest(ctx, t, "POST", a.Path+"/preview", nil, a.Body)
 		if err != nil {
@@ -183,6 +187,14 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 	case "configure_api_testing", "verify_api_authentication", "execute_api_test", "save_api_test_case", "save_api_test_layout", "save_api_test_suite", "stop_api_test_run":
 		if err := s.prepareTestingAction(ctx, t, name, args, &a); err != nil {
 			return nil, err
+		}
+		if bugID := intArg(args, "bug_id", 0); name == "execute_api_test" && bugID > 0 {
+			bug, err := s.regressionBug(ctx, t, bugID)
+			if err != nil {
+				return nil, err
+			}
+			a.Preview["regression_bug"] = bug
+			a.Body["bug_id"] = bugID
 		}
 	case "report_api_document", "patch_api_document":
 		var preview any
@@ -615,6 +627,9 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 			accessErr = scenarioAccess(t, a.Query.Get("environment"), a.TestingServices)
 		} else {
 			accessErr = testingAccess(t, a.Query.Get("service"), a.Query.Get("environment"))
+		}
+		if bugID := intArg(a.Body, "bug_id", 0); accessErr == nil && a.Tool == "execute_api_test" && bugID > 0 {
+			_, accessErr = s.regressionBug(ctx, t, bugID)
 		}
 		if err := accessErr; err != nil {
 			s.actions.finishAction(id, "stale", nil, err)

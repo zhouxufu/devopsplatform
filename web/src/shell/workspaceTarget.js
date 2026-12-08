@@ -8,6 +8,10 @@ const canonical=u=>{const entries=[...u.searchParams].filter(([key])=>key!=='ws'
 export function workspaceTarget(plugin,hash){
  const u=route(hash);if(!u)return null
  const q=u.searchParams
+ if(plugin==='api-center'&&['/test-cases','/test-execution'].includes(u.pathname)&&!q.get('service')){
+  q.delete('service')
+  if(u.pathname==='/test-cases'&&q.get('scope')==='scenario')q.delete('scope')
+ }
  if(plugin==='api-center'&&['/documents','/reports'].includes(u.pathname)){
   const scope=[q.get('detail_service')||q.get('service')||'',q.get('detail_environment')??q.get('environment')??'',q.get('detail_protocol')||q.get('protocol')||'http']
   if(scope[1]==='__unassigned')scope[1]=''

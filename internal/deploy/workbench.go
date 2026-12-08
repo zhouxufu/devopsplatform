@@ -21,8 +21,10 @@ func (s *Store) hasResourceApplication(name string) bool {
 	return s.db.QueryRow(`SELECT name FROM resource_applications WHERE name=?`, name).Scan(&found) == nil
 }
 
+const resourceApplicationNamesSQL = `SELECT name FROM resource_applications UNION SELECT name FROM services ORDER BY name`
+
 func (s *Store) resourceApplications() []map[string]string {
-	rows, err := s.db.Query(`SELECT name FROM resource_applications UNION SELECT name FROM services ORDER BY name`)
+	rows, err := s.db.Query(resourceApplicationNamesSQL)
 	out := []map[string]string{}
 	if err != nil {
 		return out

@@ -9,6 +9,17 @@ export function loopScopeRows(grant){return Object.entries(grant?.policies||{}).
 export function loopRelatedApplications(changes=[]){
  return [...new Set(changes.filter(c=>['code','artifact'].includes(c.kind)&&['draft','ready'].includes(c.status)&&typeof c.service==='string'&&c.service.trim()).map(c=>c.service))]
 }
+export function loopDeliveryScope(changes,task){
+ const restricted=task&&!task.grant.spec.draft_only
+ return changes.map(change=>{
+  let reason=''
+  if(!['code','artifact'].includes(change.kind))reason='需联合交付'
+  else if(change.status!=='ready')reason='尚未就绪'
+  else if(restricted&&change.owner!==task.owner)reason='其他提交人'
+  else if(restricted&&!task.grant.spec.applications?.includes(change.service))reason='超出授权应用'
+  return {change,reason}
+ })
+}
 export function loopApplicationRows(changes=[],services=[],selected=[],related=loopRelatedApplications(changes)){
  const names=new Map(services.map(s=>[s.name,s.display_name||s.name]))
  return [...new Set([...related,...selected])].map(name=>({name,label:names.get(name)||name,related:related.includes(name)}))

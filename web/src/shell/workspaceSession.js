@@ -59,6 +59,7 @@ export function runtimeWorkspaceHash(value,plugin){
   }
   if(plugin==='research'&&/^\/work\/\d+$/.test(url.pathname)&&input.get('action')==='preview')query.set('action','preview')
   if(plugin==='api-center'&&['/documents','/reports','/testing','/test-cases','/test-execution'].includes(url.pathname)){
+   if(['/test-cases','/test-execution'].includes(url.pathname)&&input.get('scope')==='scenario')query.set('scope','scenario')
    const requirement=input.get('requirement')
    if(url.pathname==='/documents'&&/^[1-9]\d{0,17}$/.test(requirement||''))query.set('requirement',requirement)
    for(const key of ['protocol','detail_protocol']){const v=input.get(key);if(['http','dubbo'].includes(v))query.set(key,v)}

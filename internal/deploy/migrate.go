@@ -47,6 +47,8 @@ var deployMigrationTables = func() []deployMigrationTable {
 		migrationTable("api_test_case_access", "case_id,visibility", "case_id"),
 		migrationTable("api_test_suites", "id,application_id,owner,visibility,document,revision,deleted,updated_at", "id"),
 		migrationTable("api_test_run_index", "run_id,application_id,owner,source,environment,case_id,suite_id,name", "run_id"),
+		migrationTable("api_test_environment_clients", "environment,client_key,document,revision", "environment,client_key"),
+		migrationTable("api_test_client_links", "environment,client_key,application_id", "environment,client_key,application_id"),
 		migrationTable("api_test_profiles", "application_id,environment,document,revision", "application_id,environment"),
 		migrationTable("api_test_cases", "id,application_id,owner,document,revision,deleted,updated_at", "id"),
 		migrationTable("api_test_runs", "id,application_id,service,owner,request_key,request_digest,document,status,created_at,updated_at", "id"),
