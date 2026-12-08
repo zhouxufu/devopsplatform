@@ -3,12 +3,14 @@ package deploy
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"logplatform/pkg/apitest"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,11 +21,60 @@ import (
 // empty application_id). Every HTTP node names a real, stable application.
 // Legacy application-owned cases and reports keep their original namespaces.
 type apiScenarioSelection struct {
-	Key             string `json:"key"`
-	Fingerprint     string `json:"fingerprint"`
-	VariablesDigest string `json:"variables_digest"`
+	Parameters      map[string]string `json:"parameters,omitempty"`
+	Key             string            `json:"key"`
+	Fingerprint     string            `json:"fingerprint"`
+	VariablesDigest string            `json:"variables_digest"`
 }
+type apiScenarioParameter = apitest.RunParameter
+
+func scenarioInputs(c *apiTestCase, service string, profile apiTestProfile, key string, variables map[string]string) ([]apiScenarioParameter, []string) {
+	refs := map[string]bool{}
+	for _, step := range c.Steps {
+		if !isTestRequest(step) || step.Service != service {
+			continue
+		}
+		target := step.TargetKey
+		if target == "" {
+			target = key
+		}
+		auth := scenarioTargetAuth(profile, target)
+		if step.Request.Mode == "dubbo" {
+			auth = apitest.Auth{}
+		}
+		for name, editable := range apitest.RunInputReferences(step.Request, auth) {
+			old, seen := refs[name]
+			refs[name] = editable && (!seen || old)
+		}
+	}
+	// An implicit protocol target may use another entry's login configuration.
+	protect := func(auth apitest.Auth) {
+		for name := range apitest.RunInputReferences(apitest.Request{}, auth) {
+			if _, used := refs[name]; used {
+				refs[name] = false
+			}
+		}
+	}
+	protect(profile.Auth)
+	for _, entry := range profile.Entries {
+		protect(entry.Auth)
+	}
+	var parameters []apiScenarioParameter
+	var bindings []string
+	for name, editable := range refs {
+		if editable && testClientKey(name) == "" {
+			parameters = append(parameters, apiScenarioParameter{Name: name, Configured: variables[name] != ""})
+		} else if variables[name] == "" {
+			bindings = append(bindings, name)
+		}
+	}
+	sort.Slice(parameters, func(i, j int) bool { return parameters[i].Name < parameters[j].Name })
+	sort.Strings(bindings)
+	return parameters, bindings
+}
+
 type apiScenarioInput struct {
+	BugID            int64                           `json:"bug_id,omitempty"`
 	RequestID        string                          `json:"request_id"`
 	Environment      string                          `json:"environment"`
 	CaseID           int64                           `json:"case_id"`
@@ -61,6 +112,15 @@ func scenarioServices(c *apiTestCase) []string {
 }
 func (s *Store) validateScenario(c *apiTestCase) error {
 	c.Scope = "scenario"
+	if origin := c.DocumentOrigin; origin != nil {
+		sv := s.GetService(origin.Service)
+		if sv == nil || !slices.Contains(scenarioServices(c), origin.Service) {
+			return fmt.Errorf("来源接口须属于场景中的应用")
+		}
+		if err := s.validateTestDocumentOrigin(sv.ApplicationID, origin); err != nil {
+			return err
+		}
+	}
 	if c.DocumentID != 0 {
 		return fmt.Errorf("业务场景的接口文档请关联到具体节点")
 	}
@@ -171,8 +231,21 @@ func (s *Store) scenarioContext(c *apiTestCase, environment string) (map[string]
 		sort.Strings(keys)
 		targets := s.apiTestTargets(sv, env, p)
 		for i := range targets {
-			if scenarioVariablePreflight(c, name, scenarioTargetAuth(p, targets[i].Key), variables) != nil {
+			targets[i].OAuthClients, err = s.scenarioTestClients(c, sv, environment, p, targets[i].Key)
+			if err != nil {
+				return nil, err
+			}
+			targets[i].RunParameters, targets[i].MissingBindings = scenarioInputs(c, name, p, targets[i].Key, variables)
+			if len(targets[i].MissingBindings) > 0 {
 				targets[i].CredentialReferencesValid = false
+				targets[i].InputStatus = "needs_bindings"
+			} else if targets[i].CredentialReferencesValid {
+				for _, field := range targets[i].RunParameters {
+					if !field.Configured {
+						targets[i].InputStatus = "needs_parameters"
+						break
+					}
+				}
 			}
 		}
 		applications = append(applications, map[string]any{"service": name, "application_id": sv.ApplicationID, "display_name": sv.DisplayName, "enabled": p.Enabled, "targets": targets, "variables": keys, "variables_digest": s.privateOperationDigest(variables), "revision": p.Revision, "protected": env.Protected})
@@ -201,6 +274,11 @@ func (m *apiTestManager) startScenario(owner string, admin bool, in apiScenarioI
 	}
 	if m.closing || len(m.jobs) >= 4 || m.owners[owner] >= 1 {
 		return nil, fmt.Errorf("已有测试执行或服务正在停止，请先等待或核对原记录")
+	}
+	if in.BugID != 0 {
+		if item := m.st.GetWorkItem(in.BugID); item == nil || item.Kind != "bug" {
+			return nil, fmt.Errorf("关联 Bug 不存在")
+		}
 	}
 	c, err := m.st.apiTestCase("", owner, in.CaseID)
 	if err != nil || c.Revision != in.CaseRevision {
@@ -247,6 +325,7 @@ func (m *apiTestManager) startScenario(owner string, admin bool, in apiScenarioI
 		if target == nil || !target.CredentialReferencesValid || target.Fingerprint != selection.Fingerprint {
 			return nil, fmt.Errorf("应用 %s 的入口、认证或部署已变化，请重新预览", name)
 		}
+		profile := p
 		if strings.HasPrefix(target.Key, "endpoint:") {
 			for _, entry := range p.Entries {
 				if target.Key == "endpoint:"+entry.Key {
@@ -262,11 +341,22 @@ func (m *apiTestManager) startScenario(owner string, admin bool, in apiScenarioI
 		if selection.VariablesDigest == "" || selection.VariablesDigest != m.st.privateOperationDigest(variables) {
 			return nil, fmt.Errorf("应用 %s 的变量已变化，请重新预览", name)
 		}
-		if e = scenarioVariablePreflight(c, name, p.Auth, variables); e != nil {
-			return nil, e
+		parameters, bindings := scenarioInputs(c, name, profile, target.Key, variables)
+		if len(bindings) > 0 {
+			return nil, fmt.Errorf("应用 %s 缺少环境绑定：%s", name, strings.Join(bindings, "、"))
+		}
+		if err := apitest.ValidateRunParameters(parameters, selection.Parameters); err != nil {
+			return nil, fmt.Errorf("应用 %s：%w", name, err)
 		}
 		for key, value := range variables {
 			redactions[name+"."+key] = value
+		}
+		for key, value := range selection.Parameters {
+			variables[key] = value
+			redactions[name+".run."+key] = value
+		}
+		if e = scenarioVariablePreflight(c, name, p.Auth, variables); e != nil {
+			return nil, e
 		}
 		identity := apiScenarioRunTarget{Service: name, ApplicationID: sv.ApplicationID, Environment: in.Environment, Target: *target}
 		public = append(public, identity)
@@ -297,7 +387,8 @@ func (m *apiTestManager) startScenario(owner string, admin bool, in apiScenarioI
 	if len(rows) > 20 || len(rows)*len(c.Steps) > 100 {
 		return nil, fmt.Errorf("单次场景最多20组数据、100步")
 	}
-	v := apiTestRun{Scenario: true, Targets: public, Owner: owner, Name: c.Name, Environment: in.Environment, Status: "queued", CaseID: c.ID, CaseRevision: c.Revision, Source: "case", StartedAt: time.Now().Unix(), Result: apitest.Result{Events: []apitest.Event{}, Checks: []apitest.Check{}}}
+	v := apiTestRun{Scenario: true, BugID: in.BugID, Targets: public, Owner: owner, Name: c.Name, Environment: in.Environment, Status: "queued", CaseID: c.ID, CaseRevision: c.Revision, Source: "case", StartedAt: time.Now().Unix(), Result: apitest.Result{Events: []apitest.Event{}, Checks: []apitest.Check{}}}
+	v.DocumentOrigin = c.DocumentOrigin
 	planned := []apiTestPlannedUnit{}
 	for _, row := range rows {
 		data := map[string]any{}
@@ -500,11 +591,7 @@ func registerAPIScenarioRoutes(mux *http.ServeMux, st *Store, wj func(http.Respo
 		}
 		defer tx.Rollback()
 		if id == 0 {
-			res, e := tx.Exec(`INSERT INTO api_test_cases(application_id,owner,document,revision,deleted,updated_at) VALUES('',?,?,?,0,?)`, c.Owner, enc, c.Revision, time.Now().Unix())
-			err = e
-			if e == nil {
-				c.ID, _ = res.LastInsertId()
-			}
+			err = insertAPITestCase(tx, "", &c, enc)
 		} else {
 			res, e := tx.Exec(`UPDATE api_test_cases SET document=?,revision=?,updated_at=? WHERE id=? AND application_id='' AND owner=? AND revision=? AND deleted=0`, enc, c.Revision, time.Now().Unix(), id, c.Owner, oldRevision)
 			err = e
@@ -590,6 +677,26 @@ func registerAPIScenarioRoutes(mux *http.ServeMux, st *Store, wj func(http.Respo
 		}
 		wj(w, value)
 	})
+	mux.HandleFunc("POST /api/api-testing/scenario-cases/{id}/bindings", func(w http.ResponseWriter, r *http.Request) {
+		if !admin(r) {
+			fail(w, 403, "仅管理员可维护应用环境绑定")
+			return
+		}
+		c := getCase(w, r)
+		if c == nil {
+			return
+		}
+		var in scenarioBindingInput
+		if !decode(w, r, &in) {
+			return
+		}
+		if err := st.bindScenarioVariables(c, in); err != nil {
+			fail(w, 409, err)
+			return
+		}
+		st.Audit(actor(r), "configure", "api-test-environment-bindings", in.Service+"/"+in.Environment, map[string]any{"case_id": c.ID, "count": len(in.Values)})
+		wj(w, map[string]bool{"saved": true})
+	})
 	mux.HandleFunc("POST /api/api-testing/scenario-runs", func(w http.ResponseWriter, r *http.Request) {
 		var in apiScenarioInput
 		if !decode(w, r, &in) {
@@ -597,6 +704,10 @@ func registerAPIScenarioRoutes(mux *http.ServeMux, st *Store, wj func(http.Respo
 		}
 		v, err := st.apiTests.startScenario(actor(r), admin(r), in)
 		if err != nil {
+			var id int64
+			if st.db.QueryRow(`SELECT id FROM api_test_runs WHERE application_id='' AND owner=? AND request_key=?`, actor(r), in.RequestID).Scan(&id) == sql.ErrNoRows {
+				w.Header().Set("X-Scenario-Submission", "not-started")
+			}
 			fail(w, 409, err)
 			return
 		}

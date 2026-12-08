@@ -36,8 +36,17 @@ watch(policies,()=>{if(!props.managed&&job.value?.state==='preview'){job.value=n
 watch(()=>[props.apps,props.request?.environment],()=>{const next={};for(const service of props.apps||[])next[service]={mode:props.protected?'isolated':'integration',base_branch:'',target_branch:'',...props.defaults[service]?.code_policy,...policies.value[service]};if(JSON.stringify(policies.value)!==JSON.stringify(next))policies.value=next},{immediate:true,deep:true})
 const post=(url,body)=>api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
 async function action(fn){if(busy.value)return;const generation=sequence;busy.value=true;error.value='';try{await fn()}catch(e){if(generation===sequence){error.value=e.message;toast(readinessIssue.value?.message||e.message,'error')}}finally{busy.value=false}}
-function accept(value){job.value=value;try{sessionStorage.setItem(storageKey(),value.id)}catch{}if(value.state==='ready'&&emitted!==value.id){emitted=value.id;emit('ready',{id:value.id,artifacts:Object.fromEntries(value.builds.map(b=>[b.service,b.artifact_id]))})}clearTimeout(timer);if(['merging','building'].includes(value.state))timer=setTimeout(poll,3000)}
-async function poll(){const id=job.value?.id,generation=sequence;if(!id)return;try{const next=await api('api/delivery/code-preparations/'+id);if(generation===sequence)accept(next)}catch(e){if(generation===sequence){error.value=e.message;timer=setTimeout(poll,5000)}}}
+function accept(value){
+ const previous=job.value
+ if(previous?.id===value.id&&previous.revision>value.revision)return
+ if(previous?.id===value.id&&previous.revision!==value.revision)scopeConfirmed.value=false
+ job.value=value
+ try{sessionStorage.setItem(storageKey(),value.id)}catch{}
+ if(value.state==='ready'&&emitted!==value.id){emitted=value.id;emit('ready',{id:value.id,artifacts:Object.fromEntries(value.builds.map(b=>[b.service,b.artifact_id]))})}
+ clearTimeout(timer)
+ if(['merging','building'].includes(value.state)||(props.managed&&value.state==='preview'))timer=setTimeout(poll,3000)
+}
+async function poll(){const id=job.value?.id,generation=sequence;if(!id)return;try{const next=await api('api/delivery/code-preparations/'+id);if(generation===sequence&&job.value?.id===id)accept(next)}catch(e){if(generation===sequence&&job.value?.id===id){error.value=e.message;clearTimeout(timer);timer=setTimeout(poll,5000)}}}
 async function inspect(){if(busy.value)return;const generation=++sequence;await action(async()=>{emit('invalidate');emitted='';const value=await post('api/delivery/code-preparations/preview',{delivery:{...props.request,artifacts:{},preflight_token:'',code_preparation_id:''},policies:policies.value,build_concurrency:buildConcurrency.value});if(generation===sequence)accept(value)})}
 async function operate(kind){await action(async()=>{
  if(kind==='resume'&&!recovery.value.enabled)throw Error(recovery.value.reason||'请先核对原任务')
@@ -47,7 +56,21 @@ async function operate(kind){await action(async()=>{
  const content=kind==='start'?'确认合并并推送到所选目标分支，然后构建？不会发布应用、SQL 或 Nacos。':kind==='cancel'?'确认终止原准备任务并释放未执行范围？原快照和审核记录保留，已推送的代码与已有制品不会撤回；不启动合并、构建或部署。':'验证指定目标分支包含全部冻结源提交，通过后恢复同一个任务并继续构建。不会自动发布应用。'
  if(!await confirmAction(kind==='retry-builds'?'只重试原提交和原配置的失败构建。成功制品保留，不重新合并或部署。':content,kind==='retry-builds'?'从原提交重试构建':title,{confirmButtonText:kind==='retry-builds'?'重试构建':kind==='start'?'确认合并并构建':kind==='cancel'?'确认取消准备':recovery.value.actionLabel}))return
  if(generation!==sequence||job.value?.id!==id)return
- const next=await post('api/delivery/code-preparations/'+id+'/'+kind,{confirm:true,confirm_scope:scopeConfirmed.value,expected_revision:revision})
+ const changedMessage='原代码任务已更新，请核对当前状态和提交范围。'
+ if(job.value.revision!==revision)throw Error(changedMessage)
+ const path='api/delivery/code-preparations/'+id
+ let next
+ try{
+  next=await post(path+'/'+kind,{confirm:true,confirm_scope:scopeConfirmed.value,expected_revision:revision})
+ }catch(e){
+  if(e.message!=='代码任务修订已变化，请重新预览'&&e.message!=='operation already running')throw e
+  if(generation!==sequence||job.value?.id!==id)return
+  let current
+  try{current=await api(path)}catch{throw Error('原任务状态读取失败，请刷新准备单查看最新进度。')}
+  if(generation!==sequence||job.value?.id!==id)return
+  accept(current)
+  throw Error(changedMessage)
+ }
  if(generation===sequence){accept(next);if(kind==='cancel'&&next.preparation_run_id){const parent=await api('api/delivery/preparations/runs/'+next.preparation_run_id);if(parent.status!=='canceled')throw Error('代码准备已取消，原交付终止状态待核对；请核对原单，不要重复提交')}}
 })}
 onBeforeUnmount(()=>{++sequence;clearTimeout(timer);clearInterval(clock);emit('state',{active:false,pending:false})})

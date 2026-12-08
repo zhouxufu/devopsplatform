@@ -33,3 +33,8 @@ export function deliveryNextWorkspace(action,id){
  if(action==='version')return {plugin:'research',hash:'#/versions?add_work_item='+Number(id)}
  return null
 }
+export function workItemDeliveryHash(id,changeIDs){
+ const hash=deliveryNextWorkspace('delivery',id)?.hash
+ if(!hash||!Array.isArray(changeIDs)||!changeIDs.length||!changeIDs.every(value=>Number.isSafeInteger(value)&&value>0))return null
+ return `${hash}&selected_changes=${[...new Set(changeIDs)].join(',')}`
+}

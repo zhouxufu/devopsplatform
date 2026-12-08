@@ -40,6 +40,7 @@ type bugEvidence struct {
 	CreatedAt     int64              `json:"created_at"`
 	CanOpen       bool               `json:"can_open"`
 	ApplicationID string             `json:"application_id,omitempty"`
+	Scenario      bool               `json:"scenario,omitempty"`
 	Service       string             `json:"service,omitempty"`
 	Environment   string             `json:"environment,omitempty"`
 	RunID         int64              `json:"run_id,omitempty"`
@@ -88,8 +89,17 @@ func bugEvidenceHash(v any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func evidenceReferenceKey(kind, app, service string, run int64, log *bugLogEvidence) string {
+	return bugEvidenceHash(struct {
+		Kind, App, Service string
+		Run                int64
+		Log                *bugLogEvidence
+	}{kind, app, service, run, log})
+}
+
 func bugTestEvidence(run *apiTestRun, app string) bugEvidence {
 	v := bugEvidence{Kind: "test", Owner: run.Owner, ApplicationID: app, Service: run.Service, Environment: run.Environment, RunID: run.ID, Status: run.Status, SuiteID: run.SuiteID, SuiteRevision: run.SuiteRevision, CanOpen: true, TargetKey: run.Target.Key}
+	v.Scenario = run.Scenario
 	seen := map[int64]bool{}
 	for _, unit := range run.Units {
 		c := unit.CaseSnapshot
@@ -135,18 +145,25 @@ func (s *Store) prepareBugEvidence(in bugEvidenceInput, actor string) (bugEviden
 	var v bugEvidence
 	switch in.Kind {
 	case "test":
-		sv := s.GetService(in.Service)
-		if sv == nil {
-			return v, fmt.Errorf("应用不存在")
+		app := ""
+		if in.Service != "" {
+			sv := s.GetService(in.Service)
+			if sv == nil {
+				return v, fmt.Errorf("应用不存在")
+			}
+			app = sv.ApplicationID
 		}
-		run, e := s.apiTests.load(sv.ApplicationID, actor, in.RunID)
+		run, e := s.apiTests.load(app, actor, in.RunID)
 		if e != nil {
 			return v, e
+		}
+		if (app == "") != run.Scenario {
+			return v, fmt.Errorf("测试报告范围不匹配")
 		}
 		if run.Status == "running" || run.Status == "queued" {
 			return v, fmt.Errorf("请等待执行结束后关联结果")
 		}
-		v = bugTestEvidence(run, sv.ApplicationID)
+		v = bugTestEvidence(run, app)
 	case "log":
 		if in.Log == nil {
 			return v, fmt.Errorf("请选择一条日志")
@@ -200,11 +217,7 @@ func (s *Store) saveBugEvidence(in bugEvidenceInput, actor string) (bugEvidence,
 	if err != nil {
 		return v, err
 	}
-	ref := bugEvidenceHash(struct {
-		Kind, App, Service string
-		Run                int64
-		Log                *bugLogEvidence
-	}{v.Kind, v.ApplicationID, v.Service, v.RunID, v.Log})
+	ref := evidenceReferenceKey(v.Kind, v.ApplicationID, v.Service, v.RunID, v.Log)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return v, err
@@ -401,11 +414,16 @@ func registerBugEvidenceRoutes(mux *http.ServeMux, s *Store) {
 			if v.ID != id {
 				continue
 			}
-			if v.Kind != "test" || v.Service == "" || len(v.Cases) == 0 {
+			if v.Kind != "test" || (v.Service == "" && !v.Scenario) || len(v.Cases) == 0 {
 				deliveryWriteError(w, 409, "该证据没有可复用的用例，请在接口测试中选择用例")
 				return
 			}
 			q := url.Values{"service": {v.Service}, "environment": {v.Environment}, "bug": {strconv.FormatInt(bug, 10)}, "target": {v.TargetKey}}
+			if v.Scenario {
+				q.Del("service")
+				q.Del("target")
+				q.Set("scope", "scenario")
+			}
 			if v.SuiteID > 0 {
 				if _, e := s.apiTestSuite(v.ApplicationID, deliveryActor(r), v.SuiteID, false); e != nil {
 					deliveryWriteError(w, 409, "关联测试集已删除或无权访问，原证据仍保留")

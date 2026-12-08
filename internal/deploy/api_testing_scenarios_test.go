@@ -158,6 +158,49 @@ func TestScenarioCrossApplicationCredentialsOutputsFrozenReportsAndNoReplay(t *t
 	}
 }
 
+func TestScenarioRegressionReportsReturnToOriginalBug(t *testing.T) {
+	st, handler := scenarioFixture(t)
+	bug := &WorkItem{Title: "场景回归", Kind: "bug", Source: "manual", Owner: "alice"}
+	if err := st.CreateWorkItem(bug); err != nil {
+		t.Fatal(err)
+	}
+	origin := &apiTestDocumentOrigin{Service: "orders", Environment: "test", Protocol: "http", SnapshotID: impactSnapshot(t, st, "test", "one", "integer", false), OperationID: "get /orders/{id}", WorkItemID: bug.ID}
+	saved := saveScenario(t, handler, apiTestCase{Name: "回归", DocumentOrigin: origin, Steps: []apiTestStep{{Name: "读取", Service: "orders", Request: apitest.Request{Method: "GET", Path: "/orders/7", Assertions: []apitest.Assertion{{Type: "status", Expected: "200"}}}}}})
+	var httpStatus atomic.Int32
+	st.apiTests.client.Transport = apiTestRoundTrip(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: int(httpStatus.Load()), Header: http.Header{}, Body: io.NopCloser(strings.NewReader("fixture"))}, nil
+	})
+	for index, state := range []string{"success", "failed"} {
+		httpStatus.Store(int32(200 + index*300))
+		input := scenarioInput(t, st, saved, fmt.Sprintf("scenario-regression-%04d", index), "test")
+		input.BugID = bug.ID
+		run, err := st.apiTests.startScenario("alice", false, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := waitScenario(t, st, run.ID)
+		st.apiTests.wg.Wait()
+		if report.Status != state || report.BugID != bug.ID || report.DocumentOrigin == nil || *report.DocumentOrigin != *origin {
+			t.Fatal("报告未保留结果和来源", report.Status, report.DocumentOrigin)
+		}
+		items, err := st.bugEvidenceList(bug.ID, "alice")
+		if err != nil || len(items) != index+1 || !items[0].Scenario || items[0].RunID != run.ID || items[0].Status != state {
+			t.Fatal(items, err)
+		}
+		link := bugEvidenceInput{Kind: "test", WorkItemID: bug.ID, RunID: run.ID, RequestKey: fmt.Sprintf("link-regression-%04d", index)}
+		again, err := st.saveBugEvidence(link, "alice")
+		if err != nil || again.ID != items[0].ID {
+			t.Fatal("重复关联", again, err)
+		}
+		if _, err := st.saveBugEvidence(link, "bob"); err == nil {
+			t.Fatal("其他用户关联了私有报告")
+		}
+	}
+	if st.GetWorkItem(bug.ID).Status != WorkItemOpen {
+		t.Fatal("回归意外修改了 Bug")
+	}
+}
+
 func TestScenarioPreflightAllTargetsBeforeAnyRequestAndProtectedEnvironment(t *testing.T) {
 	st, h := scenarioFixture(t)
 	var calls atomic.Int32
@@ -259,5 +302,76 @@ func TestScenarioMissingSecondApplicationVariablesPreventsFirstRequest(t *testin
 				}
 			}
 		}
+	}
+}
+
+func TestScenarioRunParametersAreScopedAndProtectBindings(t *testing.T) {
+	st, h := scenarioFixture(t)
+	c := crossCase()
+	c.Steps[0].Request.Body = `{"sample":"{{var.sampleId}}","auth":"{{var.API_PASSWORD}}"}`
+	c = saveScenario(t, h, c)
+	in := scenarioInput(t, st, c, "scenario-run-parameters-01", "test")
+	context, err := st.scenarioContext(&c, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range context["applications"].([]any) {
+		app := item.(map[string]any)
+		if app["service"] == "orders" {
+			target := app["targets"].([]apiTestTarget)[0]
+			if !target.CredentialReferencesValid || len(target.RunParameters) != 1 || target.RunParameters[0] != (apiScenarioParameter{Name: "sampleId"}) {
+				t.Fatal(target)
+			}
+		}
+	}
+	var calls atomic.Int32
+	st.apiTests.client = &http.Client{Transport: apiTestRoundTrip(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if r.URL.Path == "/create" {
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["sample"] != "test-sample" || body["auth"] != "orders-private-password" {
+				t.Error("wrong execution inputs")
+			}
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"order-42","ok":true}`))}, nil
+	})}
+	target := in.Targets["orders"]
+	for _, params := range []map[string]string{nil, {"sampleId": " "}, {"sampleId": "{{var.API_PASSWORD}}"}, {"sampleId": "test-sample", "API_PASSWORD": "wrong"}, {"sampleId": "test-sample", "extra": "x"}} {
+		target.Parameters = params
+		in.Targets["orders"] = target
+		response := apiTestingRequest(h, "POST", "/api/api-testing/scenario-runs", "alice", "admin", in)
+		if response.Code != 409 || response.Header().Get("X-Scenario-Submission") != "not-started" || calls.Load() != 0 {
+			t.Fatal("accepted invalid inputs")
+		}
+	}
+	target.Parameters = map[string]string{"sampleId": "test-sample"}
+	in.Targets["orders"] = target
+	w := apiTestingRequest(h, "POST", "/api/api-testing/scenario-runs", "alice", "admin", in)
+	var run apiTestRun
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &run) != nil {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	report := waitScenario(t, st, run.ID)
+	if report.Status != "success" || calls.Load() != 2 {
+		t.Fatal(report.Status, calls.Load())
+	}
+	raw, _ := json.Marshal(report)
+	if strings.Contains(string(raw), "test-sample") || strings.Contains(string(raw), "private-password") {
+		t.Fatal("runtime value exposed")
+	}
+	repeat, err := st.apiTests.startScenario("alice", true, in)
+	if err != nil || repeat.ID != run.ID || calls.Load() != 2 {
+		t.Fatal("request replay did not reuse the original run")
+	}
+	target.Parameters["sampleId"] = "changed"
+	conflict := apiTestingRequest(h, "POST", "/api/api-testing/scenario-runs", "alice", "admin", in)
+	if conflict.Code != 409 || conflict.Header().Get("X-Scenario-Submission") != "" || calls.Load() != 2 {
+		t.Fatal("changed replay reported as a new submission")
+	}
+	in.RequestID = "scenario-run-parameters-02"
+	target.Parameters = nil
+	in.Targets["orders"] = target
+	if _, err := st.apiTests.startScenario("alice", true, in); err == nil {
+		t.Fatal("parameters leaked to the next run")
 	}
 }

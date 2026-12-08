@@ -90,7 +90,11 @@ func TestScenarioMCPExecutionFreezesEveryTargetDriftAndUncertainty(t *testing.T)
 					if drift.Load() && name == "payments" {
 						fp = "changed"
 					}
-					apps = append(apps, map[string]any{"service": name, "enabled": true, "variables_digest": "vars-" + name, "targets": []any{map[string]any{"key": "entry", "fingerprint": fp, "credential_references_valid": true}}})
+					target := map[string]any{"key": "entry", "fingerprint": fp, "credential_references_valid": true}
+					if name == "orders" {
+						target["run_parameters"] = []any{map[string]any{"name": "orderId", "configured": false}}
+					}
+					apps = append(apps, map[string]any{"service": name, "enabled": true, "variables_digest": "vars-" + name, "targets": []any{target}})
 				}
 				json.NewEncoder(w).Encode(map[string]any{"case": c, "protected": false, "applications": apps})
 				return
@@ -106,6 +110,9 @@ func TestScenarioMCPExecutionFreezesEveryTargetDriftAndUncertainty(t *testing.T)
 		if len(mapValue(input["targets"])) != 2 || input["request_id"] == "" {
 			t.Error("lost frozen input")
 		}
+		if mapValue(mapValue(mapValue(input["targets"])["orders"])["parameters"])["orderId"] != "fixture-order" {
+			t.Error("lost frozen run parameters")
+		}
 		writes.Add(1)
 		fmt.Fprint(w, "invalid-json")
 	}))
@@ -117,7 +124,19 @@ func TestScenarioMCPExecutionFreezesEveryTargetDriftAndUncertainty(t *testing.T)
 	token.Scopes = append(token.Scopes, "apitests:execute")
 	token.Applications = []string{"orders", "payments"}
 	args := map[string]any{"environment": "test", "case_id": 1, "case_revision": 1, "targets": map[string]any{"orders": map[string]any{"key": "entry", "fingerprint": "target-orders", "variables_digest": "vars-orders"}, "payments": map[string]any{"key": "entry", "fingerprint": "target-payments", "variables_digest": "vars-payments"}}}
+	orders := mapValue(mapValue(args["targets"])["orders"])
+	for _, invalid := range []map[string]any{{}, {"orderId": "7", "protectedKey": "sample"}} {
+		orders["parameters"] = invalid
+		if _, _, _, err := svc.Call(context.Background(), token, "execute_api_test", args); err == nil || writes.Load() > 0 {
+			t.Fatal("invalid run parameters accepted")
+		}
+	}
+	orders["parameters"] = map[string]any{"orderId": "fixture-order"}
 	preview := mapValue(docCall(t, svc, token, "execute_api_test", args))
+	shown, _ := json.Marshal(preview)
+	if strings.Contains(string(shown), "fixture-order") || !strings.Contains(string(shown), `"provided_parameters":["orderId"]`) {
+		t.Fatal("preview must identify parameters without echoing their values")
+	}
 	confirm := map[string]any{"confirmation_id": preview["confirmation_id"], "confirm": true, "reason": "fixture"}
 	drift.Store(true)
 	if _, _, _, err := svc.Call(context.Background(), token, "confirm_platform_action", confirm); err == nil || writes.Load() != 0 {

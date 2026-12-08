@@ -1,6 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {contextBlocker,initialConsoleTab,reportReturnTab,requestName} from './consoleModel.js'
+import {contextBlocker,initialConsoleTab,regressionQuery,reportReturnTab,requestName} from './consoleModel.js'
+test('case-list round trips carry only the explicit regression context',()=>{
+ assert.deepEqual(regressionQuery('7','test','orders:qa'),{bug:'7',environment:'test',target:'orders:qa'})
+ assert.deepEqual(regressionQuery(7,'test'),{bug:'7',environment:'test'})
+ assert.deepEqual(regressionQuery(7,'','old'),{bug:'7'})
+ for(const bug of [undefined,'',0,'-5','1e2'])assert.deepEqual(regressionQuery(bug,'test','orders:qa'),{})
+})
 test('direct debugging and separate histories have unambiguous entry and return destinations',()=>{
  assert.equal(initialConsoleTab({}),'request')
  assert.equal(initialConsoleTab({view:'history',source:'manual'}),'manualHistory')

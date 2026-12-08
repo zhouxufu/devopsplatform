@@ -4,25 +4,33 @@ import {appearancePresets,normalizeAppearance,migratePalette,normalizeDensity} f
 import {appearanceTokens} from './appearanceTokens.js'
 const luminance=hex=>hex.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0)
 const contrast=(a,b)=>{const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)}
-test('curated combinations reject a foreign colorway and migrate existing preferences',()=>{
- assert.deepEqual(appearancePresets.map(p=>p.id),['default','compact','layered','soft'])
- assert.deepEqual(normalizeAppearance({design:'soft',colorway:'violet'}),{design:'soft',colorway:'sage'})
- assert.deepEqual(normalizeAppearance({design:'soft',colorway:'blue'}),{design:'soft',colorway:'sage'})
- for(const value of [undefined,null,'x',{}, {design:'url(evil)'}])assert.deepEqual(normalizeAppearance(value),{design:'default',colorway:'neutral'})
- assert.deepEqual(migratePalette('blue'),{design:'layered',colorway:'blue'})
- assert.deepEqual(migratePalette('violet'),{design:'layered',colorway:'indigo'})
+test('only the two supported designs are offered and unknown values fall back safely',()=>{
+ assert.deepEqual(appearancePresets.map(p=>p.id),['neutral-tight','signal'])
+ for(const value of [undefined,null,'x',{}, {design:'url(evil)'}])assert.deepEqual(normalizeAppearance(value),{design:'neutral-tight',colorway:'neutral-tight'})
+ // A supported design never accepts another design's colorway.
+ assert.deepEqual(normalizeAppearance({design:'signal',colorway:'sage'}),{design:'signal',colorway:'signal-blue'})
+ assert.deepEqual(normalizeAppearance({design:'signal'}),{design:'signal',colorway:'signal-blue'})
+ assert.deepEqual(normalizeAppearance({design:'neutral-tight',colorway:'signal-blue'}),{design:'neutral-tight',colorway:'neutral-tight'})
  assert.equal(normalizeDensity('comfortable;display:none'),'standard')
 })
-test('all six curated schemes provide readable light and dark semantic pairs',()=>{
- for(const design of appearancePresets.filter(p=>p.id!=='default'))for(const colorway of design.colorways)for(const dark of [false,true]){
+test('retired designs and legacy palettes resolve to the closest supported design',()=>{
+ for(const [stored,design,colorway] of [['default','neutral-tight','neutral-tight'],['compact','signal','signal-blue'],['layered','signal','signal-blue'],['soft','neutral-tight','neutral-tight']]){
+  assert.deepEqual(normalizeAppearance({design:stored}),{design,colorway})
+ }
+ assert.deepEqual(normalizeAppearance({design:'soft',colorway:'sand'}),{design:'neutral-tight',colorway:'neutral-tight'})
+ for(const [legacy,design] of [['neutral','neutral-tight'],['blue','signal'],['violet','neutral-tight']])assert.equal(migratePalette(legacy).design,design)
+})
+test('both designs provide readable light and dark semantic pairs',()=>{
+ for(const design of appearancePresets)for(const colorway of design.colorways)for(const dark of [false,true]){
   const t=appearanceTokens({design:design.id,colorway:colorway.id},dark)
   for(const [a,b] of [['--foreground','--background'],['--muted-foreground','--console-canvas'],['--primary-foreground','--primary'],['--accent-foreground','--accent'],['--sidebar-foreground','--sidebar'],['--sidebar-accent-foreground','--sidebar-accent']]){
    assert.ok(contrast(t[a],t[b])>=4.5,`${design.id}/${colorway.id}/${dark}: ${a} on ${b} = ${contrast(t[a],t[b])}`)
   }
  }
 })
-
-test('the original theme delegates both modes to official CSS without curated overrides',()=>{
- assert.deepEqual(migratePalette('neutral'),{design:'default',colorway:'neutral'})
- for(const dark of [false,true])assert.deepEqual(appearanceTokens({design:'default',colorway:'neutral'},dark),{})
+test('both designs define status semantics for light and dark',()=>{
+ for(const design of appearancePresets)for(const dark of [false,true]){
+  const t=appearanceTokens({design:design.id},dark)
+  for(const key of ['--console-ok','--console-warn','--console-info','--console-ok-soft','--console-warn-soft','--console-info-soft'])assert.match(t[key],/^#[0-9a-f]{6}$/)
+ }
 })

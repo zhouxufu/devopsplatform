@@ -5,10 +5,99 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+func TestTestingMCPBugRegressionFreezesOriginAndRechecksAccess(t *testing.T) {
+	var writes atomic.Int32
+	var sourceUnavailable atomic.Bool
+	target := map[string]any{"key": "entry", "fingerprint": "fp", "base_url": "https://fixture.invalid", "credential_references_valid": true}
+	scenario := map[string]any{"id": 1, "revision": 1, "services": []string{"orders"}}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/research/work-items/7", "/api/research/work-items/8":
+			bug := map[string]any{"item": map[string]any{"id": 7, "kind": "bug", "title": "订单回归"}}
+			if strings.HasSuffix(r.URL.Path, "/8") {
+				bug["item"] = map[string]any{"id": 8, "kind": "requirement"}
+			}
+			if sourceUnavailable.Load() {
+				bug["source_error"] = "来源权限已变化"
+			}
+			json.NewEncoder(w).Encode(bug)
+		case "/api/api-testing/mcp/context":
+			json.NewEncoder(w).Encode(map[string]any{"enabled": true, "variables_digest": "vars", "targets": []any{target}})
+		case "/api/api-testing/scenario-cases/1":
+			json.NewEncoder(w).Encode(scenario)
+		case "/api/api-testing/scenario-cases/1/context":
+			app := map[string]any{"service": "orders", "enabled": true, "variables_digest": "vars", "targets": []any{target}}
+			json.NewEncoder(w).Encode(map[string]any{"applications": []any{app}, "case": scenario})
+		case "/api/api-testing/mcp/runs", "/api/api-testing/scenario-runs":
+			var input map[string]any
+			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&input) != nil || intArg(input, "bug_id", 0) != 7 || stringArg(input, "request_id") == "" {
+				t.Error("回归请求丢失原 Bug 或确认编号")
+			}
+			writes.Add(1)
+			json.NewEncoder(w).Encode(map[string]any{"id": 12, "bug_id": 7, "status": "queued"})
+		default:
+			t.Error("unexpected path", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	store, err := OpenTokenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewToolService(Upstreams{Deploy: upstream.URL})
+	svc.actions = store
+	token := workflowToken(t, store)
+	token.Scopes = append(token.Scopes, "apitests:execute")
+	single := map[string]any{"service": "orders", "environment": "test", "target_key": "entry", "target_fingerprint": "fp", "request": map[string]any{"method": "GET", "path": "/order"}, "bug_id": 8}
+	if _, _, _, err := svc.Call(context.Background(), token, "execute_api_test", single); err == nil {
+		t.Fatal("接受了需求编号")
+	}
+	single["bug_id"] = 7
+	token.Applications = []string{"orders"}
+	if _, _, _, err := svc.Call(context.Background(), token, "execute_api_test", single); err == nil {
+		t.Fatal("缺少工作项权限仍接受关联")
+	}
+	token.Applications = []string{"*"}
+	for _, revoked := range []struct {
+		reason string
+		change func(*AccessToken)
+	}{
+		{"workitems:write", func(key *AccessToken) {
+			key.Scopes = slices.DeleteFunc(slices.Clone(key.Scopes), func(scope string) bool { return scope == "workitems:write" })
+		}},
+		{"来源访问权限", func(_ *AccessToken) { sourceUnavailable.Store(true) }},
+	} {
+		preview := mapValue(docCall(t, svc, token, "execute_api_test", single))
+		narrowed := *token
+		revoked.change(&narrowed)
+		confirm := map[string]any{"confirmation_id": preview["confirmation_id"], "confirm": true, "reason": "验证原 Bug 回归"}
+		if _, _, _, err := svc.Call(context.Background(), &narrowed, "confirm_platform_action", confirm); err == nil || !strings.Contains(err.Error(), revoked.reason) || writes.Load() != 0 {
+			t.Fatalf("权限变化后应因 %q 拒绝执行，实际错误 %v，执行次数 %d", revoked.reason, err, writes.Load())
+		}
+		sourceUnavailable.Store(false)
+	}
+	multi := map[string]any{"environment": "test", "case_id": 1, "case_revision": 1, "targets": map[string]any{"orders": map[string]any{"key": "entry", "fingerprint": "fp", "variables_digest": "vars"}}, "bug_id": 7}
+	for index, args := range []map[string]any{single, multi} {
+		preview := mapValue(docCall(t, svc, token, "execute_api_test", args))
+		bug := mapValue(mapValue(preview["preview"])["regression_bug"])
+		if intArg(bug, "id", 0) != 7 || bug["title"] != "订单回归" || writes.Load() != int32(index) {
+			t.Fatal("预览未冻结 Bug 或提前执行", bug)
+		}
+		receipt := docConfirm(t, svc, token, preview)
+		docConfirm(t, svc, token, preview)
+		if intArg(mapValue(receipt["result"]), "bug_id", 0) != 7 || writes.Load() != int32(index+1) {
+			t.Fatal("回执丢失关联或重复执行", receipt)
+		}
+	}
+}
 
 func TestTestingMCPScopesPreviewDriftConfirmationAndOnce(t *testing.T) {
 	var writes atomic.Int32

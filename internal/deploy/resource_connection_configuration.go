@@ -48,28 +48,70 @@ func (s *Store) connectionMetadata(name string) map[string]any {
 	return map[string]any{"name": c.Name, "kind": c.Kind, "endpoint": c.Endpoint, "config": config, "revision": s.connectionCheckFingerprint(c), "exists": true, "secret_configured": c.SecretConfigured}
 }
 func (s *Store) resourceConnectionImpact(name string) []string {
-	rows, err := s.db.Query(`SELECT name FROM resource_applications ORDER BY name`)
+	usage, _, _ := s.connectionBindingUsage(name, false)
+	out := []string{}
+	for _, item := range usage {
+		if len(out) == 0 || out[len(out)-1] != item.Service {
+			out = append(out, item.Service)
+		}
+	}
+	return out
+}
+
+type connectionUsage struct {
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+	Alias       string `json:"alias"`
+	Group       string `json:"group,omitempty"`
+	Status      string `json:"status,omitempty"`
+	CheckedAt   int64  `json:"checked_at,omitempty"`
+}
+
+func (s *Store) connectionBindingUsage(name string, checks bool) ([]connectionUsage, []string, error) {
+	rows, err := s.db.Query(resourceApplicationNamesSQL)
 	if err != nil {
-		return nil
+		return nil, nil, err
 	}
 	names := []string{}
 	for rows.Next() {
 		var name string
-		if rows.Scan(&name) == nil {
-			names = append(names, name)
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return nil, nil, err
 		}
+		names = append(names, name)
 	}
+	err = rows.Err()
 	rows.Close()
-	out := []string{}
+	if err != nil {
+		return nil, nil, err
+	}
+	out, incomplete := []connectionUsage{}, []string{}
 	for _, service := range names {
-		for _, binding := range s.ApplicationResources(service).Bindings {
-			if binding.Connection == name {
-				out = append(out, service)
-				break
+		resources := s.ApplicationResources(service)
+		if resources.Error != "" {
+			incomplete = append(incomplete, service)
+		}
+		for _, binding := range resources.Bindings {
+			if binding.Connection != name {
+				continue
 			}
+			item := connectionUsage{Service: service, Environment: binding.Environment, Alias: binding.Alias, Group: resources.ResourceGroup}
+			if checks {
+				for _, requirement := range resources.Requirements {
+					if requirement.Alias == binding.Alias && requirement.GroupName != "" {
+						item.Group = requirement.GroupName
+						break
+					}
+				}
+				if check := s.readResourceCheck(resourceBindingCheckKey(service, binding.Environment, binding.Alias), s.bindingCheckFingerprint(binding)); check != nil {
+					item.CheckedAt, item.Status = check.CheckedAt, check.Status
+				}
+			}
+			out = append(out, item)
 		}
 	}
-	return out
+	return out, incomplete, nil
 }
 func (s *Store) prepareResourceConnectionConfiguration(req resourceConnectionConfiguration, verify bool) (ResourceConnection, error) {
 	if !validConnectionName(req.Name) || !validApplicationResourceKind(req.Kind) {
@@ -118,6 +160,23 @@ func (s *Store) prepareResourceConnectionConfiguration(req resourceConnectionCon
 	return target, err
 }
 func registerResourceConnectionConfigurationRoutes(mux *http.ServeMux, s *Store) {
+	mux.HandleFunc("GET /api/connections/{name}/usage", func(w http.ResponseWriter, r *http.Request) {
+		if deliveryActor(r) != "local" && r.Header.Get("X-Role") != "admin" {
+			deliveryWriteError(w, 403, "查看连接绑定需要管理员权限")
+			return
+		}
+		name := r.PathValue("name")
+		if s.GetConnection(name) == nil {
+			deliveryWriteError(w, 404, "连接不存在")
+			return
+		}
+		items, incomplete, err := s.connectionBindingUsage(name, true)
+		if err != nil {
+			deliveryWriteError(w, 500, "读取绑定应用失败")
+			return
+		}
+		deliveryJSON(w, map[string]any{"items": items, "incomplete_applications": incomplete})
+	})
 	mux.HandleFunc("GET /api/connections/{name}/metadata", func(w http.ResponseWriter, r *http.Request) {
 		if deliveryActor(r) != "local" && r.Header.Get("X-Role") != "admin" {
 			deliveryWriteError(w, 403, "连接元数据需要管理员权限")

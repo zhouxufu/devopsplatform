@@ -16,6 +16,13 @@ const curSvc = ref('')
 const curEnvironment = ref('')
 const services = ref([])
 const environments = ref([])
+const workspaceApplications = ref([])
+const workspaceEnvironments = ref([])
+function selectScope(key, value) {
+  if (key === 'service') curSvc.value = value
+  else curEnvironment.value = value
+  if (embedded) window.parent.postMessage({type:'context.update',[key]:value}, location.origin)
+}
 const contextRange = ref([Date.now() - 15 * 60000, Date.now()])
 provide('curSvc', curSvc)
 provide('curEnvironment', curEnvironment)
@@ -26,6 +33,8 @@ function onContext(e) {
   if (e.source !== window.parent || e.origin !== location.origin) return
   const d = e.data
   if (d?.type === 'context.sync' && typeof d.service === 'string') {
+    if (Array.isArray(d.applications)) workspaceApplications.value = d.applications
+    if (Array.isArray(d.environments)) workspaceEnvironments.value = d.environments
     curSvc.value = d.service
     curEnvironment.value = typeof d.environment === 'string' ? d.environment : ''
     if (Number(d.rangeStart) && Number(d.rangeEnd) > Number(d.rangeStart)) {
@@ -69,7 +78,17 @@ import OptionPicker from '../shared/components/OptionPicker.vue'
 
 import {Field,FieldLabel,SidebarMenu,SidebarMenuButton,SidebarMenuItem} from '../shared/shadcn-ui.js'
 </script>
-<template><div :class="{ embedded }" class="layout"><WorkspaceSidebar v-slot="{collapsed}"><span class="logo"><UiIcon name="monitor"/></span><SidebarMenu class="platform-navigation"><SidebarMenuItem v-for="n in NAV" :aria-label="n[2]"><SidebarMenuButton class="h-10 text-sm" :is-active="([menuRoute.path]).includes(n[0])" @click="(key=>menuRouter.push(key))(n[0])"><UiIcon :name="n[1]"/><span><span>{{n[2]}}</span></span></SidebarMenuButton></SidebarMenuItem></SidebarMenu><PlatformNav @open="platformPanel=$event"/></WorkspaceSidebar><main><PageSurface><div v-if="!embedded" class="standalone-context"><Field ><FieldLabel as="div">应用</FieldLabel><OptionPicker v-model="curSvc" :options="services" placeholder="选择服务" :style="{width:'180px',maxWidth:'100%'}"/></Field><Field ><FieldLabel as="div">环境</FieldLabel><OptionPicker v-model="curEnvironment" :options="environments" all-label="全部环境（聚合）" :style="{width:'180px',maxWidth:'100%'}"/></Field></div><RouterView/></PageSurface></main><PlatformPanel :view="platformPanel" plugin="monitor" @switch="platformPanel=$event" @close="platformPanel=''"/></div></template>
+<template><div :class="{ embedded }" class="layout"><WorkspaceSidebar v-slot="{collapsed}"><span class="logo"><UiIcon name="monitor"/></span><SidebarMenu class="platform-navigation"><SidebarMenuItem v-for="n in NAV" :aria-label="n[2]"><SidebarMenuButton class="h-10 text-sm" :is-active="([menuRoute.path]).includes(n[0])" @click="(key=>menuRouter.push(key))(n[0])"><UiIcon :name="n[1]"/><span><span>{{n[2]}}</span></span></SidebarMenuButton></SidebarMenuItem></SidebarMenu><PlatformNav @open="platformPanel=$event"/></WorkspaceSidebar><main><PageSurface>
+ <div v-if="!embedded && menuRoute.path!=='/machines'" class="standalone-context"><Field><FieldLabel as="div">应用</FieldLabel><OptionPicker v-model="curSvc" :options="services" placeholder="选择服务" :style="{width:'180px',maxWidth:'100%'}"/></Field><Field><FieldLabel as="div">环境</FieldLabel><OptionPicker v-model="curEnvironment" :options="environments" all-label="全部环境（聚合）" :style="{width:'180px',maxWidth:'100%'}"/></Field></div>
+ <RouterView v-slot="{Component}">
+  <component :is="Component">
+   <template v-if="menuRoute.path==='/machines'" #scope>
+    <Field class="w-full sm:w-48"><FieldLabel for="machine-service">应用</FieldLabel><OptionPicker id="machine-service" aria-label="应用" :model-value="curSvc" :options="embedded?workspaceApplications:services" all-label="全部应用" @change="selectScope('service',$event)"/></Field>
+    <Field class="w-full sm:w-40"><FieldLabel for="machine-environment">环境</FieldLabel><OptionPicker id="machine-environment" aria-label="环境" :model-value="curEnvironment" :options="embedded?workspaceEnvironments:environments" all-label="全部环境" @change="selectScope('environment',$event)"/></Field>
+   </template>
+  </component>
+ </RouterView>
+</PageSurface></main><PlatformPanel :view="platformPanel" plugin="monitor" @switch="platformPanel=$event" @close="platformPanel=''"/></div></template>
 
 
 

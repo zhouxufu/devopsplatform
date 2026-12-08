@@ -315,7 +315,43 @@ func (s *Store) xxlTrigger(ctx context.Context, binding xxlJobBinding, group XXL
 	return receipt, err
 }
 
+// A resource alias can be named "xxl_job" even when it points to MySQL.
+// Match the effective requirement type, including inherited resource groups.
+func effectiveXXLJobBindings(resources ApplicationResources) []ApplicationEnvironmentResource {
+	aliases := make(map[string]bool)
+	for _, requirement := range resources.Requirements {
+		if requirement.Kind == xxlJobKind {
+			aliases[requirement.Alias] = true
+		}
+	}
+	items := []ApplicationEnvironmentResource{}
+	for _, binding := range resources.Bindings {
+		if aliases[binding.Alias] {
+			items = append(items, binding)
+		}
+	}
+	return items
+}
+
 func registerXXLJobRoutes(mux *http.ServeMux, s *Store) {
+	mux.HandleFunc("GET /api/xxl-job/applications", func(w http.ResponseWriter, r *http.Request) {
+		byEnvironment := map[string][]string{}
+		for _, app := range s.resourceApplications() {
+			name := app["name"]
+			resources := s.ApplicationResources(name)
+			if resources.Error != "" {
+				continue
+			}
+			seen := map[string]bool{}
+			for _, binding := range effectiveXXLJobBindings(resources) {
+				if !seen[binding.Environment] {
+					byEnvironment[binding.Environment] = append(byEnvironment[binding.Environment], name)
+					seen[binding.Environment] = true
+				}
+			}
+		}
+		deliveryJSON(w, byEnvironment)
+	})
 	mux.HandleFunc("POST /api/delivery/runs/{id}/xxl-job-receipt", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		run := s.deliveryRunLedger(id)
@@ -361,14 +397,9 @@ func registerXXLJobRoutes(mux *http.ServeMux, s *Store) {
 			deliveryWriteError(w, 409, resources.Error)
 			return
 		}
-		for _, requirement := range resources.Requirements {
-			if requirement.Kind != xxlJobKind {
-				continue
-			}
-			for _, binding := range resources.Bindings {
-				if binding.Environment == environment && binding.Alias == requirement.Alias {
-					out = append(out, binding)
-				}
+		for _, binding := range effectiveXXLJobBindings(resources) {
+			if binding.Environment == environment {
+				out = append(out, binding)
 			}
 		}
 		deliveryJSON(w, map[string]any{"items": out, "can_trigger": s.canTriggerXXLJob(service, environment)})

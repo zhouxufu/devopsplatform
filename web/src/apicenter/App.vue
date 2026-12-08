@@ -5,6 +5,7 @@ import {applicationOption} from '../shared/applicationName.js'
 import {computed,ref,onMounted,onBeforeUnmount,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {createViewNavigation} from '../shared/viewHistory.js'
+import {originQuery,testDocumentOrigin} from './testDocumentOrigin.js'
 
 import PageSurface from '../shared/components/PageSurface.vue'
 import PageHeader from '../shared/components/PageHeader.vue'
@@ -90,7 +91,13 @@ async function providerSchema(provider){const token=++schemaEpoch,app=service.va
 async function openSource(){if(!service.value||!concreteEnvironment.value)return toast('请选择文档归属应用和具体环境','warning');try{const [config,list]=await Promise.all([api('api/api-documents/source'+query()),api('/api/extensions')]);source.value={...config,settings:config.settings||{}};providers.value=list.filter(p=>p.manifest.capabilities.includes('api.document.generate.v1'));sourceOpen.value=true;await providerSchema(source.value.provider)}catch(e){toast(e.message,'error')}}
 async function changeProvider(value){source.value.provider=value;source.value.settings={};source.value.on_build=!!value&&source.value.default_on_build===true;await providerSchema(value)}
 async function saveSource(){if(saving.value)return;if(fields.value.some(f=>f.required&&!source.value.settings[f.key]?.trim()))return toast('请填写完整的文档来源配置','warning');saving.value=true;try{source.value=await api('api/api-documents/source'+query(),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(source.value)});sourceOpen.value=false;toast('当前环境文档来源已保存，后续构建和编排引用此配置','success')}catch(e){toast(e.message,'error')}finally{saving.value=false}}
-function openTesting(operation,mode='test-execution'){const hash='#/'+mode+'?protocol='+protocol.value+'&service='+encodeURIComponent(detailService.value)+'&environment='+encodeURIComponent(current.value?.environment||'')+'&snapshot='+snapshot.value+'&operation='+encodeURIComponent(operation.id);if(window.parent!==window){if(service.value)window.parent.postMessage({type:'context.update',service:detailService.value},location.origin);window.parent.postMessage({type:'workspace.open',plugin:'api-center',hash},location.origin)}else window.open(location.pathname+hash,'_blank','noopener')}
+function openTesting(operation,mode='test-execution'){
+ const origin=testDocumentOrigin(document.value,operation,route.query.work_item)
+ if(!origin){toast('未取得接口来源，请重新读取文档快照','warning');return}
+ const hash='#/'+mode+'?'+originQuery(origin)
+ if(window.parent!==window)window.parent.postMessage({type:'workspace.open',plugin:'api-center',hash},location.origin)
+ else window.open(location.pathname+hash,'_blank','noopener')
+}
 const definition=computed(()=>selected.value?operationAt(contract.value,selected.value.id)||selected.value.definition||{}:{})
 const contract=computed(()=>document.value?.document_text?parseDocumentText(document.value.document_text):document.value?.document||{})
 const parameters=computed(()=>selected.value?operationParameters({...selected.value,definition:definition.value},contract.value).map((p,i)=>({key:p.in+':'+p.name,field:p.name,field_path:'/'+p.name.replace(/~/g,'~0').replace(/\//g,'~1'),type:resolveSchema(p.schema,contract.value).type||'—',required:p.required||p.in==='path'?'是':'否',description:p.description||'—',in:p.in,...schemaMetadata(p.schema,contract.value),details:metadataText(schemaMetadata(p.schema,contract.value))})):[])
