@@ -41,6 +41,14 @@ func TestDeliveryEntryBrowserFixture(t *testing.T) {
 	if err := s.SaveWorkDelivery(w.ID, &req, "alice", false); err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("DELIVERY_PAGING_FIXTURE") == "1" {
+		for index := 1; index <= 24; index++ {
+			entry := &Change{Kind: "code", Owner: "alice", Title: fmt.Sprintf("批选样例 %02d", index), Service: "orders", Reference: "fixture"}
+			if err := s.CreateChange(entry); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	hub := NewLogHub()
 	routes := Routes(s, NewBuilder(s, s.dataDir, hub), hub, "", NewStepLib("../../steps"))
 	files := http.FileServer(http.Dir("../../web/dist"))

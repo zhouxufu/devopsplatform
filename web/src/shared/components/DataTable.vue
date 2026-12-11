@@ -14,6 +14,13 @@ const root=ref(null),width=ref(0),visibility=ref({}),sizing=ref({}),pinning=ref(
 let memory,observer,restoreGeneration=0,disposed=false,saveTimer
 const availableHeight=ref(720)
 const scrollHeight=computed(()=>props.maxHeight==='auto'?`min(65dvh,720px,${availableHeight.value}px)`:props.maxHeight?(typeof props.maxHeight==='number'?props.maxHeight+'px':props.maxHeight):undefined)
+// The scroll container pads its table, so allocate only the content box.
+function contentWidth(){
+ const container=root.value?.querySelector('[data-slot=table-container]')
+ if(!container)return root.value?.clientWidth||0
+ const css=getComputedStyle(container)
+ return Math.max(0,container.clientWidth-(parseFloat(css.paddingLeft)||0)-(parseFloat(css.paddingRight)||0))
+}
 function measureHeight(){
  if(!root.value)return
  const container=root.value.querySelector('[data-slot=table-container]');if(!container)return
@@ -25,7 +32,7 @@ function measureHeight(){
  }
  availableHeight.value=Math.max(160,Math.floor(bottom-container.getBoundingClientRect().top-88))
 }
-const defs=computed(()=>props.columns.filter(c=>c.enabled!==false).map(c=>({...c,accessorFn:row=>row[c.id],size:c.size||128,minSize:c.minSize||64,maxSize:props.resultMode?720:4096,enableHiding:!c.required,enableResizing:!c.selection})))
+const defs=computed(()=>props.columns.filter(c=>c.enabled!==false).map(c=>({...c,accessorFn:row=>row[c.id],size:c.size||128,minSize:c.minSize||64,maxSize:c.maxSize||(props.resultMode?720:4096),enableHiding:!c.required,enableResizing:!c.selection})))
 const defaults=computed(()=>defaultTablePreferences(defs.value))
 const apply=value=>{const next=cleanTablePreferences(value,defs.value);visibility.value=Object.fromEntries(next.hidden.map(id=>[id,false]));sizing.value=Object.fromEntries(next.widths.map(v=>{const at=v.lastIndexOf('=');return [v.slice(0,at),Number(v.slice(at+1))]}));pinning.value={left:next.left,right:next.right}}
 function persist(){if(!ready.value||!memory)return;memory.write(cleanTablePreferences({hidden:Object.keys(visibility.value).filter(id=>visibility.value[id]===false),widths:Object.entries(sizing.value).map(([id,n])=>id+'='+n),...pinning.value},defs.value),defaults.value)}
@@ -39,7 +46,7 @@ function toggleDetails() {
 }
 const canExpand=computed(()=>hidden.value.length>0||!!slots.expanded)
 const detailWidth=computed(()=>canExpand.value?36:0)
-const layout=computed(()=>tableColumnLayout(visible.value.map(c=>({id:c.id,size:c.getSize(),flex:c.columnDef.flex,selection:c.columnDef.selection,pinned:c.getIsPinned(),resized:Object.hasOwn(sizing.value,c.id)})),{viewportWidth:width.value,detailWidth:detailWidth.value,resultMode:props.resultMode}))
+const layout=computed(()=>tableColumnLayout(visible.value.map(c=>({id:c.id,size:c.getSize(),flex:c.columnDef.flex,selection:c.columnDef.selection,pinned:c.getIsPinned(),resized:Object.hasOwn(sizing.value,c.id),maxSize:c.columnDef.maxSize<4096?c.columnDef.maxSize:undefined})),{viewportWidth:width.value,detailWidth:detailWidth.value,resultMode:props.resultMode}))
 const effectiveSize=column=>layout.value.sizes[column.id]
 const totalWidth=computed(()=>layout.value.totalWidth)
 const pinActive=computed(()=>width.value>=600&&visible.value.filter(c=>c.getIsPinned()).reduce((sum,c)=>sum+effectiveSize(c),0)<width.value-160)
@@ -57,7 +64,7 @@ function resizeKey(event,column){if(!['ArrowLeft','ArrowRight','Home'].includes(
 async function restore(){const generation=++restoreGeneration;ready.value=false;apply(defaults.value);try{const actor=props.actor||(await fetch('/api/me').then(r=>r.ok?r.json():{})).username;if(disposed||generation!==restoreGeneration)return;identity.value=actor||'';if(actor){memory=browserView('table:'+props.tableKey,actor);apply(memory.read(defaults.value))}else memory=null}catch{memory=null}finally{if(generation===restoreGeneration&&!disposed)ready.value=true}}
 watch([()=>props.tableKey,()=>props.actor,()=>defs.value.map(c=>c.id).join('|')],restore,{immediate:true})
 watch(()=>props.rows,()=>{expanded.value={}},{flush:'post'})
-onMounted(()=>{window.addEventListener('beforeunload',persist);window.addEventListener('resize',measureHeight);observer=new ResizeObserver(()=>{width.value=root.value?.querySelector('[data-slot=table-container]')?.clientWidth||root.value?.clientWidth||0;measureHeight()});if(root.value){observer.observe(root.value);const container=root.value.querySelector('[data-slot=table-container]');if(container)observer.observe(container);observer.observe(root.value.closest('[data-slot=page-surface]')||root.value.parentElement)}measureHeight()})
+onMounted(()=>{window.addEventListener('beforeunload',persist);window.addEventListener('resize',measureHeight);observer=new ResizeObserver(()=>{width.value=contentWidth();measureHeight()});if(root.value){observer.observe(root.value);const container=root.value.querySelector('[data-slot=table-container]');if(container)observer.observe(container);observer.observe(root.value.closest('[data-slot=page-surface]')||root.value.parentElement)}measureHeight()})
 onBeforeUnmount(()=>{persist();clearTimeout(saveTimer);window.removeEventListener('beforeunload',persist);window.removeEventListener('resize',measureHeight);disposed=true;restoreGeneration++;observer?.disconnect()})
 </script>
 <template>

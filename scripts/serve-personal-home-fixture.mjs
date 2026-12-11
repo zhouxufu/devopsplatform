@@ -26,7 +26,12 @@ const server=http.createServer(async(req,res)=>{
  if(p==='/api/users')return json([])
  if(p==='/api/health')return json({ok:true})
  if(p==='/api/resources/setup')return json({completed:true,environments:[{name:'test',display_name:'测试'},{name:'prod',display_name:'生产'}]})
- if(['/api/registry/services','/api/registry/deployments','/api/services','/api/environments'].includes(p))return json([])
+ if(['/api/registry/services','/api/registry/deployments','/api/environments'].includes(p))return json([])
+// Application & build page: synthetic services with their summary, catalog and git connections.
+if(p==='/api/services')return json([{name:'menus',application_id:'app-menus',display_name:'菜单服务',artifact_type:'jar',build_tool:'maven',git_url:'https://git.example.com/menus.git',branch:'master',tags:['后端']},{name:'order-api',application_id:'app-order',display_name:'订单服务',artifact_type:'image',git_url:'https://git.example.com/order.git',branch:'main',tags:['核心']}])
+if(p==='/api/services/summary')return json([{name:'menus',latest_run:{id:11,number:1,status:'success',version:'v1.2'},latest_artifact:{id:77,version:'v1.2'},environments:[{name:'prod',display_name:'生产',ready:true}],delivery:{}},{name:'order-api',latest_run:{id:12,number:2,status:'failed',version:'v1.1'},latest_artifact:null,environments:[{name:'test',display_name:'测试',ready:false}],delivery:{}}])
+if(p==='/api/registry/applications')return json([{application_id:'app-menus',display_name:'菜单服务',identifier:'menus',sources:['deploy']},{application_id:'app-order',display_name:'订单服务',identifier:'order-api',sources:['deploy','logs']}])
+if(p==='/api/connections')return json([])
  if(p==='/api/research/overview')return json({actor:'alice',aliases:['alice'],connections:[]})
  if(p==='/api/research/work-items/sources')return json([])
  if(p==='/api/research/work-items/page')return json({items:process.env.HOME_ATTENTION_BACKEND?[{id:101,kind:'bug',external_id:'26820',title:'这个按他们的走',source:'platform',status_label:'处理中'},{id:102,kind:'bug',external_id:'26696',title:'用户需求 AI 总结与测试环境交付追踪',source:'platform',status_label:'处理中'}]:[],total:process.env.HOME_ATTENTION_BACKEND?2:0,page:1,people:{},products:{}})
@@ -42,7 +47,9 @@ const server=http.createServer(async(req,res)=>{
  if(p==='/ui'&&/^\/api\/plugins\/(logs|monitor|dbms|redis)\//.test(original)){
   res.writeHead(200,{'Content-Type':'text/html'});return res.end('<!doctype html><title>工作区保活测试夹具</title><label>查询条件<input aria-label="查询条件"></label><p>仅用于窗口保活验证，不连接任何真实资源</p><script>parent.postMessage({type:"context.visibility",service:false,environment:false},location.origin)</script>')
  }
- let file=original==='/'?'shell.html':p==='/ui'?'research.html':/\/assets\/[^/]+\.(css|js)$/.test(original)?'assets/'+path.basename(original):''
+ // Serve each plugin's own built entry so a workspace shows that plugin's page, not another one's.
+ const entry={research:'research.html',deploy:'deploy.html','api-center':'api-center.html',logs:'logs.html',monitor:'monitor.html',devtools:'devtools.html'}[original.split('/')[3]]
+ let file=original==='/'?'shell.html':p==='/ui'?(entry||'research.html'):/\/assets\/[^/]+\.(css|js)$/.test(original)?'assets/'+path.basename(original):''
  if(file){try{const body=await readFile(path.join(dist,file));res.writeHead(200,{'Content-Type':file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html','Cache-Control':'no-store'});res.end(body);return}catch{}}
  json({error:'Unimplemented fixture route '+original},404)
 })

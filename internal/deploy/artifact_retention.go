@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -18,13 +19,24 @@ import (
 const liveArtifactSQL = `NOT EXISTS (SELECT 1 FROM artifact_cleanup c WHERE c.artifact_id=artifacts.id)`
 
 type ArtifactRetention struct {
-	KeepCount  int `json:"keep_count"`
-	Total      int `json:"total"`
-	Protected  int `json:"protected"`
-	Candidates int `json:"candidates"`
-	Unmanaged  int `json:"unmanaged"`
-	Pending    int `json:"pending"`
-	Cleaned    int `json:"cleaned"`
+	KeepCount      int                      `json:"keep_count"`
+	Total          int                      `json:"total"`
+	Protected      int                      `json:"protected"`
+	Candidates     int                      `json:"candidates"`
+	CandidateBytes int64                    `json:"candidate_bytes"`
+	Unmanaged      int                      `json:"unmanaged"`
+	Pending        int                      `json:"pending"`
+	Cleaned        int                      `json:"cleaned"`
+	Groups         []ArtifactRetentionGroup `json:"groups"`
+}
+
+type ArtifactRetentionGroup struct {
+	Scope          string `json:"scope"`
+	Environment    string `json:"environment,omitempty"`
+	Total          int    `json:"total"`
+	Protected      int    `json:"protected"`
+	Candidates     int    `json:"candidates"`
+	CandidateBytes int64  `json:"candidate_bytes"`
 }
 
 func artifactRetentionSchema() []string {
@@ -337,25 +349,69 @@ type retentionCandidate struct {
 	URI, Kind string
 }
 
+type artifactRetentionScope struct {
+	Kind        string
+	Environment string
+}
+
+func (s *Store) retentionScope(service, source, sealed string) artifactRetentionScope {
+	common := artifactRetentionScope{Kind: "common"}
+	unknown := artifactRetentionScope{Kind: "unknown"}
+	if source == "" {
+		return common
+	}
+	if source != "pipeline-run" || sealed == "" {
+		return unknown
+	}
+	plain, err := s.decryptSecret(sealed)
+	var snapshot buildSnapshot
+	if err != nil || json.Unmarshal([]byte(plain), &snapshot) != nil || snapshot.Service.Name != service {
+		return unknown
+	}
+	if snapshot.Service.BuildVariant == "" {
+		if snapshot.Service.MavenProfiles != "" || hasUnscopedGradleBuildProperties(&snapshot) {
+			return unknown
+		}
+		return common
+	}
+	if snapshot.ReasonScope == nil || snapshot.ReasonScope.Name == "" {
+		return unknown
+	}
+	return artifactRetentionScope{Kind: "environment", Environment: snapshot.ReasonScope.Name}
+}
+
 func (s *Store) artifactRetentionPlan(tx *deployTx, service string, keepCount int) (ArtifactRetention, []retentionCandidate, error) {
-	result := ArtifactRetention{KeepCount: keepCount}
+	result := ArtifactRetention{KeepCount: keepCount, Groups: []ArtifactRetentionGroup{}}
 	candidates := []retentionCandidate{}
 	protected, err := protectedRetentionArtifacts(tx, service)
 	if err != nil {
 		return result, nil, err
 	}
-	rows, err := tx.Query(`SELECT id,uri,kind FROM artifacts WHERE service=? AND `+liveArtifactSQL+` ORDER BY id DESC`, service)
+	rows, err := tx.Query(`SELECT artifacts.id,artifacts.uri,artifacts.kind,artifacts.source,COALESCE(snapshot.config_cipher,'')
+		FROM artifacts
+		LEFT JOIN pipeline_runs build_run ON artifacts.source='pipeline-run' AND build_run.id=artifacts.source_id AND build_run.service=artifacts.service
+		LEFT JOIN build_artifact_outputs paired ON paired.run_id=build_run.id AND paired.artifact_id=artifacts.id
+			AND paired.role IN ('compilation','build-output') AND paired.digest=artifacts.digest AND paired.parent_artifact_id=build_run.artifact_id
+		LEFT JOIN build_run_snapshots snapshot ON snapshot.run_id=build_run.id
+			AND (build_run.artifact_id=artifacts.id AND build_run.artifact_digest=artifacts.digest OR paired.artifact_id IS NOT NULL)
+		WHERE artifacts.service=? AND `+liveArtifactSQL+` ORDER BY artifacts.id DESC`, service)
 	if err != nil {
 		return result, nil, err
 	}
-	all := []retentionCandidate{}
+	type scopedCandidate struct {
+		retentionCandidate
+		scope artifactRetentionScope
+	}
+	all := []scopedCandidate{}
 	for rows.Next() {
-		var a retentionCandidate
-		if err = rows.Scan(&a.ID, &a.URI, &a.Kind); err != nil {
+		var artifact scopedCandidate
+		var source, sealed string
+		if err = rows.Scan(&artifact.ID, &artifact.URI, &artifact.Kind, &source, &sealed); err != nil {
 			rows.Close()
 			return result, nil, err
 		}
-		all = append(all, a)
+		artifact.scope = s.retentionScope(service, source, sealed)
+		all = append(all, artifact)
 	}
 	err = rows.Err()
 	rows.Close()
@@ -367,19 +423,30 @@ func (s *Store) artifactRetentionPlan(tx *deployTx, service string, keepCount in
 	if err != nil {
 		return result, nil, err
 	}
-	for index, a := range all {
-		if protected[a.ID] {
+	groupIndexes := map[artifactRetentionScope]int{}
+	for _, a := range all {
+		groupIndex, exists := groupIndexes[a.scope]
+		if !exists {
+			groupIndex = len(result.Groups)
+			groupIndexes[a.scope] = groupIndex
+			result.Groups = append(result.Groups, ArtifactRetentionGroup{Scope: a.scope.Kind, Environment: a.scope.Environment})
+		}
+		group := &result.Groups[groupIndex]
+		group.Total++
+		if protected[a.ID] || a.scope.Kind == "unknown" {
+			group.Protected++
 			result.Protected++
 			continue
 		}
-		if keepCount == 0 || index < keepCount {
+		if keepCount == 0 || group.Total <= keepCount {
 			continue
 		}
 		if a.Kind != ArtifactJar && a.Kind != ArtifactStatic && a.Kind != ArtifactJavaBundle && a.Kind != ArtifactDockerArchive {
 			result.Unmanaged++
 			continue
 		}
-		if _, err := s.managedArtifactPath(a.URI); err != nil {
+		path, err := s.managedArtifactPath(a.URI)
+		if err != nil {
 			result.Unmanaged++
 			continue
 		}
@@ -387,8 +454,20 @@ func (s *Store) artifactRetentionPlan(tx *deployTx, service string, keepCount in
 			result.Unmanaged++
 			continue
 		}
-		candidates = append(candidates, a)
+		if info, statErr := os.Lstat(path); statErr == nil && info.Mode().IsRegular() {
+			group.CandidateBytes += info.Size()
+			result.CandidateBytes += info.Size()
+		}
+		group.Candidates++
+		candidates = append(candidates, a.retentionCandidate)
 	}
+	sort.Slice(result.Groups, func(left, right int) bool {
+		first, second := result.Groups[left], result.Groups[right]
+		if first.Scope != second.Scope {
+			return first.Scope < second.Scope
+		}
+		return first.Environment < second.Environment
+	})
 	result.Candidates = len(candidates)
 	err = tx.QueryRow(`SELECT COUNT(*) FROM artifact_cleanup WHERE service=? AND cleaned_at=0`, service).Scan(&result.Pending)
 	if err == nil {
@@ -397,6 +476,10 @@ func (s *Store) artifactRetentionPlan(tx *deployTx, service string, keepCount in
 	return result, candidates, err
 }
 func (s *Store) ArtifactRetention(service string) (ArtifactRetention, error) {
+	return s.previewArtifactRetention(service, nil)
+}
+
+func (s *Store) previewArtifactRetention(service string, proposed *int) (ArtifactRetention, error) {
 	if s.GetService(service) == nil {
 		return ArtifactRetention{}, fmt.Errorf("应用不存在")
 	}
@@ -409,6 +492,9 @@ func (s *Store) ArtifactRetention(service string) (ArtifactRetention, error) {
 	err = tx.QueryRow(`SELECT keep_count FROM artifact_retention_policies WHERE service=?`, service).Scan(&count)
 	if err != nil && err != sql.ErrNoRows {
 		return ArtifactRetention{}, err
+	}
+	if proposed != nil {
+		count = *proposed
 	}
 	result, _, err := s.artifactRetentionPlan(tx, service, count)
 	return result, err
@@ -597,7 +683,16 @@ func (s *Store) RunArtifactRetention(ctx context.Context) {
 func registerArtifactRetentionRoutes(mux *http.ServeMux, s *Store) {
 	path := "/api/services/{name}/artifact-retention"
 	mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
-		v, err := s.ArtifactRetention(r.PathValue("name"))
+		var proposed *int
+		if values, exists := r.URL.Query()["keep_count"]; exists {
+			count, err := strconv.Atoi(values[0])
+			if len(values) != 1 || err != nil || count < 0 || count > 10000 {
+				deliveryWriteError(w, 400, "保留份数须为 0–10000 的整数，0 表示全部保留")
+				return
+			}
+			proposed = &count
+		}
+		v, err := s.previewArtifactRetention(r.PathValue("name"), proposed)
 		if err != nil {
 			deliveryWriteError(w, 400, err)
 			return

@@ -22,7 +22,7 @@ type changeMaintenanceRequest struct {
 }
 
 func loadMaintenanceChange(tx *deployTx, id int64) (*Change, error) {
-	c, err := scanChange(tx.QueryRow(changeSelect+` WHERE id=?`, id))
+	c, err := scanChange(tx.QueryRow(changeSelect+` WHERE id=? AND `+deliveryChangeOnly, id))
 	if err != nil {
 		return nil, fmt.Errorf("变更不存在")
 	}

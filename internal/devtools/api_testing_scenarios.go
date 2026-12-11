@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"logplatform/pkg/apitest"
 	"net/url"
 	"sort"
+	"strings"
 )
 
 func supportsScenarioTool(name string) bool {
@@ -271,8 +273,9 @@ func (s *ToolService) prepareScenarioAction(ctx context.Context, t *AccessToken,
 	if context["protected"] == true && (t.role != "admin" || stringArg(args, "reason") == "") {
 		return fmt.Errorf("受保护环境必须管理员确认全部应用并填写原因")
 	}
-	selections := mapValue(cloneJSON(args["targets"]))
-	if len(selections) != len(services) {
+	requested := mapValue(cloneJSON(args["targets"]))
+	selections := make(map[string]any, len(services))
+	if len(requested) != len(services) {
 		return fmt.Errorf("请传入所有应用的targets{service:{key,fingerprint,variables_digest}}")
 	}
 	rows, _ := context["applications"].([]any)
@@ -280,7 +283,7 @@ func (s *ToolService) prepareScenarioAction(ctx context.Context, t *AccessToken,
 	for _, raw := range rows {
 		app := mapValue(raw)
 		name := stringArg(app, "service")
-		selection := mapValue(selections[name])
+		selection := mapValue(requested[name])
 		if app["enabled"] != true {
 			return fmt.Errorf("应用 %s 的接口测试已停用", name)
 		}
@@ -291,15 +294,41 @@ func (s *ToolService) prepareScenarioAction(ctx context.Context, t *AccessToken,
 		targets, _ := app["targets"].([]any)
 		for _, raw := range targets {
 			item := mapValue(raw)
-			if item["key"] == selection["key"] {
+			if key := stringArg(selection, "key"); key != "" && key == stringArg(item, "key") {
 				target = item
 				break
 			}
 		}
-		if target == nil || target["credential_references_valid"] != true || target["fingerprint"] != selection["fingerprint"] {
+		if target == nil || stringArg(target, "fingerprint") != stringArg(selection, "fingerprint") {
 			return fmt.Errorf("应用 %s 的目标或认证已变化", name)
 		}
-		preview = append(preview, map[string]any{"service": name, "application_id": app["application_id"], "target": target, "protected": app["protected"]})
+		var missing []string
+		var fields []apitest.RunParameter
+		var parameters map[string]string
+		for _, entry := range []struct{ source, destination any }{
+			{target["missing_bindings"], &missing}, {target["run_parameters"], &fields}, {selection["parameters"], &parameters},
+		} {
+			raw, err := json.Marshal(entry.source)
+			if err != nil || json.Unmarshal(raw, entry.destination) != nil {
+				return fmt.Errorf("应用 %s 的本次参数格式无效", name)
+			}
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("应用 %s 缺少环境绑定：%s", name, strings.Join(missing, "、"))
+		}
+		if target["credential_references_valid"] != true {
+			return fmt.Errorf("应用 %s 的入口配置需要核对", name)
+		}
+		if err := apitest.ValidateRunParameters(fields, parameters); err != nil {
+			return fmt.Errorf("应用 %s：%w", name, err)
+		}
+		names := make([]string, 0, len(parameters))
+		for key := range parameters {
+			names = append(names, key)
+		}
+		sort.Strings(names)
+		selections[name] = map[string]any{"key": target["key"], "fingerprint": target["fingerprint"], "variables_digest": app["variables_digest"], "parameters": parameters}
+		preview = append(preview, map[string]any{"service": name, "application_id": app["application_id"], "target": target, "protected": app["protected"], "provided_parameters": names})
 	}
 	a.Path = "/api/api-testing/scenario-runs"
 	a.Body = map[string]any{"request_id": a.ID, "environment": environment, "case_id": args["case_id"], "case_revision": args["case_revision"], "targets": selections, "confirm_protected": context["protected"] == true, "reason": stringArg(args, "reason")}

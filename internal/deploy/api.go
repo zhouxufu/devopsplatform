@@ -43,6 +43,7 @@ func Routes(st *Store, b *Builder, hub *logHub, busURL string, stepLib *StepLib)
 	registerWorkCandidateRoutes(mux, st)
 	registerGitBranchRoutes(mux, st)
 	registerWorkbenchRoutes(mux, st, busURL)
+	registerDebugSQLRoutes(mux, st)
 	registerXXLJobRoutes(mux, st)
 	applicationObserver := appcatalog.NewObserver(busURL)
 	wj := func(w http.ResponseWriter, v any) {

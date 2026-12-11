@@ -25,6 +25,7 @@ const props=defineProps({focusChangeId:Number,focusPrerequisites:Boolean,inline:
 const emit=defineEmits(['close','saved','open-sync','state','configure','draft','next-step']);
 const api=inject('api'),rows=ref([]),baseline=ref(''),initial=ref(''),loading=ref(false),saving=ref(false),error=ref(''),also=ref([]),resources=ref({}),linksOpen=ref(false);
 const branchBusy=ref(false);
+let readySnapshot=null;
 const fullscreen=ref(false);
 let displayMemory;
 watch(()=>[props.actor,props.workspace],()=>{if(!props.actor)return;try{displayMemory=personalView({view:'delivery-editor',actor:props.actor,workspace:props.workspace,local:window.localStorage,session:window.sessionStorage});fullscreen.value=displayMemory.read({fullscreen:false}).fullscreen}catch{}},{immediate:true});
@@ -100,7 +101,7 @@ async function load(focusRequested=false){
  if(props.batch){readyBatch.value=[];rows.value=[];also.value=[];baseline.value='';initial.value=serialized();loading.value=false;if(draft)restoreDraft(draft)}
  else{
   loading.value=true;
-  try{const data=await api(`api/work-items/${props.item.id}/delivery-content`);if(current!==session||!props.show)return;rows.value=deliveryRows(editorContent(data).changes,props.canManage,props.services,props.item?.id);baseline.value=data.digest;also.value=[];initial.value=serialized();
+  try{const data=await api(`api/work-items/${props.item.id}/delivery-content`);if(current!==session||!props.show)return;readySnapshot={digest:data.digest,items:data.change_digests};rows.value=deliveryRows(editorContent(data).changes,props.canManage,props.services,props.item?.id);baseline.value=data.digest;also.value=[];initial.value=serialized();
    if(draft){restoreDraft(draft);mergeSyncedChanges(data)}
    else if(selected)activeKey.value=rows.value.find(r=>r.key===selected.key)?.key||rows.value.find(r=>r.kind===selected.kind&&r.title===selected.title)?.key||'';
    if(focusRequested&&props.focusChangeId){
@@ -125,6 +126,7 @@ function mergeSyncedChanges(result){
  if(originals.some(c=>JSON.stringify(existing.get(c.id))!==JSON.stringify(c))){error.value='已有交付内容同时发生变化，未保存输入已保留；请核对后重新载入';return}
  const known=new Set(originals.map(c=>c.id)),added=deliveryRows(data.changes.filter(c=>!known.has(c.id)),props.canManage,props.services,props.item?.id);
  rows.value.push(...added);const before=JSON.parse(initial.value);before.rows.push(...added);initial.value=JSON.stringify(before);baseline.value=data.digest;
+ readySnapshot={digest:data.digest,items:data.change_digests};
 }
 async function refreshAfterSync(){
  if(!props.show||props.batch||saving.value||refreshing.value)return;const current=session;refreshing.value=true;
@@ -144,7 +146,11 @@ async function save(quiet=false,markReady=false){
  if(!items.length){toast('没有需要保存的修改','warning');return false}saving.value=true;markingReady.value=markReady;const current=session;
  const selected=items[origins.indexOf(activeRow.value?.key)],knownIDs=rows.value.flatMap(row=>row.originals.map(c=>c.id));
  try{
-  const saved=await api(props.batch?'api/changes/batch':`api/work-items/${props.item.id}/delivery-content`,{method:props.batch?'POST':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({digest:baseline.value,changes:items,also_work_item_ids:also.value,mark_ready:markReady})});
+  const payload={digest:baseline.value,changes:items,also_work_item_ids:also.value,mark_ready:markReady};
+  if(!props.batch && markReady && !also.value.length && readySnapshot?.digest===baseline.value && items.every(item=>readySnapshot.items?.[item.id])){
+   payload.ready_change_digests=Object.fromEntries(items.map(item=>[item.id,readySnapshot.items[item.id]]));
+  }
+  const saved=await api(props.batch?'api/changes/batch':`api/work-items/${props.item.id}/delivery-content`,{method:props.batch?'POST':'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   if(current!==session)return false;
   drafts.value.delete(draftKey.value);emit('saved');
   if(props.batch){

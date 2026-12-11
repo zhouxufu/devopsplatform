@@ -10,6 +10,35 @@ import (
 	"testing"
 )
 
+func TestConnectionUsageLocatesSharedBindingAndStaleCheck(t *testing.T) {
+	st, _, group := resourceGroupFixture(t)
+	binding := group.Bindings[0]
+	key := resourceBindingCheckKey("orders", binding.Environment, binding.Alias)
+	for _, fingerprint := range []string{st.bindingCheckFingerprint(binding), "previous"} {
+		if err := st.saveResourceCheck(key, fingerprint, ResourceCheck{Status: "passed", CheckedAt: 123}); err != nil {
+			t.Fatal(err)
+		}
+		items, incomplete, err := st.connectionBindingUsage(binding.Connection, true)
+		if err != nil || len(incomplete) != 0 || len(items) != 1 {
+			t.Fatal(items, incomplete, err)
+		}
+		got := items[0]
+		if got.Service != "orders" || got.Environment != binding.Environment || got.Alias != binding.Alias || got.Group != group.Name || got.CheckedAt != 123 || (got.Status == "stale") != (fingerprint == "previous") {
+			t.Fatal(got)
+		}
+	}
+	if err := st.UpsertService(Service{Name: "billing"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveApplicationResources("billing", ApplicationResources{CompositionVersion: 2, OwnRequirements: []ApplicationResourceRequirement{{Alias: binding.Alias, Kind: "mysql"}}, OwnBindings: []ApplicationEnvironmentResource{binding}}); err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := st.connectionBindingUsage(binding.Connection, true)
+	if err != nil || len(items) != 2 || items[0].Service != "billing" || items[0].Group != "" {
+		t.Fatal("应用直接保存的组合绑定未进入反查", items, err)
+	}
+}
+
 func resourceGroupFixture(t *testing.T) (*Store, *ReleaseManager, *ResourceGroup) {
 	t.Helper()
 	st, m, _ := deliveryFixture(t)

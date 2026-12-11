@@ -5,12 +5,15 @@ import DeliveryDispatchSummary from './DeliveryDispatchSummary.vue'
 import OptionPicker from '../../shared/components/OptionPicker.vue'
 import {Accordion,AccordionItem,AccordionTrigger,AccordionContent,Button, Spinner} from '../../shared/shadcn-ui.js'
 import {randomUUID} from '../../shared/uuid.js'
+import {publicationDifference, differenceLines} from '../publicationDifference.js'
 
 const props=defineProps({changes:Array, request:Object, preparationId:Number, taskId:String})
 const api=inject('api'), route=useRoute(), router=useRouter()
 const grant=ref(null), task=ref(null), busy=ref(false), error=ref('')
 let timer, sequence=0, requestId=''
+let previousGrant=null
 const modes=ref({})
+const difference=ref(null), showFull=ref(false)
 const codeApps=computed(()=>[...new Set((props.changes||[]).filter(c=>c.kind==='code'&&props.request?.artifact_sources?.[c.service]!=='existing').map(c=>c.service))])
 const choices=[{value:'direct',label:'直接构建并发布'},{value:'merge',label:'合并后构建并发布'}]
 const spec=computed(()=>{
@@ -33,13 +36,35 @@ async function preview(){
     const existing=change_id&&await api('api/service-deployments/by-change?'+new URLSearchParams({service,environment,change_id}))
     if(seq!==sequence)return
     if(existing?.state==='running'){await router.push({path:route.path,query:{...route.query,change_deployment:existing.id}});return}
-    const value=await post('/preview',spec.value);if(seq===sequence){if(value.original_task_id){await router.push({path:route.path,query:{...route.query,change_deployment:value.original_task_id}});return}grant.value=value;requestId=randomUUID().replaceAll('-','')}}
+    const value=await post('/preview',spec.value)
+    if(seq!==sequence)return
+    if(value.original_task_id){await router.push({path:route.path,query:{...route.query,change_deployment:value.original_task_id}});return}
+    if(previousGrant?.spec.environment===value.spec.environment && previousGrant.digest!==value.digest && value.publication_review?.items?.some(item=>previousGrant.publication_review?.items?.some(old=>old.id===item.id))){
+      difference.value=publicationDifference(previousGrant.publication_review,value.publication_review)
+      showFull.value=difference.value.shared
+    }
+    grant.value=value
+    requestId=randomUUID().replaceAll('-','')
+  }
   catch(e){if(seq===sequence)error.value=e.message}finally{if(seq===sequence)busy.value=false}
 }
 async function confirm(){
   if(busy.value||!grant.value)return
   const seq=sequence;busy.value=true;error.value=''
-  try{const result=await post('',{id:requestId,spec:grant.value.spec,expected_digest:grant.value.digest});if(seq!==sequence)return;await router.push({path:route.path,query:{...route.query,change_deployment:result.id}})}
+  try{
+    const previous=grant.value
+    const current=await post('/preview',previous.spec)
+    if(seq!==sequence)return
+    if(current.original_task_id){await router.push({path:route.path,query:{...route.query,change_deployment:current.original_task_id}});return}
+    if(current.digest!==previous.digest){
+      difference.value=publicationDifference(previous.publication_review,current.publication_review)
+      showFull.value=difference.value.shared
+      grant.value=current
+      return
+    }
+    const result=await post('',{id:requestId,spec:previous.spec,expected_digest:previous.digest})
+    if(seq===sequence)await router.push({path:route.path,query:{...route.query,change_deployment:result.id}})
+  }
   catch(e){if(seq===sequence){error.value=e.message;try{const original=await api('api/service-deployments/'+requestId);if(seq===sequence&&original?.grant?.digest===grant.value?.digest)await router.push({path:route.path,query:{...route.query,change_deployment:original.id}})}catch{/* Only the original receipt can resolve an interrupted submission. */}}}finally{if(seq===sequence)busy.value=false}
 }
 async function read(){
@@ -48,6 +73,7 @@ async function read(){
   try{const result=await api('api/service-deployments/'+encodeURIComponent(props.taskId));if(seq===sequence){task.value=result;error.value=''}}catch(e){if(seq===sequence)error.value=e.message}
   finally{if(seq===sequence){busy.value=false;if(task.value?.state==='running')timer=setTimeout(read,3000)}}
 }
+watch(grant,value=>{if(value)previousGrant=value;else{difference.value=null;showFull.value=false}},{flush:'sync'})
 watch(()=>[props.taskId,JSON.stringify(spec.value)],()=>{sequence++;clearTimeout(timer);grant.value=null;task.value=null;busy.value=false;error.value='';if(props.taskId)read()},{immediate:true})
 onBeforeUnmount(()=>{sequence++;clearTimeout(timer)})
 </script>
@@ -67,12 +93,19 @@ onBeforeUnmount(()=>{sequence++;clearTimeout(timer)})
       <Button v-if="!grant" :disabled="busy" @click="preview"><Spinner v-if="busy"/>预览整次发布</Button>
       <template v-else>
         <h3 class="font-semibold">{{grant.spec.service || '本次交付'}} 发布到 {{grant.spec.environment}}</h3>
+        <section v-if="difference" aria-live="polite" class="space-y-1">
+          <h4 class="font-semibold">发布预览已更新</h4>
+          <p v-for="(line,index) in differenceLines(difference)" :key="index" class="break-words text-sm">{{line}}</p>
+          <Button variant="ghost" :aria-expanded="showFull" @click="showFull=!showFull">{{showFull?'收起完整清单':'查看完整清单'}}</Button>
+        </section>
+        <template v-if="!difference || showFull">
         <template v-if="grant.change.publication_scope"><DeliveryDispatchSummary :ids="grant.change.publication_scope.initial_dispatch" :nodes="grant.change.release_steps" :review="grant.change.publication_scope.requires_review" :limit="grant.spec.delivery?.max_active_nodes"/><ul><li v-for="app in grant.change.publication_scope.applications" :key="app.service">{{app.service}} · {{({direct:'直接构建并发布',merge:'合并后构建并发布',verify:'核对已合入代码并构建',artifact:'使用已有制品',resource:'资源变更'})[app.mode]}} · {{app.pending_target?'部署目标待配置':app.targets?.join('、')}} <span v-if="app.artifact_id">· 制品 #{{app.artifact_id}} · {{app.artifact_digest}}</span></li></ul><p v-for="repo in grant.change.publication_scope.repositories" :key="repo.service+repo.target_branch" class="text-sm break-all">{{repo.sources.map(s=>s.branch+' @ '+s.commit).join('、')}} → {{repo.target_branch}} @ {{repo.target_commit}}</p><p v-for="c in grant.change.publication_scope.changes" :key="c.id">#{{c.id}} · {{c.title}}</p><Accordion v-if="grant.change.publication_scope.resource_preview?.length" type="single" collapsible><AccordionItem value="resources"><AccordionTrigger>查看环境变更</AccordionTrigger><AccordionContent><ul><li v-for="(d,index) in grant.change.publication_scope.resource_preview" :key="index"><span>{{d.target}} · #{{d.change_id}}</span><pre class="whitespace-pre-wrap break-words">{{d.content}}</pre></li></ul></AccordionContent></AccordionItem></Accordion></template><template v-else><p>#{{grant.spec.change_id}} · {{grant.change.title}}</p>
         <p class="text-sm break-all">{{grant.change.source_branch}} · {{grant.change.source_commit}} → {{grant.change.target_branch}} · {{grant.change.target_commit}}</p>
         <p class="text-sm">发布目标：{{grant.targets.join('、')||grant.target_type}}。仅发布本次构建的制品。</p></template>
         <p v-if="grant.change.publication_scope?.requires_review" class="text-sm">执行前需要独立审批<span v-if="grant.change.publication_scope.environment_reviewers?.length"> · {{grant.change.publication_scope.environment_reviewers.join('、')}}</span></p>
         <ol class="list-decimal pl-6 text-sm"><li v-if="grant.change.mark_ready_draft_digest">校验并将变更 #{{grant.spec.change_id}} 标为就绪</li><li v-for="n in [...grant.change.preparation_steps,...grant.change.release_steps]" :key="n.kind+':'+n.id">{{n.name}}<span v-if="Object.hasOwn(grant.spec.delivery?.skipped_nodes||{},n.id)"> · 本次跳过</span><span v-if="n.depends_on?.length"> · 前置：{{n.depends_on.map(id=>grant.change.release_steps.find(n=>n.id===id)?.name||id).join('、')}}</span><span v-if="n.approvers?.length"> · {{n.approvers.join('、')}}</span><div v-for="test in n.extension?.tests" :key="test.service">{{test.service}} · 回归测试集 #{{test.suite_id}}（修订 {{test.suite_revision}}） · {{test.target_key}}</div></li></ol>
-        <div class="flex gap-2"><Button :disabled="busy" @click="confirm"><Spinner v-if="busy"/>确认并发布到 {{grant.spec.environment}}</Button><Button variant="ghost" :disabled="busy" @click="grant=null">返回</Button></div>
+        </template>
+        <div class="flex gap-2"><Button :disabled="busy" @click="confirm"><Spinner v-if="busy"/>{{difference?'确认差异并发布到':'确认并发布到'}} {{grant.spec.environment}}</Button><Button variant="ghost" :disabled="busy" @click="grant=null">返回</Button></div>
       </template>
     </template>
     <p v-if="error" role="alert" class="text-sm text-destructive">{{error}}</p>

@@ -2,10 +2,69 @@ package devtools
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
 	"time"
 
 	"logplatform/pkg/apitest"
 )
+
+func (s *ToolService) compareAgentCapabilities(token *AccessToken, args map[string]any) (any, error) {
+	result := mapValue(s.agentCapabilities(token))
+	check := map[string]any{"tools": "not_reported", "skills": "not_reported"}
+	result["client_check"] = check
+	if input, ok := args["client_tools"]; ok {
+		var names []string
+		raw, err := json.Marshal(input)
+		if err != nil || json.Unmarshal(raw, &names) != nil || names == nil || len(names) > 512 {
+			return nil, fmt.Errorf("请传入客户端实际发现的完整工具名称数组")
+		}
+		client := make(map[string]bool, len(names))
+		for _, name := range names {
+			client[name] = true
+		}
+		missing, extra := []string{}, []string{}
+		for _, tool := range s.VisibleTools(token) {
+			if !client[tool.Name] {
+				missing = append(missing, tool.Name)
+			}
+			delete(client, tool.Name)
+		}
+		for name := range client {
+			extra = append(extra, name)
+		}
+		sort.Strings(missing)
+		sort.Strings(extra)
+		check["tools"], check["missing_tools"], check["extra_tools"] = "in_sync", missing, extra
+		if len(missing)+len(extra) > 0 {
+			check["tools"] = "refresh_required"
+			check["next_action"] = "刷新客户端工具清单，再用原任务或回执编号继续核对"
+		}
+	}
+	if input, ok := args["installed_skills"]; ok {
+		raw, err := json.Marshal(input)
+		var installed map[string]string
+		if err != nil || json.Unmarshal(raw, &installed) != nil || installed == nil || len(installed) > 64 {
+			return nil, fmt.Errorf("请传入已核对的 Skill 名称和版本")
+		}
+		catalog, err := workflowSkillCatalog(s.Tools())
+		if err != nil {
+			return nil, err
+		}
+		mismatch := map[string]any{}
+		for _, skill := range catalog {
+			if version, reported := installed[skill.ID]; reported && version != skill.Version {
+				mismatch[skill.ID] = map[string]string{"installed": version, "available": skill.Version}
+			}
+		}
+		check["skills"], check["skill_differences"] = "reported_versions_match", mismatch
+		if len(mismatch) > 0 {
+			check["skills"] = "update_available"
+		}
+	}
+	return result, nil
+}
 
 func (s *ToolService) agentCapabilities(t *AccessToken) any {
 	tools := []any{}
@@ -31,7 +90,7 @@ func (s *ToolService) agentCapabilities(t *AccessToken) any {
 		"tools":                tools,
 		"permissions":          permissions,
 		"delivery":             map[string]any{"execution_environments": "non-protected development/test only", "scope_confirmation": scopeConfirmation, "approvals": "assigned people in platform UI; no proxy approval", "manual_receipts": "human recorded, not machine verified", "automatic_retries": false, "code_conflict_context": "get_code_conflict: frozen references for local isolated resolution", "code_recovery": "resume_code_preparation: preview then confirm original task; remote verification before build; an authorized parent publication continues"},
-		"testing":              map[string]any{"protocols": []string{"http", "sse", "dubbo"}, "dubbo": "native method signature + ordered JSON arguments; configured direct or Nacos entry; one invocation, no retry", "definition": "test-graph/v2", "legacy_definition": "ordered-steps/v1", "node_kinds": []string{"http", "dubbo", "condition", "parallel", "join"}, "max_concurrency": 4, "layout_persistence": true, "cross_application_scenarios": true, "scenario_scope": "omit-service-and-set-steps[].service", "node_id_field": "steps[].id", "execution": "request-case-suite-or-cross-application-scenario", "suites": "single-application; ordered case_ids with explicit bindings and frozen member revisions", "catalog_pagination": "q/limit/before_id; continue next_before_id while has_more including empty pages", "run_history": "list_api_test_runs; own reports filtered by environment, case, suite, status, source and Unix seconds", "run_stop": "stop_api_test_run; frozen identity, preview and confirmation; poll original run; no rollback", "max_steps": apitest.MaxCaseSteps, "generated_data_types": []string{"uuid"}, "credential_sources": []string{"var", "step"}, "max_suite_cases": 20, "max_run_units": 20, "max_run_steps": 100, "max_run_seconds": 600, "max_request_seconds": 120, "run_requires_confirmation": true, "suite_save_requires_confirmation": true, "stop_requires_confirmation": true, "case_save_requires_confirmation": true, "run_results": "get_api_test_run", "automatic_retries": false},
+		"testing":              map[string]any{"protocols": []string{"http", "sse", "dubbo"}, "dubbo": "native method signature + ordered JSON arguments; configured direct or Nacos entry; one invocation, no retry", "definition": "test-graph/v2", "legacy_definition": "ordered-steps/v1", "node_kinds": []string{"http", "dubbo", "condition", "parallel", "join"}, "max_concurrency": 4, "layout_persistence": true, "cross_application_scenarios": true, "scenario_scope": "omit-service-and-set-steps[].service", "node_id_field": "steps[].id", "execution": "request-case-suite-or-cross-application-scenario", "suites": "single-application; ordered case_ids with explicit bindings and frozen member revisions", "catalog_pagination": "q/limit/before_id; continue next_before_id while has_more including empty pages", "run_history": "list_api_test_runs; own reports filtered by environment, case, suite, status, source and Unix seconds", "run_stop": "stop_api_test_run; frozen identity, preview and confirmation; poll original run; no rollback", "max_steps": apitest.MaxCaseSteps, "generated_data_types": []string{"uuid"}, "credential_sources": []string{"var", "step"}, "max_suite_cases": 20, "max_run_units": 20, "max_run_steps": 100, "max_run_seconds": 600, "max_request_seconds": 120, "run_requires_confirmation": true, "suite_save_requires_confirmation": true, "stop_requires_confirmation": true, "case_save_requires_confirmation": true, "batch_case_save": map[string]any{"tool": "save_api_test_case", "field": "cases", "max_cases": 50, "max_bytes": 2 << 20, "creates_only": true, "confirmation": "one preview and confirmation for the whole batch", "atomic": true, "executes_tests": false}, "run_results": "get_api_test_run", "automatic_retries": false},
 		"work_item_images":     map[string]any{"manifest": "get_work_item.images; source Bug description, comments and image attachments", "read": "get_work_item_image(work_item_id, file_id); native MCP image content", "formats": []string{"image/png", "image/jpeg", "image/gif"}, "max_bytes": maxMCPWorkImage, "max_pixels": 40000000, "manifest_limit": 100, "authorization": "workitems:read, applications *, verified Key owner; source product and native ownership rechecked per image", "scope": "ZenTao source Bug images; no arbitrary URLs or non-image downloads"},
 		"task_context":         "source references with independent read timestamps",
 	}

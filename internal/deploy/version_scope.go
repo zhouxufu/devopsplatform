@@ -128,7 +128,7 @@ func (s *Store) SaveReleaseDraft(v *ReleaseVersion, scope VersionScope) error {
 		return fmt.Errorf("版本关联变更超过 500 项，请缩小范围")
 	}
 	for _, id := range ids {
-		query := `SELECT status FROM changes WHERE id=?`
+		query := `SELECT status FROM changes WHERE id=? AND `+deliveryChangeOnly
 		if s.db.dialect == "mysql" {
 			query += " FOR UPDATE"
 		}
@@ -187,7 +187,7 @@ func (s *Store) freezeReleaseVersion(id int64) error {
 		return fmt.Errorf("发布版本至少选择一个变更")
 	}
 	for _, cid := range ids {
-		query := `SELECT status FROM changes WHERE id=?`
+		query := `SELECT status FROM changes WHERE id=? AND `+deliveryChangeOnly
 		if s.db.dialect == "mysql" {
 			query += " FOR UPDATE"
 		}

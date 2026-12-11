@@ -221,11 +221,11 @@ import {confirmAction} from "../../shared/shadcnFeedback.js"
   <template #actions><Button v-if="view==='work'" @click="router.push('/work/new')">＋ 新建工作项</Button></template>
  </PageHeader>
  <section v-if="workStarted" v-show="view==='work'" class="inbox-work-panel"><WorkItems embedded initial-mine/></section>
- <div v-if="view!=='work'" class="grid min-w-0 gap-4">
-  <div v-if="view==='todo'" class="flex min-w-0 flex-wrap items-center gap-1" aria-label="待办类型">
-   <Button v-for="k in [{id:'',label:'全部待办'},{id:'manual',label:'待确认'},{id:'approval',label:'待审批'},{id:'code-conflict',label:'代码待处理'},{id:'exception',label:'异常待处理'}]" :key="k.id" :disabled="ignorePending" @click="kind=k.id;load(true)" :variant="kind===k.id?'secondary':'ghost'" :aria-pressed="kind===k.id" size="sm">{{k.label}}</Button>
-  </div>
+ <div v-if="view!=='work'" data-slot="inbox-list-panel" class="inbox-list-panel">
   <div class="inbox-filters min-w-0" :class="{'inbox-filters-with-select':view!=='todo'}" aria-label="任务筛选">
+   <div v-if="view==='todo'" class="inbox-kind-chips flex min-w-0 flex-wrap items-center gap-1" aria-label="待办类型">
+    <Button v-for="k in [{id:'',label:'全部待办'},{id:'manual',label:'待确认'},{id:'approval',label:'待审批'},{id:'code-conflict',label:'代码待处理'},{id:'exception',label:'异常待处理'}]" :key="k.id" :disabled="ignorePending" @click="kind=k.id;load(true)" :variant="kind===k.id?'secondary':'ghost'" :aria-pressed="kind===k.id" size="sm">{{k.label}}</Button>
+   </div>
    <InputGroup class="min-w-0"><InputGroupInput :disabled="ignorePending" v-model="q" placeholder="搜索任务、应用、版本或发起人" aria-label="搜索任务、应用、版本或发起人" @keyup.enter="load(true)"/><InputGroupAddon align="inline-end"><InputGroupButton v-if="q" size="icon-xs" aria-label="清空输入" @click="q=''"><XIcon/></InputGroupButton></InputGroupAddon></InputGroup>
    <OptionPicker v-if="view==='owned'" v-model="status" :options="Object.entries(states).filter(([value])=>['pending_approval','waiting_confirmation','approved','running','success','failed','rejected','canceled'].includes(value)).map(([value,label])=>({value,label}))" all-label="全部状态" aria-label="交付状态" class="w-full" @update:model-value="load(true)"/>
    <OptionPicker v-else-if="view!=='todo'" v-model="kind" :options="Object.entries(labels).filter(([v])=>['approval','manual','code-conflict','exception'].includes(v)).map(([value,label])=>({value,label}))" all-label="全部任务" aria-label="任务类型" class="w-full"/>
@@ -270,7 +270,15 @@ import {confirmAction} from "../../shared/shadcnFeedback.js"
 
 <style scoped>
 .inbox-list-surface{min-width:0}
-.inbox-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
+/* One card owns the frame; the table, filter row and pagination drop their own borders and gaps. */
+.inbox-list-panel{min-width:0;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);box-shadow:0 1px 2px color-mix(in srgb,var(--foreground) 5%,transparent);overflow:hidden}
+.inbox-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.5rem;padding:.625rem 1rem .25rem}
 .inbox-filters-with-select{grid-template-columns:minmax(0,1fr) 160px auto}
+.inbox-kind-chips{grid-column:1/-1}
+.inbox-list-panel :deep(.data-table){border:0;border-radius:0;background:transparent;gap:0}
+.inbox-list-panel :deep(.data-table)>div:first-child{min-height:0;padding:.125rem 1rem}
+.inbox-list-panel :deep([data-slot=table-container]){border:0;border-top:1px solid var(--border);border-radius:0}
+.inbox-list-panel .r-table :deep(.data-table)>div:first-child{padding-inline:1rem}
+.inbox-list-panel :deep([data-slot=list-pagination]){padding:.5rem 1rem}
 @media(max-width:640px){.inbox-filters-with-select{grid-template-columns:minmax(0,1fr) auto}.inbox-filters-with-select>[data-slot=input-group]{grid-column:1/-1}}
 </style>

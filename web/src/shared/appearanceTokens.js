@@ -1,35 +1,31 @@
 import {normalizeAppearance} from './palette.js'
 // Coordinated light/dark surfaces, navigation and accents. All entries are trusted constants.
+const statusSemantics={
+ signal:{
+  '--console-ok':{light:'#12a150',dark:'#3ecf7d'},'--console-ok-soft':{light:'#e7f6ee',dark:'#12301f'},
+  '--console-warn':{light:'#c77700',dark:'#f0b354'},'--console-warn-soft':{light:'#fdf3e0',dark:'#33260f'},
+  '--console-info':{light:'#2a62f0',dark:'#6b95ff'},'--console-info-soft':{light:'#eaf1ff',dark:'#15254a'},
+ },
+ 'neutral-tight':{
+  '--console-ok':{light:'#52525b',dark:'#a1a1aa'},'--console-ok-soft':{light:'#f0f0f1',dark:'#27272b'},
+  '--console-warn':{light:'#8a6d00',dark:'#d4b95e'},'--console-warn-soft':{light:'#f6f3e6',dark:'#2c2712'},
+  '--console-info':{light:'#18181b',dark:'#f4f4f5'},'--console-info-soft':{light:'#f0f0f1',dark:'#27272b'},
+ },
+}
 const schemes={
- graphite:{
-  light:['#ffffff','#252b36','#ffffff','#f3f4f6','#68717e','#e4e7ec','#2a3546','#ffffff','#edf1f6','#26354b','#1d2533','#c4cedb','#344155','#ffffff','#303a49',['#93a2b8','#71829c','#526783','#394e6b','#263b56']],
-  dark:['#101720','#e6e9ef','#19222e','#263241','#aab5c4','#344255','#c4cedb','#172332','#2b3b51','#e1e8f4','#141d29','#c4cedb','#34465e','#f0f4fb','#344255',['#bccce3','#93accf','#7998c3','#6585b1','#52739d']],
+ // 深色侧栏 + 蓝色主色：导航与内容对比最强，主要操作统一用蓝色。
+ 'signal-blue':{
+  light:['#f4f6fb','#1a2233','#ffffff','#eef2f8','#5b687d','#e3e8f0','#2a62f0','#ffffff','#eaf1ff','#1f4fd0','#141b2d','#a9b4c8','#1f2a44','#ffffff','#232d45',['#93b4ff','#6b95ff','#2a62f0','#1f4fd0','#173a9c']],
+  dark:['#0c1118','#e6ebf4','#151c28','#1e2736','#9aa8be','#263247','#5b8bff','#0b1220','#1b2740','#cfe0ff','#0e141f','#8fa0b9','#1a2438','#f2f6ff','#1d2739',['#b9cfff','#93b4ff','#6b95ff','#4a78e6','#3460c9']],
  },
- steel:{
-  light:['#f3f6fa','#25364a','#ffffff','#eef3f8','#596b83','#dce5ee','#285d8f','#ffffff','#e5eef8','#234f79','#172b40','#bfcee0','#284865','#ffffff','#2c435d',['#8bb9db','#6197c5','#467faf','#2d628e','#204c70']],
-  dark:['#101a25','#e0eaf5','#192838','#23384b','#a7bad0','#314b64','#9dbfe1','#102738','#263f5b','#dae9fb','#132337','#c4d5e8','#304e6b','#eff6ff','#314b64',['#b1d0ed','#8fb6d9','#71a0c8','#598ab7','#4674a0']],
- },
- blue:{
-  light:['#f3f5f9','#252f42','#ffffff','#f2f5fa','#637189','#e3e8f0','#315eb7','#ffffff','#eaf0fc','#23467f','#ffffff','#4e5d76','#eaf0fc','#23467f','#e3e8f0',['#a7c5ef','#7ca3de','#527bc7','#315eb7','#27498d']],
-  dark:['#101722','#e4ebf7','#192332','#263348','#a5b4cb','#35455f','#9dbbff','#142342','#253957','#d4e3ff','#172130','#c0cde1','#2b4062','#e1ebff','#35455f',['#bdd1ff','#9dbbff','#7a9ae5','#6585ce','#5270b6']],
- },
- indigo:{
-  light:['#f5f5fa','#303047','#ffffff','#f1f0f7','#6b6a81','#e4e3ef','#514fa1','#ffffff','#eeedf9','#45447d','#ffffff','#5b5a73','#eeedf9','#45447d','#e4e3ef',['#c1bfed','#a09dd8','#7e7bc0','#615eaa','#48468b']],
-  dark:['#171722','#e9e8f4','#232331','#333247','#b5b3cd','#45435c','#bab8f6','#22213e','#373551','#e5e2ff','#20202f','#ccc9e2','#3b3859','#efecff','#45435c',['#d6d2ff','#bab8f6','#a29de4','#8983cc','#726bb5']],
- },
- sage:{
-  light:['#f5f5f0','#303c36','#ffffff','#f0f2ec','#657062','#e0e4da','#3a594b','#ffffff','#e7ede2','#334b3d','#edf0e8','#52644f','#dce5d8','#304b36','#dce3d7',['#b1c6ac','#8da98b','#6e8b72','#52745c','#395b45']],
-  dark:['#171e19','#e3e9df','#222d25','#303e32','#b0bead','#415043','#a9c7ad','#172a1f','#344b38','#deedda','#202a22','#c2d0bd','#354c38','#e2efdd','#415043',['#c3d9bc','#a9c7ad','#8fae94','#789880','#628169']],
- },
- sand:{
-  light:['#f8f5ef','#40362c','#fffdf9','#f3eee5','#776958','#e6ded2','#76583d','#ffffff','#efe5d6','#64482d','#f0e9df','#71614e','#e8dccb','#604729','#e1d7c8',['#dac1a2','#bca07c','#a1845e','#866948','#6b5135']],
-  dark:['#211d18','#efe6da','#2d2721','#40362c','#c3b49e','#564737','#dabb9d','#302115','#45382d','#f0d8be','#2b241d','#d6c5af','#4d3d2e','#f5dfc4','#564737',['#e6d1b4','#dabb9d','#bda080','#a68a67','#90734f']],
+ // 黑白灰：浅色侧栏，保留原有配色，只收紧层级与密度；状态用灰阶区分轻重。
+ 'neutral-tight':{
+  light:['#f7f7f8','#18181b','#ffffff','#f2f2f3','#5f5f66','#e4e4e7','#18181b','#ffffff','#f0f0f1','#18181b','#fafafa','#52525b','#f0f0f1','#18181b','#e4e4e7',['#d4d4d8','#a1a1aa','#71717a','#52525b','#3f3f46']],
+  dark:['#0c0c0e','#f4f4f5','#18181b','#222226','#a1a1aa','#2e2e33','#f4f4f5','#18181b','#27272b','#f4f4f5','#101012','#a1a1aa','#1f1f23','#fafafa','#27272b',['#e4e4e7','#a1a1aa','#71717a','#52525b','#3f3f46']],
  },
 }
 export function appearanceTokens(value,dark=false){
  const {design,colorway}=normalizeAppearance(value)
- // The original theme is owned by shadcn.css, including its light/dark tokens.
- if(design==='default')return {}
  const [canvas,foreground,card,muted,dim,border,primary,primaryInk,accent,accentInk,sidebar,sidebarInk,sidebarAccent,sidebarAccentInk,sidebarBorder,charts]=schemes[colorway][dark?'dark':'light']
  const tokens={
   '--console-canvas':canvas,'--background':card,'--foreground':foreground,'--card':card,'--card-foreground':foreground,
@@ -37,11 +33,20 @@ export function appearanceTokens(value,dark=false){
   '--border':border,'--input':border,'--primary':primary,'--primary-foreground':primaryInk,'--accent':accent,'--accent-foreground':accentInk,'--ring':primary,
   '--sidebar':sidebar,'--sidebar-foreground':sidebarInk,'--sidebar-primary':primary,'--sidebar-primary-foreground':primaryInk,
   '--sidebar-accent':sidebarAccent,'--sidebar-accent-foreground':sidebarAccentInk,'--sidebar-border':sidebarBorder,'--sidebar-ring':primary,
-  '--destructive':dark?'#ff8b86':'#dc2626','--radius':design==='compact'?'.35rem':design==='layered'?'.6rem':'.9rem',
+  '--destructive':dark?'#ff8b86':'#dc2626','--radius':'.625rem',
+ }
+ // Status semantics follow the design: blue carries actions and progress, while the
+ // tightened neutral design keeps every status in one gray family except real failures.
+ // Short aliases keep business styles readable; business.css mirrors them for the raw CSS theme.
+ const status=statusSemantics[design]
+ for(const [key,tone] of Object.entries(status)){
+  const value=dark?tone.dark:tone.light
+  tokens[key]=value
+  tokens[key.replace('--console-','--')]=value
  }
  charts.forEach((color,i)=>tokens['--chart-'+(i+1)]=color)
  return tokens
 }
 
-// Remove every curated override when returning to the original CSS theme.
-export const appearanceTokenKeys=Object.keys(appearanceTokens({design:'compact',colorway:'graphite'}))
+// Every supported design resolves to a token set; nothing falls back to the raw CSS theme.
+export const appearanceTokenKeys=Object.keys(appearanceTokens({design:'neutral-tight',colorway:'neutral-tight'}))

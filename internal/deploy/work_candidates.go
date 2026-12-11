@@ -446,7 +446,7 @@ func registerWorkCandidateRoutes(mux *http.ServeMux, s *Store) {
 			deliveryJSON(w, out)
 			return
 		}
-		rows, e := s.db.Query("SELECT c.id,c.kind,c.title,c.service,c.status FROM changes c WHERE "+strings.Join(ids, " OR ")+" ORDER BY c.id LIMIT 501", args...)
+		rows, e := s.db.Query("SELECT c.id,c.kind,c.title,c.service,c.status FROM changes c WHERE ("+strings.Join(ids, " OR ")+") AND NOT EXISTS (SELECT 1 FROM change_events WHERE change_events.change_id=c.id) ORDER BY c.id LIMIT 501", args...)
 		if e != nil {
 			deliveryWriteError(w, 500, "范围预览失败")
 			return

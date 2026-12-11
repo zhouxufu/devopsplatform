@@ -98,6 +98,91 @@ func TestArtifactRetentionOptInAndPerApplication(t *testing.T) {
 		t.Fatal("retired artifacts still selectable")
 	}
 }
+
+func retentionBuildArtifact(t *testing.T, store *Store, variant string, scope *buildReasonScope, name string) Artifact {
+	t.Helper()
+	service := store.GetService("app")
+	service.BuildVariant = variant
+	run := PipelineRun{Service: service.Name, Trigger: "manual", Status: "running"}
+	if err := store.CreateRun(&run); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.saveBuildSnapshot(run.ID, service, nil, scope); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(store.dataDir, "artifacts", "runs")
+	if err := os.MkdirAll(directory, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, name+".jar")
+	if err := os.WriteFile(path, []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.RecordPipelineArtifact(run.ID, "alice", Artifact{
+		Service: service.Name, Version: name, Kind: ArtifactJar, URI: path, Digest: "sha256:" + name,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.FinishRun(run.ID, "success")
+	return *record
+}
+
+func TestArtifactRetentionPreviewAndCleanupByBuildScope(t *testing.T) {
+	store := retentionStore(t)
+	var old []Artifact
+	for _, group := range []struct{ environment, variant, prefix string }{
+		{environment: "dev", variant: "dev", prefix: "dev"},
+		{environment: "test", variant: "test", prefix: "test"},
+		{environment: "test", prefix: "common"},
+	} {
+		for index := 0; index < 6; index++ {
+			artifact := retentionBuildArtifact(t, store, group.variant, &buildReasonScope{Name: group.environment}, fmt.Sprintf("%s-%d", group.prefix, index))
+			if index == 0 {
+				old = append(old, artifact)
+			}
+		}
+	}
+	unknown := retentionBuildArtifact(t, store, "test", nil, "unknown")
+	invalid := retentionBuildArtifact(t, store, "dev", &buildReasonScope{Name: "dev"}, "invalid-digest")
+	if _, err := store.db.Exec(`UPDATE pipeline_runs SET artifact_digest='different' WHERE id=?`, invalid.SourceID); err != nil {
+		t.Fatal(err)
+	}
+	other := retentionFile(t, store, "other", 1)
+	count := 5
+	preview, err := store.previewArtifactRetention("app", &count)
+	if err != nil || preview.Total != 20 || preview.Candidates != 3 || preview.CandidateBytes != 27 || preview.Protected != 2 || len(preview.Groups) != 4 {
+		t.Fatal("unexpected scope preview", preview, err)
+	}
+	for _, group := range preview.Groups {
+		if group.Scope == "unknown" {
+			if group.Total != 2 || group.Candidates != 0 || group.Protected != 2 {
+				t.Fatal(group)
+			}
+		} else if group.Total != 6 || group.Candidates != 1 || group.CandidateBytes != 9 {
+			t.Fatal(group)
+		}
+	}
+	current, err := store.ArtifactRetention("app")
+	if err != nil || current.KeepCount != 0 || current.Total != 20 || current.Candidates != 0 {
+		t.Fatal("preview changed live policy", current, err)
+	}
+	for _, artifact := range old {
+		assertRetained(t, store, artifact, true)
+	}
+	if err := store.SaveArtifactRetention("app", count); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyArtifactRetention("app"); err != nil {
+		t.Fatal(err)
+	}
+	for _, artifact := range old {
+		assertRetained(t, store, artifact, false)
+	}
+	for _, artifact := range []Artifact{unknown, invalid, other} {
+		assertRetained(t, store, artifact, true)
+	}
+}
 func TestArtifactRetentionProtectsRollbackAndFrozenReferences(t *testing.T) {
 	s := retentionStore(t)
 	a := []Artifact{}
@@ -275,6 +360,22 @@ func TestArtifactRetentionAPIPermissionsAndValidation(t *testing.T) {
 	}
 	if v, err := s.ArtifactRetention("app"); err != nil || v.KeepCount != 0 {
 		t.Fatal(v, err)
+	}
+	for _, query := range []string{"?keep_count=", "?keep_count=-1", "?keep_count=10001", "?keep_count=2&keep_count=3"} {
+		recorder := httptest.NewRecorder()
+		h.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/services/app/artifact-retention"+query, nil))
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatal(query, recorder.Code, recorder.Body.String())
+		}
+	}
+	recorder := httptest.NewRecorder()
+	h.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/services/app/artifact-retention?keep_count=5", nil))
+	var proposal ArtifactRetention
+	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &proposal) != nil || proposal.KeepCount != 5 {
+		t.Fatal("preview request did not use the proposed count", recorder.Code, recorder.Body.String())
+	}
+	if live, err := s.ArtifactRetention("app"); err != nil || live.KeepCount != 0 {
+		t.Fatal("preview persisted a policy", live, err)
 	}
 }
 

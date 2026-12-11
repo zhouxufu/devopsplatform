@@ -35,8 +35,8 @@ func (s *Store) previewDraftTracking(ctx context.Context, spec WorkLoopSpec, act
 	if err := s.canReadResearchItem(ctx, actor, w); err != nil {
 		return nil, err
 	}
-	if spec.PersonalFollow && (w.Status == WorkItemClosed || w.ExternalStatus == "closed" || (w.Owner != actor && w.AssignedTo != actor)) {
-		return nil, fmt.Errorf("仅创建人或负责人可接手未关闭工作项")
+	if spec.PersonalFollow && (w.Status == WorkItemClosed || w.ExternalStatus == "closed") {
+		return nil, fmt.Errorf("工作项已关闭，不能开始开发跟进")
 	}
 	if (!spec.PersonalFollow && len(spec.Applications) == 0) || len(spec.Applications) > 10 {
 		return nil, fmt.Errorf("请选择 1–10 个应用")

@@ -521,6 +521,8 @@ func (s *Store) DeleteWorkItem(id int64) error {
 
 const changeSelect = `SELECT id,kind,title,COALESCE(service,''),COALESCE(reference,''),COALESCE(summary,''),risk_level,COALESCE(rollback_plan,''),status,COALESCE(owner,''),created_at,updated_at FROM changes`
 
+const deliveryChangeOnly = `NOT EXISTS (SELECT 1 FROM change_events WHERE change_events.change_id=changes.id)`
+
 func scanChange(row rowScanner) (Change, error) {
 	var v Change
 	err := row.Scan(&v.ID, &v.Kind, &v.Title, &v.Service, &v.Reference, &v.Summary, &v.RiskLevel, &v.RollbackPlan, &v.Status, &v.Owner, &v.CreatedAt, &v.UpdatedAt)
@@ -625,7 +627,7 @@ func (s *Store) Changes(status, service, query string, limit int) []Change {
 	if limit < 1 || limit > 500 {
 		limit = 100
 	}
-	q, args, where := changeSelect, []any{}, []string{}
+	q, args, where := changeSelect, []any{}, []string{deliveryChangeOnly}
 	for _, filter := range []struct{ column, value string }{{"status", status}, {"service", service}} {
 		if filter.value = strings.TrimSpace(filter.value); filter.value != "" {
 			where, args = append(where, filter.column+"=?"), append(args, filter.value)
@@ -660,7 +662,7 @@ func (s *Store) Changes(status, service, query string, limit int) []Change {
 }
 
 func (s *Store) GetChange(id int64) *Change {
-	v, err := scanChange(s.db.QueryRow(changeSelect+` WHERE id=?`, id))
+	v, err := scanChange(s.db.QueryRow(changeSelect+` WHERE id=? AND `+deliveryChangeOnly, id))
 	if err != nil {
 		return nil
 	}
@@ -809,7 +811,7 @@ func (s *Store) SetChangeReady(id int64, ready bool) (*Change, error) {
 		return nil, err
 	}
 	var current string
-	if err = tx.QueryRow(`SELECT status FROM changes WHERE id=?`, id).Scan(&current); err != nil {
+	if err = tx.QueryRow(`SELECT status FROM changes WHERE id=? AND `+deliveryChangeOnly, id).Scan(&current); err != nil {
 		return nil, fmt.Errorf("变更不存在")
 	}
 	if current != ChangeDraft && current != ChangeReady {

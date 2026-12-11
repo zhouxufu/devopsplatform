@@ -2,16 +2,24 @@
 name: devops-change-report
 description: 整理开发过程中的代码、SQL、Nacos 与 XXL-JOB 定时任务变更，通过研发效能平台 MCP 预览并登记独立草稿或关联需求、Bug。用于单次上报，或在已获授权的开发过程中持续维护本人草稿。
 metadata:
-  version: "1.9.0"
+  version: "2.0.1"
 ---
 
 # 研发变更登记
 
 使用用户已连接的研发效能平台 MCP；文中的工具名为逻辑名称，调用客户端实际暴露的对应工具，不假定固定命名空间或平台地址。核心工具为 `list_applications`、`list_changes`、`get_change`、`get_change_maintenance`、`maintain_change`、`report_changes`、`confirm_platform_action`、`get_platform_action`。缺少工具或权限时说明缺项，引导在平台「MCP 与集成」授权并重新连接，不用直接 HTTP、管理端口或伪造身份替代。
 
+## 开发 SQL 调试与候选
+
+- 客户端提供 `preview_debug_sql` 和 `execute_debug_sql` 时，用户明确要求在非受保护开发环境执行指定 SQL，可对应用已绑定的数据库资源进行调试。把准确的平台工作项 ID 和客户端真实的会话标识（能取得时）传给预检。没有明确工作项时省略，回执进入待归属。会话仅用于分组。
+- 使用 `preview_debug_sql` 核对应用、目标库、SQL 与行数上限。明确授权覆盖原预览时，用原 `operation_id` 调用 `execute_debug_sql`。只读、开发登记和定稿的指令都不包含这项执行授权。环境要求写入审批时走已审批的变更提交路径。
+- 用 `get_debug_sql_receipt` 跟踪原编号。运行中或回执未知时只查同一编号。成功后平台已有候选，无需再用 `report_changes` 重复登记。SQL 调试以外的变更和未纳入受控入口的动作继续按下文登记。
+- 用 `list_change_events(service, environment, work_item_id?)` 读取当前工作项候选，或用 `unassigned_only` 查找本人待归属回执。已明确归属时用 `attach_events_to_work_item` 传选中的操作编号批量关联。可以用 `work_item_id=0` 撤回本人尚未定稿的归属。
+- 定稿时核对本次选中的成功回执、原执行人、SQL、变更意图与验证方法，一次提交 `promote_changes`。有工作项写权限的成员可以定稿同事的候选。定稿自动做内容就绪校验并返回正式变更编号。只有另有发布授权时，才用原工作项或正式变更编号预览交付。范围来自已选择的工作项变更，保留各贡献人的记录。
+
 ## 开发过程中持续登记
 
-用户指派明确的平台需求或 Bug 时，通过 `list_work_loops(work_item_id)` 查找本人的原任务。没有记录就用 `follow_work_item(work_item_id, applications)` 接手并随开发增量记录草稿；新发现涉及的应用可在同一开发记录补充。普通开发跟进持续至完成，无需填写天数或轮数。仍尊重旧授权的暂停、撤销和应用范围。仅修代码不包含发布权限。
+用户指派明确的平台需求或 Bug 时，通过 `list_work_loops(work_item_id)` 查找本人的原任务。没有记录就用 `follow_work_item(work_item_id, applications)` 建本人的开发跟进；有其他开发者跟进时继续使用本人授权。新发现涉及的应用可在同一开发记录补充。普通开发跟进持续至完成，无需填写天数或轮数。仍尊重本人旧授权的暂停、撤销和应用范围。仅修代码不包含发布权限。
 
 每完成一段可以单独说明的改动，在切换子任务或交接前，将此任务的实际 diff 与 `get_work_item_changes` 的清单对照。按下文规则识别代码、SQL、配置及有依据的发布依赖。对已经匹配的本人草稿沿用 ID，保留未修改的可编辑字段；无实质变化就跳过。未能确认归属或依赖时先向开发者核对。新增项有编号后可补依赖。
 

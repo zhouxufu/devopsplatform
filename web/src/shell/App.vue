@@ -130,7 +130,11 @@ function duplicateWorkspace(id){const w=st.workspaces.find(w=>w.id===Number(id))
 function workspaceTitle(w){return formatWorkspaceTitle(w,st.workspaces)}
 function renameWs(w){renameWorkspace.value=w;workspaceName.value=workspaceTitle(w)}
 function saveWorkspaceName(){const value=workspaceName.value.trim();if(!value||value.length>60)return;renameWorkspace.value.title=value;renameWorkspace.value=null}
-const showContext = computed(() => ['logs', 'monitor'].includes(activeWorkspace.value?.plugin?.name) && !hasInlineLogContext(activeWorkspace.value))
+const showContext = computed(() => {
+ const workspace=activeWorkspace.value
+ return ['logs','monitor'].includes(workspace?.plugin?.name) && !hasInlineLogContext(workspace) &&
+   !(workspace.plugin.name==='monitor' && workspace.hash?.split('?')[0]==='#/machines')
+})
 const showTimeContext=computed(()=>{
  const workspace=activeWorkspace.value
  if(!showContext.value)return false
@@ -282,7 +286,7 @@ function ctxSync(list) {
   if (st.rangeMinutes > 0) st.range = recentRange(st.rangeMinutes)
   if(activeWorkspace.value)activeWorkspace.value.context=controlsContext()
   localStorage.setItem(CTX_KEY, JSON.stringify({ service: st.gSvc, environment: st.gEnv, range: st.range, rangeMinutes: st.rangeMinutes }))
-  ;(list || (activeWorkspace.value?[activeWorkspace.value]:[])).forEach(w => {const c=w.context||controlsContext();if(c.rangeMinutes>0)c.range=recentRange(c.rangeMinutes);const msg={type:'context.sync',service:c.service,environment:c.environment,rangeStart:c.range?.[0]||0,rangeEnd:c.range?.[1]||0,rangeMinutes:c.rangeMinutes,...(w.plugin.name==='logs'?{applications:st.services.map(s=>({value:s.name,label:applicationOption(s).label+(s.managed?'':' · 未接入部署')})),environments:st.environments.map(e=>({value:e.name,label:e.display_name||e.name}))}:{})};try { w.el.contentWindow.postMessage(msg, location.origin) } catch {} })
+  ;(list || (activeWorkspace.value?[activeWorkspace.value]:[])).forEach(w => {const c=w.context||controlsContext();if(c.rangeMinutes>0)c.range=recentRange(c.rangeMinutes);const msg={type:'context.sync',service:c.service,environment:c.environment,rangeStart:c.range?.[0]||0,rangeEnd:c.range?.[1]||0,rangeMinutes:c.rangeMinutes,...(['logs','monitor'].includes(w.plugin.name)?{applications:st.services.map(s=>({value:s.name,label:applicationOption(s).label+(s.managed?'':' · 未接入部署')})),environments:st.environments.map(e=>({value:e.name,label:e.display_name||e.name}))}:{})};try { w.el.contentWindow.postMessage(msg, location.origin) } catch {} })
   rememberWindows()
 }
 
@@ -309,8 +313,8 @@ async function loadServices() {
   if (Array.isArray(sources[0])) st.services = currentApplications(sources[0], st.deployServices)
 }
 watch(() => [st.services, st.environments], () => {
-  const logs = st.workspaces.filter(w => w.plugin.name === 'logs')
-  if (logs.length) ctxSync(logs)
+  const recipients = st.workspaces.filter(w => ['logs','monitor'].includes(w.plugin.name))
+  if (recipients.length) ctxSync(recipients)
 })
 async function environmentChanged() { await loadServices(); ctxSync() }
 async function closePlatformPanel() {

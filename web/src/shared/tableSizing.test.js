@@ -37,3 +37,15 @@ test('initial measurement, empty columns and returning from a narrower pane rema
   assert.equal(layout.sizes.actions,160)
  }
 })
+test('a capped reading column hands its spare space to the remaining columns instead of overflowing',()=>{
+ const title={id:'title',size:240,flex:true,maxSize:320,pinned:'left'}
+ const build={id:'build',size:150}
+ const artifact={id:'artifact',size:132,flex:true}
+ const actions={id:'actions',size:204,pinned:'right'}
+ const layout=tableColumnLayout([title,build,artifact,actions],{viewportWidth:1400,detailWidth:36})
+ assert.equal(layout.totalWidth,1400)
+ assert.equal(layout.sizes.title,320)
+ assert.ok(layout.sizes.build>150)
+ assert.ok(layout.sizes.artifact>132)
+ assert.equal(layout.sizes.actions,204)
+})

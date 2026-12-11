@@ -15,4 +15,21 @@ test('all scenario application targets and credentials must be valid before exec
  context.applications[1].targets[0].credential_references_valid=true;context.protected=true;assert.match(scenarioBlocker(input),/管理员/)
  assert.equal(scenarioBlocker({...input,admin:true}),'')
  assert.match(scenarioBlocker({...input,environment:''}),/同一环境/)
+ const target=context.applications[1].targets[0]
+ context.protected=false
+ target.credential_references_valid='[REDACTED]'
+ target.input_status='invalid_target'
+ assert.match(scenarioBlocker(input),/payments.*入口/)
+ target.input_status='ready'
+ assert.equal(scenarioBlocker(input),'')
+})
+test('run parameters supplement only the selected application and target',()=>{
+ const target={key:'http',credential_references_valid:false,missing_bindings:['AUTH'],run_parameters:[{name:'house',configured:false},{name:'event',configured:true}]}
+ const context={applications:[{service:'house',enabled:true,targets:[target]}]}
+ const input={context,environment:'dev',caseID:20,selection:{house:'http'},values:{other:{house:'other'}}}
+ assert.match(scenarioBlocker(input),/1 项环境绑定、1 项本次参数/)
+ target.missing_bindings=[];target.credential_references_valid=true
+ input.values.house={house:'sample',AUTH:'secret',extra:'ignored'}
+ assert.equal(scenarioBlocker(input),'')
+ assert.deepEqual(scenarioTargets(context,input.selection,input.values).house.parameters,{house:'sample'})
 })

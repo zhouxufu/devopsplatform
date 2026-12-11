@@ -5,7 +5,8 @@ body{overflow:hidden;font-family:var(--font-sans);-webkit-font-smoothing:antiali
 :root{
  --bg:var(--background);--panel:var(--card);--panel2:var(--muted);--text:var(--foreground);--dim:var(--muted-foreground);
  --brand:var(--primary);--brand-soft:var(--accent);--brand-ink:var(--accent-foreground);--input-bg:var(--background);
- --error:var(--destructive);--warn:oklch(.7 .14 65);--ok:oklch(.6 .13 155);--info:var(--primary);--trace:var(--chart-3);
+ --error:var(--destructive);--warn:var(--console-warn,oklch(.7 .14 65));--ok:var(--console-ok,oklch(.6 .13 155));--info:var(--console-info,var(--primary));--trace:var(--chart-3);
+ --warn-soft:var(--console-warn-soft,transparent);--ok-soft:var(--console-ok-soft,transparent);--info-soft:var(--console-info-soft,transparent);
  --mono:ui-monospace,SFMono-Regular,Menlo,monospace;--font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
 }
 .layout,.research-layout,.workbench-layout{display:flex;min-width:0;min-height:0;width:100%;height:100dvh}

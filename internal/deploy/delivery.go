@@ -213,6 +213,9 @@ func (s *Store) initDeliverySchema() error {
 			return err
 		}
 	}
+	if err := s.reconcileInterruptedDebugSQL(); err != nil {
+		return err
+	}
 	if err := s.ensureDocumentReportIndexes(); err != nil {
 		return err
 	}

@@ -230,8 +230,12 @@ func TestWorkItemFollowAndUnboundedDelivery(t *testing.T) {
 	if first.ID != second.ID || third.Revision != second.Revision || !second.Grant.Spec.DraftOnly || second.Grant.Spec.ExpiresAt != 0 {
 		t.Fatal("follow lost original draft scope")
 	}
-	if loopRequest(h, "POST", "/api/work-loops/follow", "bob", body).Code == 200 {
-		t.Fatal("unassigned follow")
+	teammate := post("bob")
+	if teammate.ID == first.ID || teammate.Owner != "bob" || !teammate.Grant.Spec.DraftOnly || teammate.Grant.Spec.Environment != "" {
+		t.Fatal("second developer did not receive an independent draft-only grant")
+	}
+	if loopRequest(h, "GET", "/api/work-loops/"+first.ID, "bob", nil).Code == 200 {
+		t.Fatal("second developer could read the first developer's grant")
 	}
 	full := old.Grant.Spec
 	full.MaxIterations = 0

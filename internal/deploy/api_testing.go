@@ -24,20 +24,24 @@ import (
 type apiTestEntry = apitest.Entry
 type apiTestProfile = apitest.Profile
 type apiTestTarget struct {
-	Protocol                  string `json:"protocol,omitempty"`
-	CredentialReferencesValid bool   `json:"credential_references_valid"`
-	AuthMode                  string `json:"auth_mode,omitempty"`
-	LoginURL                  string `json:"login_url,omitempty"`
-	Injection                 string `json:"injection,omitempty"`
-	Configuration             string `json:"configuration"`
-	Fingerprint               string `json:"fingerprint"`
-	Key                       string `json:"key"`
-	Label                     string `json:"label"`
-	BaseURL                   string `json:"base_url"`
-	Host                      string `json:"host,omitempty"`
-	ArtifactID                int64  `json:"artifact_id,omitempty"`
-	ArtifactDigest            string `json:"artifact_digest,omitempty"`
-	DeployID                  int64  `json:"deploy_id,omitempty"`
+	InputStatus               string                 `json:"input_status,omitempty"`
+	OAuthClients              []testClientReference  `json:"oauth_clients,omitempty"`
+	RunParameters             []apiScenarioParameter `json:"run_parameters,omitempty"`
+	MissingBindings           []string               `json:"missing_bindings,omitempty"`
+	Protocol                  string                 `json:"protocol,omitempty"`
+	CredentialReferencesValid bool                   `json:"credential_references_valid"`
+	AuthMode                  string                 `json:"auth_mode,omitempty"`
+	LoginURL                  string                 `json:"login_url,omitempty"`
+	Injection                 string                 `json:"injection,omitempty"`
+	Configuration             string                 `json:"configuration"`
+	Fingerprint               string                 `json:"fingerprint"`
+	Key                       string                 `json:"key"`
+	Label                     string                 `json:"label"`
+	BaseURL                   string                 `json:"base_url"`
+	Host                      string                 `json:"host,omitempty"`
+	ArtifactID                int64                  `json:"artifact_id,omitempty"`
+	ArtifactDigest            string                 `json:"artifact_digest,omitempty"`
+	DeployID                  int64                  `json:"deploy_id,omitempty"`
 }
 type apiTestStep struct {
 	TargetKey     string               `json:"target_key,omitempty"`
@@ -74,29 +78,31 @@ type apiTestStepResult struct {
 	Result         apitest.Result            `json:"result"`
 }
 type apiTestCase struct {
-	Scope             string           `json:"scope,omitempty"`
-	Graph             *apiTestGraph    `json:"graph,omitempty"`
-	DefinitionVersion int              `json:"definition_version,omitempty"`
-	OperationID       string           `json:"operation_id,omitempty"`
-	Owner             string           `json:"owner"`
-	Visibility        string           `json:"visibility"`
-	CanEdit           bool             `json:"can_edit"`
-	DataRows          []apiTestDataRow `json:"data_rows,omitempty"`
-	Module            string           `json:"module"`
-	Priority          string           `json:"priority"`
-	Preconditions     string           `json:"preconditions"`
-	TestData          string           `json:"test_data"`
-	Steps             []apiTestStep    `json:"steps"`
-	ID                int64            `json:"id"`
-	Name              string           `json:"name"`
-	Revision          int64            `json:"revision"`
-	DocumentID        int64            `json:"document_id"`
-	Request           apitest.Request  `json:"request"`
+	DocumentOrigin    *apiTestDocumentOrigin `json:"document_origin,omitempty"`
+	Scope             string                 `json:"scope,omitempty"`
+	Graph             *apiTestGraph          `json:"graph,omitempty"`
+	DefinitionVersion int                    `json:"definition_version,omitempty"`
+	OperationID       string                 `json:"operation_id,omitempty"`
+	Owner             string                 `json:"owner"`
+	Visibility        string                 `json:"visibility"`
+	CanEdit           bool                   `json:"can_edit"`
+	DataRows          []apiTestDataRow       `json:"data_rows,omitempty"`
+	Module            string                 `json:"module"`
+	Priority          string                 `json:"priority"`
+	Preconditions     string                 `json:"preconditions"`
+	TestData          string                 `json:"test_data"`
+	Steps             []apiTestStep          `json:"steps"`
+	ID                int64                  `json:"id"`
+	Name              string                 `json:"name"`
+	Revision          int64                  `json:"revision"`
+	DocumentID        int64                  `json:"document_id"`
+	Request           apitest.Request        `json:"request"`
 }
 type apiTestInput struct {
-	VerifyAuth              bool   `json:"verify_auth,omitempty"`
-	ExpectedVariablesDigest string `json:"expected_variables_digest,omitempty"`
-	BugID                   int64  `json:"bug_id,omitempty"`
+	DocumentOrigin          *apiTestDocumentOrigin `json:"document_origin,omitempty"`
+	VerifyAuth              bool                   `json:"verify_auth,omitempty"`
+	ExpectedVariablesDigest string                 `json:"expected_variables_digest,omitempty"`
+	BugID                   int64                  `json:"bug_id,omitempty"`
 	expectedVariablesDigest string
 	deliveryRunID           int64
 	deliveryNodeID          string
@@ -116,6 +122,7 @@ type apiTestInput struct {
 	Reason                  string           `json:"reason"`
 }
 type apiTestRun struct {
+	DocumentOrigin     *apiTestDocumentOrigin `json:"document_origin,omitempty"`
 	Scenario           bool                   `json:"scenario,omitempty"`
 	Targets            []apiScenarioRunTarget `json:"targets,omitempty"`
 	VerifyAuth         bool                   `json:"verify_auth,omitempty"`
@@ -257,7 +264,7 @@ func (s *Store) apiTestVariables(sv *Service, env *ServiceEnvironment) (map[stri
 	for k, v := range values {
 		out[k] = v
 	}
-	return out, nil
+	return out, s.addTestClientVariables(sv.ApplicationID, env.Environment, out)
 }
 func (s *Store) apiTestTargets(sv *Service, env *ServiceEnvironment, p apiTestProfile) []apiTestTarget {
 	out := []apiTestTarget{}
@@ -324,6 +331,10 @@ func (s *Store) apiTestTargets(sv *Service, env *ServiceEnvironment, p apiTestPr
 		identity, _ := json.Marshal([]any{sv.ApplicationID, env.Environment, env.Protected, p.Revision, key, base, registryDigest, t.ArtifactID, t.ArtifactDigest})
 		digest := sha256.Sum256(identity)
 		t.Fingerprint = hex.EncodeToString(digest[:])
+		t.InputStatus = "invalid_target"
+		if t.CredentialReferencesValid {
+			t.InputStatus = "ready"
+		}
 		out = append(out, t)
 	}
 	if p.BaseURL != "" {
@@ -586,6 +597,12 @@ func (m *apiTestManager) load(app, owner string, id int64) (*apiTestRun, error) 
 	v.ID = id
 	v.Status = status
 	v.Source = apiTestRunSource(&v)
+	if v.BugEvidenceError != "" && v.BugID > 0 {
+		var linked int
+		if err := m.st.db.QueryRow(`SELECT 1 FROM bug_evidence WHERE work_item_id=? AND owner=? AND reference_key=?`, v.BugID, owner, evidenceReferenceKey("test", app, v.Service, id, nil)).Scan(&linked); err == nil {
+			v.BugEvidenceError = ""
+		}
+	}
 	if v.DurationMS == 0 {
 		v.DurationMS = v.Result.DurationMS
 	}
@@ -736,6 +753,7 @@ func (m *apiTestManager) startAuthorized(sv *Service, owner string, admin bool, 
 		caseBindings = append([]apiTestCaseBinding(nil), suite.Bindings...)
 		in.Name = suite.Name
 		in.DocumentID = 0
+		in.DocumentOrigin = nil
 		for _, id := range suite.CaseIDs {
 			c, e := m.st.apiTestCase(sv.ApplicationID, owner, id)
 			if e != nil {
@@ -753,6 +771,7 @@ func (m *apiTestManager) startAuthorized(sv *Service, owner string, admin bool, 
 		}
 		in.Name = c.Name
 		in.DocumentID = c.DocumentID
+		in.DocumentOrigin = c.DocumentOrigin
 		frozenCase = c
 		selectedCases = append(selectedCases, c)
 	}
@@ -798,6 +817,14 @@ func (m *apiTestManager) startAuthorized(sv *Service, owner string, admin bool, 
 	if e != nil {
 		return nil, e
 	}
+	if in.CaseID == 0 && in.DocumentOrigin != nil {
+		if in.DocumentOrigin.SnapshotID != in.DocumentID {
+			return nil, fmt.Errorf("调试来源与请求文档快照不一致")
+		}
+		if e := m.st.validateTestDocumentOrigin(sv.ApplicationID, in.DocumentOrigin); e != nil {
+			return nil, e
+		}
+	}
 	variables, e := m.st.apiTestVariables(sv, env)
 	if e != nil {
 		return nil, e
@@ -810,6 +837,7 @@ func (m *apiTestManager) startAuthorized(sv *Service, owner string, admin bool, 
 	}
 	v := apiTestRun{VerifyAuth: in.VerifyAuth, BugID: in.BugID, DeliveryRunID: in.deliveryRunID, DeliveryNodeID: in.deliveryNodeID, Name: in.Name, Service: sv.Name, Environment: in.Environment, Owner: owner, Status: "queued", Target: *target, DocumentID: in.DocumentID, DocumentDigest: documentDigest, CaseID: in.CaseID, CaseRevision: in.CaseRevision, Method: in.Request.Method, Path: in.Request.Path, Mode: in.Request.Mode, StartedAt: time.Now().Unix(), Result: apitest.Result{Events: []apitest.Event{}, Checks: []apitest.Check{}}}
 	v.Bindings = caseBindings
+	v.DocumentOrigin = in.DocumentOrigin
 	v.Source = apiTestRunSource(&v)
 	if in.VerifyAuth {
 		in.Request.AuthenticationOnly = true
@@ -1031,6 +1059,7 @@ func registerAPITestingRoutes(mux *http.ServeMux, st *Store, wj func(http.Respon
 	registerAPITestLayoutRoutes(mux, st, wj, fail, actor, scope, decode, "scenario-cases")
 	registerAPIScenarioRoutes(mux, st, wj, fail, actor, admin, decode)
 	registerAPITestMCPRoutes(mux, st, wj, fail, actor, admin, scope, decode)
+	registerAPITestCaseBatchRoutes(mux, st, wj, fail, actor, scope)
 	registerAPITestSuites(mux, st, wj, fail, actor, admin, scope, decode)
 	registerAPITestImpactRoutes(mux, st, wj, fail, actor, admin, scope, decode)
 	mux.HandleFunc("GET /api/api-testing/context", func(w http.ResponseWriter, r *http.Request) {
@@ -1180,15 +1209,7 @@ func registerAPITestingRoutes(mux *http.ServeMux, st *Store, wj func(http.Respon
 			fail(w, 400, "请填写用例名称（最多 200 字节）")
 			return
 		}
-		if e := validateAPITestCase(&v); e != nil {
-			fail(w, 400, e)
-			return
-		}
-		if _, e := st.apiTestDocument(sv.ApplicationID, v.DocumentID); e != nil {
-			fail(w, 400, e)
-			return
-		}
-		if e := st.validateCaseDocumentLinks(sv.ApplicationID, &v); e != nil {
+		if e := st.validateApplicationTestCase(sv.ApplicationID, &v); e != nil {
 			fail(w, 400, e)
 			return
 		}

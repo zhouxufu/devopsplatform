@@ -106,7 +106,7 @@ func saveSQLPayload(tx *deployTx, v *Change) error {
 		if dep.ChangeID == v.ID {
 			return fmt.Errorf("变更不能依赖自身")
 		}
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM changes WHERE id=? AND status<>'archived'`, dep.ChangeID).Scan(&exists); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM changes WHERE id=? AND status<>'archived' AND `+deliveryChangeOnly, dep.ChangeID).Scan(&exists); err != nil {
 			return err
 		}
 		if exists != 1 {
@@ -749,6 +749,10 @@ func (s *Store) prepareSQLNode(ctx context.Context, nodeID string, ids []int64, 
 }
 
 func (s *Store) prepareSQLStage(ctx context.Context, nodeID string, ids []int64, environment string, prior []*SQLExecutionPlan) (*SQLExecutionPlan, error) {
+	return s.prepareSQLStageChanges(ctx, nodeID, ids, environment, prior, s.GetChange)
+}
+
+func (s *Store) prepareSQLStageChanges(ctx context.Context, nodeID string, ids []int64, environment string, prior []*SQLExecutionPlan, load func(int64) *Change) (*SQLExecutionPlan, error) {
 	if len(ids) == 0 || len(ids) > 50 {
 		return nil, fmt.Errorf("SQL 节点需选择 1–50 个变更")
 	}
@@ -763,7 +767,7 @@ func (s *Store) prepareSQLStage(ctx context.Context, nodeID string, ids []int64,
 			return nil, fmt.Errorf("SQL 变更不能重复")
 		}
 		seen[id] = true
-		c := s.GetChange(id)
+		c := load(id)
 		if c == nil || c.Kind != "mysql" || c.SQL == nil {
 			return nil, fmt.Errorf("变更 #%d 缺少结构化 SQL 配置，请编辑后保存", id)
 		}
@@ -1001,6 +1005,10 @@ func sqlDataScope(ctx context.Context, q sqlQueryer, op *SQLStatement, lock bool
 // A durable local ledger reserves all changes before any external write. An
 // interrupted/uncertain execution is never retried automatically.
 func (s *Store) executeSQLNode(ctx context.Context, run *DeliveryRun, p *SQLExecutionPlan) (output string, executionErr error) {
+	return s.executeSQLNodeChanges(ctx, run, p, s.GetChange, false)
+}
+
+func (s *Store) executeSQLNodeChanges(ctx context.Context, run *DeliveryRun, p *SQLExecutionPlan, load func(int64) *Change, reportPartial bool) (output string, executionErr error) {
 	if err := s.verifySQLScriptSelections(p, run.Plan.Environment.Name); err != nil {
 		return "", err
 	}
@@ -1022,7 +1030,7 @@ func (s *Store) executeSQLNode(ctx context.Context, run *DeliveryRun, p *SQLExec
 	if err := s.verifySQLStagePredecessors(run, p); err != nil {
 		return "", err
 	}
-	c, err := s.reviewedSQLConnection(p, run.Plan.Environment.Name)
+	c, err := s.reviewedSQLConnectionChanges(p, run.Plan.Environment.Name, load)
 	if err != nil {
 		return "", err
 	}
@@ -1102,7 +1110,7 @@ func (s *Store) executeSQLNode(ctx context.Context, run *DeliveryRun, p *SQLExec
 		defer target.Rollback()
 		// Tree parents and unselected nodes are also part of the approved topology.
 		for _, id := range p.ChangeIDs {
-			change := s.GetChange(id)
+			change := load(id)
 			if change.SQL.DataSync != nil && change.SQL.DataSync.Tree != nil {
 				snapshot := change.SQL.DataSync
 				q, e := parseSyncQuery(snapshot.TargetSQL)
@@ -1157,7 +1165,7 @@ func (s *Store) executeSQLNode(ctx context.Context, run *DeliveryRun, p *SQLExec
 		// A WHERE filter on physical IDs must never make a successful migration
 		// disappear from the next comparison and create duplicate logical menus.
 		for _, id := range p.ChangeIDs {
-			change := s.GetChange(id)
+			change := load(id)
 			if change.SQL.DataSync != nil && change.SQL.DataSync.Tree != nil {
 				snapshot := change.SQL.DataSync
 				q, e := parseSyncQuery(snapshot.TargetSQL)
@@ -1182,16 +1190,21 @@ func (s *Store) executeSQLNode(ctx context.Context, run *DeliveryRun, p *SQLExec
 		return detail, nil
 	}
 	completed := 0
+	applied := 0
 	for _, op := range p.Statements {
 		if op.Skip {
 			completed++
 			continue
 		}
 		if _, err = conn.ExecContext(ctx, op.SQL); err != nil {
+			if reportPartial && applied > 0 {
+				status = "partial"
+			}
 			detail = fmt.Sprintf("DDL 第 %d 条失败；前 %d 条已完成，需人工核对：%s", completed+1, completed, err)
 			return detail, fmt.Errorf("%s", detail)
 		}
 		completed++
+		applied++
 	}
 	// Re-read and apply the same declared operations: every operation should
 	// now be an identical skip. No success on silently different definitions.
@@ -1248,6 +1261,10 @@ func sqlExecutionContext() (context.Context, context.CancelFunc) {
 
 // Resolve and verify every reviewed alias before opening any external connection.
 func (s *Store) reviewedSQLConnection(p *SQLExecutionPlan, environment string) (*ResourceConnection, error) {
+	return s.reviewedSQLConnectionChanges(p, environment, s.GetChange)
+}
+
+func (s *Store) reviewedSQLConnectionChanges(p *SQLExecutionPlan, environment string, load func(int64) *Change) (*ResourceConnection, error) {
 	c, targetErr := mysqlDatabaseTarget(s.GetConnection(p.Connection), map[string]string{"database": p.Database})
 	if targetErr != nil || sqlDestination(c) != p.DestinationDigest {
 		return nil, fmt.Errorf("已审核数据库连接身份发生变化，请重新预检审批")
@@ -1256,7 +1273,7 @@ func (s *Store) reviewedSQLConnection(p *SQLExecutionPlan, environment string) (
 		return nil, fmt.Errorf("SQL 快照不完整，请重新生成执行单")
 	}
 	for i, id := range p.ChangeIDs {
-		current := s.GetChange(id)
+		current := load(id)
 		if current == nil || current.SQL == nil || current.Status != ChangeReady || digestJSON([]any{current.Service, current.SQL}) != p.ChangeDigests[i] {
 			return nil, fmt.Errorf("SQL 变更内容或状态已变化，请重新预检审批")
 		}

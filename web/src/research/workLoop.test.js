@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {loopCanAdvance,loopScopeRows,loopCurrent,loopRelatedApplications,loopApplicationRows} from './workLoop.js'
+import {loopCanAdvance,loopScopeRows,loopCurrent,loopRelatedApplications,loopApplicationRows,loopDeliveryScope} from './workLoop.js'
+test('工作项范围保留每个原编号，跟进只可选择本人授权应用的就绪代码和制品',()=>{
+ const code={id:71,kind:'code',status:'ready',owner:'alice',service:'bus'}
+ const changes=[code,{...code,id:70,kind:'nacos'},{...code,id:72,status:'draft'},{...code,id:73,owner:'bob'},{...code,id:74,kind:'artifact',service:'job'},{...code,id:75,kind:'extension'}]
+ const rows=loopDeliveryScope(changes,{owner:'alice',grant:{spec:{applications:['bus']}}})
+ assert.deepEqual(rows.map(row=>row.change.id),[71,70,72,73,74,75])
+ assert.deepEqual(rows.map(row=>row.reason),['','需联合交付','尚未就绪','其他提交人','超出授权应用','需联合交付'])
+ assert.deepEqual(loopDeliveryScope(changes.slice(0,2)).map(row=>row.reason),['','需联合交付'])
+})
 test('自动推进只处理仍有效的运行中任务',()=>{
  const task={state:'running',stage:'delivery',paused:false,revoked:false}
  assert.equal(loopCanAdvance(task),true)

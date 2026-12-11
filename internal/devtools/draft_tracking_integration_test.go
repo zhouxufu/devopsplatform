@@ -225,4 +225,10 @@ func TestWorkItemFollowMCPResumesDraftWithoutDelivery(t *testing.T) {
 	if stringArg(first, "id") == "" || first["id"] != second["id"] || second["confirmation_id"] != nil || spec["draft_only"] != true || spec["environment"] != "" {
 		t.Fatal("unexpected follow response", second)
 	}
+	teammate := *key
+	teammate.Owner = "bob"
+	other := mapValue(docCall(t, svc, &teammate, "follow_work_item", args))
+	if stringArg(other, "id") == "" || other["id"] == second["id"] || other["owner"] != teammate.Owner {
+		t.Fatal("second developer did not receive a separate draft task", other)
+	}
 }
