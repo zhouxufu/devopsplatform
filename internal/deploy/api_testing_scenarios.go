@@ -591,11 +591,7 @@ func registerAPIScenarioRoutes(mux *http.ServeMux, st *Store, wj func(http.Respo
 		}
 		defer tx.Rollback()
 		if id == 0 {
-			res, e := tx.Exec(`INSERT INTO api_test_cases(application_id,owner,document,revision,deleted,updated_at) VALUES('',?,?,?,0,?)`, c.Owner, enc, c.Revision, time.Now().Unix())
-			err = e
-			if e == nil {
-				c.ID, _ = res.LastInsertId()
-			}
+			err = insertAPITestCase(tx, "", &c, enc)
 		} else {
 			res, e := tx.Exec(`UPDATE api_test_cases SET document=?,revision=?,updated_at=? WHERE id=? AND application_id='' AND owner=? AND revision=? AND deleted=0`, enc, c.Revision, time.Now().Unix(), id, c.Owner, oldRevision)
 			err = e

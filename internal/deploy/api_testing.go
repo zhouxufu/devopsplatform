@@ -1242,12 +1242,10 @@ func registerAPITestingRoutes(mux *http.ServeMux, st *Store, wj func(http.Respon
 		}
 		defer tx.Rollback()
 		if id == 0 {
-			res, e := tx.Exec(`INSERT INTO api_test_cases(application_id,owner,document,revision,deleted,updated_at) VALUES(?,?,?,?,0,?)`, sv.ApplicationID, actor(r), enc, v.Revision, time.Now().Unix())
-			if e != nil {
+			if e := insertAPITestCase(tx, sv.ApplicationID, &v, enc); e != nil {
 				fail(w, 500, e)
 				return
 			}
-			v.ID, _ = res.LastInsertId()
 		} else {
 			res, e := tx.Exec(`UPDATE api_test_cases SET document=?,revision=?,updated_at=? WHERE id=? AND application_id=? AND owner=? AND revision=? AND deleted=0`, enc, v.Revision, time.Now().Unix(), id, sv.ApplicationID, v.Owner, oldRevision)
 			if e != nil {

@@ -40,7 +40,7 @@ func scenarioCaseServices(c map[string]any) ([]string, error) {
 		for _, raw := range rows {
 			step := mapValue(raw)
 			kind := stringArg(step, "kind")
-			if kind != "" && kind != "http" {
+			if kind != "" && kind != "http" && kind != "dubbo" {
 				continue
 			}
 			name := stringArg(step, "service")
