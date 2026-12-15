@@ -35,6 +35,17 @@ export function navigationOpenKeys(key,groups=navigationGroups){
  if(groups===navigationGroups&&['apps','resources','mcp','plugins'].includes(key))return ['management']
  return navigationPath(key,groups).slice(0,-1)
 }
+// A lone destination needs no group. For data tools the workbench itself
+// doubles as the heading, leaving only the other destinations underneath.
+export function sidebarRows(items){
+ return items.map(item=>{
+  if(!item.items)return item
+  const [landing,...rest]=item.items
+  if(!rest.length)return landing
+  const workbench=['dbms','redis'].includes(landing.id)
+  return {...item,landing,label:workbench?landing.label:item.label,items:workbench?rest:item.items}
+ })
+}
 export function availableGroups(plugins){const names=new Set(plugins.map(p=>p.name));const filter=nodes=>nodes.flatMap(node=>{if(!node.items)return names.has(node.plugin)?[node]:[];const items=filter(node.items);return items.length?[{...node,items}]:[]});const groups=filter(navigationGroups)
  if(names.has('deploy')&&!names.has('research')){
   const delivery=groups.find(group=>group.id==='delivery')

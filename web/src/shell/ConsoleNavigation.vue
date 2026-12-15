@@ -3,10 +3,10 @@ import {computed,ref,watch} from 'vue'
 import {Sidebar,SidebarHeader,SidebarContent,SidebarFooter,SidebarGroup,SidebarGroupLabel,SidebarMenu,SidebarMenuItem,SidebarMenuButton,SidebarMenuSub,SidebarMenuSubItem,SidebarMenuSubButton,useSidebar} from '@/components/ui/sidebar'
 import {Collapsible,CollapsibleContent,CollapsibleTrigger} from '@/components/ui/collapsible'
 import {ChevronRightIcon,BoxIcon} from '@lucide/vue'
-import {Badge,DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuLabel,DropdownMenuTrigger} from '../shared/shadcn-ui.js'
+import {Badge,Button,DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuLabel,DropdownMenuTrigger} from '../shared/shadcn-ui.js'
 import ConsoleIcon from './ConsoleIcon.vue'
 import {createReusableTemplate} from '@vueuse/core'
-import {managementMenu,selectedNavigation,navigationLeaves,navigationOpenKeys,sidebarSections} from './navigation.js'
+import {managementMenu,selectedNavigation,navigationLeaves,navigationOpenKeys,sidebarSections,sidebarRows} from './navigation.js'
 
 const props=defineProps({counts:{type:Object,default:()=>({})},plugins:{type:Array,default:()=>[]},workspace:Object,home:Boolean,admin:Boolean})
 const emit=defineEmits(['open','home','platform'])
@@ -21,6 +21,7 @@ const expanded=ref('')
 const folded=ref(new Set())
 const openKeys=computed(()=>navigationOpenKeys(selected.value,[...sections.value.flatMap(section=>section.items),management.value]))
 const activeGroup=entry=>entry.items&&navigationLeaves(entry.items).some(item=>item.id===selected.value)
+const currentHeading=item=>item.landing.id===selected.value&&item.items[0].id!==selected.value
 watch([selected,()=>openKeys.value[0],()=>openKeys.value[1]],()=>{
  const [parent,subgroup]=openKeys.value
  expanded.value=parent||''
@@ -56,14 +57,18 @@ function select(entry){
         <ConsoleIcon :name="entry.icon"/><span>{{entry.label}}</span><ChevronRightIcon class="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90"/>
        </SidebarMenuButton></CollapsibleTrigger>
        <CollapsibleContent><SidebarMenuSub>
-        <template v-for="item in entry.items" :key="item.id">
+        <template v-for="item in sidebarRows(entry.items)" :key="item.id">
          <Collapsible v-if="item.items" as="li" :open="!folded.has(item.id)" @update:open="$event?folded.delete(item.id):folded.add(item.id)">
-          <CollapsibleTrigger as-child>
-           <SidebarMenuSubButton as="button" type="button" class="group/subgroup w-full cursor-pointer font-medium" :is-active="folded.has(item.id)&&activeGroup(item)">
-            <span>{{item.label}}</span>
-            <ChevronRightIcon aria-hidden="true" class="ml-auto size-3.5! opacity-70 motion-safe:transition-transform group-data-[state=open]/subgroup:rotate-90"/>
+          <div class="flex items-center gap-0.5">
+           <SidebarMenuSubButton as="button" type="button" class="flex-1 cursor-pointer font-medium" :title="item.landing.label" :is-active="currentHeading(item)||(folded.has(item.id)&&activeGroup(item))" :aria-current="currentHeading(item)?'page':undefined" @click="select(item.landing)">
+            {{item.label}}
            </SidebarMenuSubButton>
-          </CollapsibleTrigger>
+           <CollapsibleTrigger as-child>
+            <Button variant="ghost" size="icon" type="button" class="group/subgroup cursor-pointer aria-expanded:bg-transparent aria-expanded:hover:bg-sidebar-accent" :aria-label="(folded.has(item.id)?'展开':'收起')+item.label+'子菜单'">
+             <ChevronRightIcon aria-hidden="true" class="size-3.5 opacity-70 motion-safe:transition-transform group-data-[state=open]/subgroup:rotate-90"/>
+            </Button>
+           </CollapsibleTrigger>
+          </div>
           <CollapsibleContent as="ul" class="mt-1 flex flex-col gap-1 pl-3">
            <MenuLeaf v-for="child in item.items" :key="child.id" :child="child"/>
           </CollapsibleContent>

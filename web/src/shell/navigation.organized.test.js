@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {navigationGroups,navigationLeaves,navigationOpenKeys,availableGroups,selectedNavigation} from './navigation.js'
+import {navigationGroups,navigationLeaves,navigationOpenKeys,availableGroups,selectedNavigation,sidebarRows} from './navigation.js'
 const originalDestinations=[{"id":"work","plugin":"research","hash":"#/work"},{"id":"versions","plugin":"research","hash":"#/versions"},{"id":"research-settings","plugin":"research","hash":"#/settings"},{"id":"build","plugin":"deploy","hash":"#/"},{"id":"orchestration","plugin":"deploy","hash":"#/orchestration?area=runs"},{"id":"orchestration-templates","plugin":"deploy","hash":"#/orchestration?area=templates"},{"id":"changes","plugin":"deploy","hash":"#/changes?tab=changes"},{"id":"api-documents","plugin":"api-center","hash":"#/documents"},{"id":"api-test-cases","plugin":"api-center","hash":"#/test-cases"},{"id":"api-testing","plugin":"api-center","hash":"#/test-execution"},{"id":"dbms","plugin":"dbms","hash":"#/query"},{"id":"redis","plugin":"redis","hash":"#/query"},{"id":"sql-change","plugin":"dbms","hash":"#/operations"},{"id":"sql-history","plugin":"dbms","hash":"#/history"},{"id":"sync","plugin":"dbms","hash":"#/sync"},{"id":"redis-change","plugin":"redis","hash":"#/operations"},{"id":"redis-history","plugin":"redis","hash":"#/history"},{"id":"logs","plugin":"logs","hash":"#/search"},{"id":"live","plugin":"logs","hash":"#/live"},{"id":"agents","plugin":"logs","hash":"#/status"},{"id":"subs","plugin":"logs","hash":"#/subs"},{"id":"monitor","plugin":"monitor","hash":"#/"},{"id":"alerts","plugin":"monitor","hash":"#/alerts"},{"id":"machines","plugin":"monitor","hash":"#/machines"},{"id":"api","plugin":"monitor","hash":"#/api"},{"id":"jvm","plugin":"monitor","hash":"#/jvm"},{"id":"trace","plugin":"monitor","hash":"#/trace"},{"id":"rules","plugin":"monitor","hash":"#/rules"}]
 originalDestinations.push({id:'ai-tasks',plugin:'research',hash:'#/ai-tasks'},{id:'research-inbox',plugin:'research',hash:'#/?view=todo'})
 originalDestinations.push({id:'api-reports',plugin:'api-center',hash:'#/reports'})
@@ -29,6 +29,20 @@ test('navigation reveals the active subgroup without expanding its siblings',()=
  assert.deepEqual(navigationOpenKeys('resources'),['management'])
  assert.deepEqual(navigationOpenKeys('home'),[])
  assert.deepEqual(navigationOpenKeys('dbms',availableGroups([{name:'redis'}])),[])
+})
+test('data tool headings open each workbench once, single destinations stay direct',()=>{
+ const groups=availableGroups(['dbms','redis','deploy','monitor','logs'].map(name=>({name})))
+ const rows=id=>sidebarRows(groups.find(group=>group.id===id).items)
+ const [db,redis]=rows('data')
+ assert.deepEqual([db.landing.id,redis.landing.id],['dbms','redis'])
+ assert.deepEqual(redis.items.map(c=>c.id),['redis-change','redis-history'])
+ assert.deepEqual(db.items.map(c=>c.id),['sql-change','sql-history','sync'])
+ assert.equal(rows('delivery').at(-1).id,'orchestration-templates')
+ assert.ok(rows('monitoring').some(item=>item.id==='arthas'&&!item.items))
+ for(const group of groups){
+  const shown=sidebarRows(group.items).flatMap(item=>item.items?[item.landing,...item.items]:[item])
+  assert.deepEqual([...new Set(shown.map(c=>c.id))],navigationLeaves(group.items).map(c=>c.id))
+ }
 })
 test('visible primary menu icons resolve to distinct official glyphs',()=>{
  const source=readFileSync(new URL('../shared/components/UiIcon.vue',import.meta.url),'utf8')
