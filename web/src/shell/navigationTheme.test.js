@@ -11,6 +11,12 @@ test('official neutral sidebar selection remains readable in light and dark mode
   assert.ok(ratio>=4.5,`neutral sidebar contrast ${ratio}`)
  }
 })
+test('subgroup toggles keep the sidebar palette when the page and sidebar themes differ',()=>{
+ const toggle=navigation.match(/<Button [^>]*group\/subgroup[^>]*>/)?.[0]
+ assert.match(toggle,/\stext-sidebar-foreground\s/)
+ assert.match(toggle,/aria-expanded:text-sidebar-foreground/)
+ assert.match(toggle,/hover:bg-sidebar-accent/)
+})
 test('official sidebar owns active styling and exposes comfortable menu density',()=>{
  assert.match(navigation,/SidebarMenuButton/);assert.match(navigation,/:is-active=/)
  const appearance=readFileSync(new URL('../shared/appearance.css',import.meta.url),'utf8')

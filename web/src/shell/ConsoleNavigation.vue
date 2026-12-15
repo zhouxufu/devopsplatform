@@ -33,6 +33,18 @@ function select(entry){
  else if(entry.plugin)emit('open',entry)
  else emit('platform',entry.id)
 }
+function revealMenu({currentTarget:button}){
+ // The bottom groups can open entirely below the sidebar viewport.
+ requestAnimationFrame(()=>{
+  if(!button.isConnected||button.getAttribute('aria-expanded')!=='true')return
+  const panel=button.closest('[data-sidebar="content"]')
+  const group=button.closest('li')
+  if(!panel||!group)return
+  const bounds=group.getBoundingClientRect(),viewport=panel.getBoundingClientRect()
+  const distance=Math.min(bounds.bottom-viewport.bottom,bounds.top-viewport.top)
+  if(distance>0)panel.scrollTop+=distance
+ })
+}
 </script>
 <template>
  <DefineLeaf v-slot="{child}">
@@ -53,7 +65,7 @@ function select(entry){
        </DropdownMenuContent>
       </DropdownMenu>
       <Collapsible v-else :open="expanded===entry.id" class="group/collapsible" @update:open="expanded=$event?entry.id:''">
-       <CollapsibleTrigger as-child><SidebarMenuButton :aria-label="entry.label" :is-active="activeGroup(entry)&&expanded!==entry.id">
+       <CollapsibleTrigger as-child><SidebarMenuButton :aria-label="entry.label" :is-active="activeGroup(entry)&&expanded!==entry.id" @click="revealMenu">
         <ConsoleIcon :name="entry.icon"/><span>{{entry.label}}</span><ChevronRightIcon class="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90"/>
        </SidebarMenuButton></CollapsibleTrigger>
        <CollapsibleContent><SidebarMenuSub>
@@ -63,9 +75,9 @@ function select(entry){
            <SidebarMenuSubButton as="button" type="button" class="flex-1 cursor-pointer font-medium" :title="item.landing.label" :is-active="currentHeading(item)||(folded.has(item.id)&&activeGroup(item))" :aria-current="currentHeading(item)?'page':undefined" @click="select(item.landing)">
             {{item.label}}
            </SidebarMenuSubButton>
-           <CollapsibleTrigger as-child>
-            <Button variant="ghost" size="icon" type="button" class="group/subgroup cursor-pointer aria-expanded:bg-transparent aria-expanded:hover:bg-sidebar-accent" :aria-label="(folded.has(item.id)?'展开':'收起')+item.label+'子菜单'">
-             <ChevronRightIcon aria-hidden="true" class="size-3.5 opacity-70 motion-safe:transition-transform group-data-[state=open]/subgroup:rotate-90"/>
+           <CollapsibleTrigger as-child @click="revealMenu">
+            <Button variant="ghost" size="icon" type="button" class="group/subgroup cursor-pointer text-sidebar-foreground hover:text-sidebar-accent-foreground hover:bg-sidebar-accent aria-expanded:text-sidebar-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-sidebar-accent" :aria-label="(folded.has(item.id)?'展开':'收起')+item.label+'子菜单'">
+             <ChevronRightIcon aria-hidden="true" class="size-3.5 motion-safe:transition-transform group-data-[state=open]/subgroup:rotate-90"/>
             </Button>
            </CollapsibleTrigger>
           </div>

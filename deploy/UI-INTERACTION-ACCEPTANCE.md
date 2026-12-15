@@ -4533,4 +4533,4 @@ SQLite 和隔离 MySQL 8.4 各使用 53 张原单，按已保存的准备编号�
 
 - 去掉重复的数据库与 Redis 标题，工作台本身作为快捷入口，文字直接跳转，右侧箭头独立控制展开。子菜单默认可见，单一目的地直接显示编排模板、Arthas 诊断等页面。日志及监控分组标题跳转到首个可用页面。侧栏只保留当前窗口的折叠状态。
 - 本机只读导航夹具通过 ego-browser 验证数据库、Redis 工作台直接切换、点击箭头收起、Enter 展开、编排模板直达。390px 下折叠数据库后仍可点击 Redis 工作台进入 redis/ui#/query。未执行真实 SQL 或 Redis 命令。
-- 468 项前端测试与生产构建通过。本地交互截图在 `artifacts/navigation-publish-20261215/shortcuts.png`。
+- 修正深色侧栏展开箭头继承浅色页面文字色的问题。展开视口底部的分组时仅滚动侧栏，实测 751px 高度下分组末端与可视区域末端均为 692px。Enter 再次展开后保持可见。469 项前端测试与生产构建通过。本地交互截图在 `artifacts/navigation-publish-20261215/shortcuts.png` 和 `direct-dark.png`。
