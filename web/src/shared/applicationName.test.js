@@ -37,7 +37,8 @@ test('name edits and fixed identifiers are visually distinct and deletion is dis
 })
 test('catalog removal preserves administrator controls and never cascades deployment deletion',()=>{
  const source=readFileSync(new URL('./pages/ApplicationCenterView.vue',import.meta.url),'utf8')
- assert.match(source,/<template v-if="me.role==='admin'">/)
+ assert.match(source,/<DropdownMenu v-if="me.role==='admin'">[\s\S]*?@select="deleteApplication\(app\)"[\s\S]*?<\/DropdownMenu>/)
+ assert.match(source,/if\(deleting.value\|\|me.value.role!=='admin'\)return/)
  assert.match(source,/method:'DELETE'/)
  // The catalog's source badge can be stale. Only the backend's authoritative
  // deployment check may block archival; never restore the old client guard.

@@ -1,10 +1,10 @@
 <script setup>
 
 import PageHeader from '../../shared/components/PageHeader.vue'
-import {ref, onMounted, onUnmounted, nextTick, inject, watch} from 'vue'
+import {computed,ref, onMounted, onUnmounted, nextTick, inject, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import LogEventRow from '../LogEventRow.vue'
-import {logRowKey} from '../logReading.js'
+import {logSeverity,logRowKey} from '../logReading.js'
 import {evidenceWorkspace} from '../../shared/bugEvidence.js'
 import {useWS} from '../../shared/composables/ws.js'
 import {useLogScopeOptions} from '../useLogScopeOptions.js'
@@ -120,21 +120,28 @@ import OptionPicker from '../../shared/components/OptionPicker.vue'
 
 
 
-import {Button,Input} from '../../shared/shadcn-ui.js'
+import {Badge,Button,Input} from '../../shared/shadcn-ui.js'
 
 import {InputGroup,InputGroupInput,InputGroupAddon,InputGroupButton} from '../../shared/shadcn-ui.js'
 
 import {XIcon,WrapTextIcon} from '@lucide/vue'
+const severity=computed(()=>logSeverity(hits.value))
 </script>
-<template><div class="log-page"><div class="log-page-heading"><PageHeader compact title="实时日志" help="查看本地采集的实时日志，按服务、环境、级别和关键词过滤。"/></div>
+<template><div class="log-page log-workspace"><div class="log-page-heading"><PageHeader compact title="实时日志" help="查看本地采集的实时日志，按服务、环境、级别和关键词过滤。">
+ <template #context><Badge variant="secondary" :data-tone="connected?'ok':'mute'">{{connected?'已连接':'未连接'}}</Badge><Badge v-if="paused" variant="secondary" data-tone="warn">已暂停跟随</Badge></template>
+ <template #actions><div v-if="hits.length" class="flex items-center gap-2 text-xs text-muted-foreground" aria-label="已加载日志级别统计">
+  <Badge v-if="severity.errors" variant="secondary" data-tone="danger">错误 {{severity.errors}}</Badge>
+  <Badge v-if="severity.warnings" variant="secondary" data-tone="warn">警告 {{severity.warnings}}</Badge>
+ </div></template>
+</PageHeader></div>
 <div class="live-toolbar">
   <OptionPicker v-model="svc" aria-label="日志应用" :options="applicationOptions" all-label="全部服务" class="w-32" @change="scopeChanged"/>
   <OptionPicker v-model="environment" aria-label="日志环境" :options="environmentOptions" all-label="全部环境" class="w-32" @change="scopeChanged"/>
   <OptionPicker v-model="lv" :options="LOG_LEVELS" multiple placeholder="全部级别（可多选）" all-label="全部级别（可多选）" class="w-44" @change="connect"/>
   <InputGroup style="flex:1;min-width:180px" class="min-w-0"><InputGroupInput v-model="kw" placeholder="实时过滤，例如 level:ERROR timeout*" @keydown.enter="connect"/><InputGroupAddon align="inline-end"><InputGroupButton v-if="kw" size="icon-xs" aria-label="清空输入" @click="kw=''"><XIcon/></InputGroupButton></InputGroupAddon></InputGroup>
-  <HelpTip :text="QUERY_HELP" align="right"/><Button @click="connect" variant="default" size="default" type="button">应用</Button><Button @click="wrap=!wrap" :aria-pressed="wrap" :variant="wrap?'secondary':'outline'" size="default" type="button"><WrapTextIcon/>换行</Button><span :style="{ color: connected ? 'var(--ok)' : 'var(--dim)', fontSize: '.75rem' }">{{ connected ? '● Live' : '○ 未连接' }}</span>
+  <HelpTip :text="QUERY_HELP" align="right"/><Button @click="connect" variant="default" size="default" type="button">应用筛选</Button><Button @click="wrap=!wrap" :aria-pressed="wrap" :variant="wrap?'secondary':'outline'" size="default" type="button"><WrapTextIcon/>换行</Button>
 </div>
-<div ref="streamEl" @scroll="onScroll" class="stream">
+<div ref="streamEl" @scroll="onScroll" class="stream" role="region" aria-label="日志内容" tabindex="0">
   <LogEventRow v-for="hit in hits" :key="logRowKey(hit)" :hit="hit" :expanded="openHit===hit" :service="svc" :environment="environment" :wrap="wrap" @toggle="toggleHit(hit)" @context="viewContext(hit)" @bug="linkLogBug(hit)"/>
   <div v-if="!hits.length" class="p-4 text-sm text-muted-foreground">等待日志…</div>
 </div>

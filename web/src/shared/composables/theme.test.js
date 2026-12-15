@@ -36,7 +36,7 @@ test('switching designs keeps density, type and mode independent',async()=>{
  theme.setTheme({mode:'light'})
  assert.equal(styles['--primary'],'#2a62f0');assert.equal(styles['--sidebar'],'#141b2d')
  theme.setTheme({design:'neutral-tight'})
- assert.equal(root.dataset.consoleDesign,'neutral-tight');assert.equal(styles['--sidebar'],'#fafafa')
+ assert.equal(root.dataset.consoleDesign,'neutral-tight');assert.equal(styles['--sidebar'],'#fcfcfd')
  theme.setTheme({typography:'small'});theme.setTheme({density:'standard'})
  assert.deepEqual(JSON.parse(values.get('lp-theme-appearance')),{design:'neutral-tight',colorway:'neutral-tight'})
  assert.deepEqual(messages.at(-1),[{type:'theme.sync',dark:false,mode:'light',typography:'small',appearance:{design:'neutral-tight',colorway:'neutral-tight'},density:'standard'},'http://fixture.invalid'])

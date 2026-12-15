@@ -78,10 +78,13 @@ import OptionPicker from '../shared/components/OptionPicker.vue'
 
 import {Field,FieldLabel,SidebarMenu,SidebarMenuButton,SidebarMenuItem} from '../shared/shadcn-ui.js'
 </script>
-<template><div :class="{ embedded }" class="layout"><WorkspaceSidebar v-slot="{collapsed}"><span class="logo"><UiIcon name="monitor"/></span><SidebarMenu class="platform-navigation"><SidebarMenuItem v-for="n in NAV" :aria-label="n[2]"><SidebarMenuButton class="h-10 text-sm" :is-active="([menuRoute.path]).includes(n[0])" @click="(key=>menuRouter.push(key))(n[0])"><UiIcon :name="n[1]"/><span><span>{{n[2]}}</span></span></SidebarMenuButton></SidebarMenuItem></SidebarMenu><PlatformNav @open="platformPanel=$event"/></WorkspaceSidebar><main><PageSurface>
+<template><div :class="{ embedded }" class="layout"><WorkspaceSidebar v-slot="{collapsed}"><span class="logo"><UiIcon name="monitor"/></span><SidebarMenu class="platform-navigation"><SidebarMenuItem v-for="n in NAV" :aria-label="n[2]"><SidebarMenuButton class="h-10 text-sm" :is-active="([menuRoute.path]).includes(n[0])" @click="(key=>menuRouter.push(key))(n[0])"><UiIcon :name="n[1]"/><span><span>{{n[2]}}</span></span></SidebarMenuButton></SidebarMenuItem></SidebarMenu><PlatformNav @open="platformPanel=$event"/></WorkspaceSidebar><main><PageSurface class="monitor-surface">
  <div v-if="!embedded && menuRoute.path!=='/machines'" class="standalone-context"><Field><FieldLabel as="div">应用</FieldLabel><OptionPicker v-model="curSvc" :options="services" placeholder="选择服务" :style="{width:'180px',maxWidth:'100%'}"/></Field><Field><FieldLabel as="div">环境</FieldLabel><OptionPicker v-model="curEnvironment" :options="environments" all-label="全部环境（聚合）" :style="{width:'180px',maxWidth:'100%'}"/></Field></div>
  <RouterView v-slot="{Component}">
   <component :is="Component">
+   <template v-if="embedded" #chooseApplication>
+    <OptionPicker class="w-64 max-w-full" aria-label="选择监控应用" :model-value="curSvc" :options="workspaceApplications" placeholder="选择应用" @change="selectScope('service',$event)"/>
+   </template>
    <template v-if="menuRoute.path==='/machines'" #scope>
     <Field class="w-full sm:w-48"><FieldLabel for="machine-service">应用</FieldLabel><OptionPicker id="machine-service" aria-label="应用" :model-value="curSvc" :options="embedded?workspaceApplications:services" all-label="全部应用" @change="selectScope('service',$event)"/></Field>
     <Field class="w-full sm:w-40"><FieldLabel for="machine-environment">环境</FieldLabel><OptionPicker id="machine-environment" aria-label="环境" :model-value="curEnvironment" :options="embedded?workspaceEnvironments:environments" all-label="全部环境" @change="selectScope('environment',$event)"/></Field>
@@ -94,3 +97,19 @@ import {Field,FieldLabel,SidebarMenu,SidebarMenuButton,SidebarMenuItem} from '..
 
 
 <style scoped>main{flex:1;min-width:0;min-height:0;overflow:auto}.logo{display:flex;align-items:center;gap:.5rem;padding:.75rem;font-weight:600}.standalone-context{display:flex;flex-wrap:wrap;align-items:end;gap:1rem;margin-bottom:1rem}.standalone-context>[data-slot=field]{width:180px;flex:0 0 180px}</style>
+
+<style>
+.monitor-surface :is(.metric-grid,.machine-grid,.summary-grid){gap:.875rem;margin-bottom:1rem}
+.monitor-surface :is(.metric-grid,.machine-grid) .card .t{display:flex;align-items:center;gap:.625rem;color:var(--muted-foreground);font-size:.8125rem;font-weight:500}
+.monitor-surface .status-icon{width:1.75rem;height:1.75rem;border-radius:.5rem}
+.monitor-surface :is(.metric-grid,.machine-grid) .card .v{font:600 1.5rem/1.4 var(--font-sans);margin-top:.5rem;letter-spacing:-.025em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.monitor-surface .card .s{margin-top:.25rem;overflow-wrap:anywhere}
+.monitor-surface .card h4{display:flex;align-items:center;flex-wrap:wrap;gap:.625rem;font-size:.9375rem;font-weight:600;margin-bottom:.625rem}
+.monitor-surface .card h4 small{font-size:.75rem;font-weight:400;color:var(--muted-foreground)}
+.monitor-surface .card[role=link]{cursor:pointer}
+.monitor-surface .card[role=link]:hover{background:color-mix(in srgb,var(--info-soft) 32%,var(--card))}
+.monitor-surface .card[role=link]:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.monitor-surface .empty{display:grid;place-items:center;padding:1.25rem;color:var(--muted-foreground);font-size:.875rem;text-align:center}
+.monitor-surface .chart-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+@media(max-width:850px){.monitor-surface .chart-pair{grid-template-columns:minmax(0,1fr)}.monitor-surface :is(.metric-grid,.machine-grid) .card .v{font-size:1.25rem}}
+</style>

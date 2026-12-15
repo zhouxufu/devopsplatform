@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuItem, DropdownMenuLabel } from '@/shared/shadcn-ui.js'
-import { ChevronDownIcon } from '@lucide/vue'
+import { ChevronDownIcon, BoxesIcon, LayersIcon } from '@lucide/vue'
 
 defineProps({
   groups: {
@@ -27,8 +27,9 @@ const open = ref(false)
 <template>
   <DropdownMenu :open="open" @update:open="v => open = v">
     <DropdownMenuTrigger as-child>
-      <Button variant="ghost" size="sm" class="gap-1.5 px-2">
-        <span class="text-xs">{{ label }}</span>
+      <Button variant="ghost" size="sm" class="max-w-32 gap-1.5 px-2" :title="label" :aria-label="label">
+        <BoxesIcon v-if="icon==='app'" class="size-4 text-muted-foreground"/><LayersIcon v-else-if="icon==='environment'" class="size-4 text-muted-foreground"/>
+        <span class="truncate text-xs" :class="{'hidden sm:inline':icon}">{{label}}</span>
         <ChevronDownIcon class="size-3.5" />
       </Button>
     </DropdownMenuTrigger>

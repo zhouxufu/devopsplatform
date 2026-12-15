@@ -594,8 +594,17 @@ func registerResearchCollaboration(mux *http.ServeMux, s *Store) {
 			return
 		}
 		q, status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))), r.URL.Query().Get("status")
+		scope := r.URL.Query().Get("scope")
+		if scope == "work-loop" {
+			sort.SliceStable(items, func(i, j int) bool {
+				return items[i].UpdatedAt > items[j].UpdatedAt
+			})
+		}
 		filtered := []ResearchTask{}
 		for _, t := range items {
+			if (scope == "work-loop" && t.WorkLoopID == "") || (scope == "delivery" && t.WorkLoopID != "") {
+				continue
+			}
 			if id := r.URL.Query().Get("id"); id != "" && t.ID != id {
 				continue
 			}

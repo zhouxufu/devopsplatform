@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {safeWorkspaceHash} from './workspaceSession.js'
-import {availableGroups,selectedNavigation,navigationLeaves,navigationPath,workspaceNavigation,homeWorkspaceTarget} from './navigation.js'
+import {workspaceBreadcrumb,managementMenu,sidebarSections,availableGroups,selectedNavigation,navigationLeaves,navigationPath,workspaceNavigation,homeWorkspaceTarget} from './navigation.js'
 test('release planning belongs to research and is never offered in delivery navigation',()=>{
  const groups=availableGroups([{name:'research'},{name:'deploy'}])
  assert.equal(groups.find(g=>g.id==='research').items.find(i=>i.id==='versions').hash,'#/versions')
@@ -65,9 +65,31 @@ test('business-owned plugins never duplicate in extension tools',async()=>{
 })
 
 test('shell breadcrumbs describe location independently of renamed workspace tabs',async()=>{
- const {workspaceBreadcrumb}=await import('./navigation.js')
  assert.deepEqual(workspaceBreadcrumb(null),['个人工作台'])
  assert.deepEqual(workspaceBreadcrumb({plugin:{name:'research'},hash:'#/versions',title:'我的版本窗口'}),['研发协作','发布版本'])
  assert.deepEqual(workspaceBreadcrumb({plugin:{name:'dbms'},hash:'#/query'}),['数据工具','数据库工作台'])
  assert.deepEqual(workspaceBreadcrumb({plugin:{name:'platform'},hash:'#/resources'}),['平台管理','资源中心'])
+})
+
+test('workspace shortcuts and grouped operations expose only installed routes once',()=>{
+ const plugins=['research','deploy','logs','monitor','api-center','devtools','dbms','redis','custom'].map(name=>({name}))
+ const sections=sidebarSections(plugins)
+ assert.deepEqual(sections[0].items.map(entry=>entry.id),['home','ai-tasks','research-inbox'])
+ assert.deepEqual(sections[1].items.map(entry=>entry.id),['work','changes','versions'])
+ assert.deepEqual(sections[2].items.map(entry=>entry.id),['build','delivery','api-center','monitoring','logging','data'])
+ const ids=navigationLeaves(sections).map(entry=>entry.id)
+ assert.equal(ids.length,new Set(ids).size)
+ assert.deepEqual(ids.sort(),['home','custom',...navigationLeaves(availableGroups(plugins)).map(entry=>entry.id).filter(id=>id!=='research-settings')].sort())
+ assert.deepEqual(navigationLeaves(sidebarSections([])).map(entry=>entry.id),['home'])
+ assert.equal(selectedNavigation('research','#/?view=owned'),'research-inbox')
+ assert.equal(workspaceNavigation({plugin:{name:'research'},hash:safeWorkspaceHash('#/ai-tasks')}).id,'ai-tasks')
+ assert.equal(navigationLeaves(sidebarSections([{name:'deploy'}])).find(entry=>entry.id==='work').hash,'#/changes?tab=work')
+})
+
+test('平台管理只展示可访问页面，协作设置在菜单与路径中归属一致',()=>{
+ const plugins=[{name:'research'},{name:'devtools'}]
+ assert.deepEqual(managementMenu(plugins,true).items.map(item=>item.id),['apps','resources','research-settings','plugins'])
+ assert.deepEqual(managementMenu(plugins,false).items.map(item=>item.id),['apps','resources','research-settings'])
+ assert.deepEqual(managementMenu([],false).items.map(item=>item.id),['apps','resources'])
+ assert.deepEqual(workspaceBreadcrumb({plugin:{name:'research'},hash:'#/settings'}),['平台管理','协作设置'])
 })

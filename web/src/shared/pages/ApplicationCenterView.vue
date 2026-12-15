@@ -5,7 +5,8 @@ import {computed, onMounted, ref, watch} from 'vue'
 import HelpTip from '../components/HelpTip.vue'
 import ApplicationNameEditor from '../components/ApplicationNameEditor.vue'
 import {applicationName,applicationIdentifier,validApplicationIdentifier,applicationNameError,announceApplicationName} from '../applicationName.js'
-import UiIcon from '../components/UiIcon.vue'
+import OptionPicker from '../components/OptionPicker.vue'
+import StatePanel from '../components/StatePanel.vue'
 
 import {toast} from '../composables/toast.js'
 
@@ -16,7 +17,13 @@ fetch('/api/me').then(r=>r.json()).then(v=>me.value=v).catch(()=>{})
 function renamed(app){const existing=applications.value.find(s=>s.application_id===app.application_id);if(existing)Object.assign(existing,app)}
 watch([showCreate,name,identifier,creating,deleting],()=>emit('state',{dirty:showCreate.value&&!!(name.value.trim()||identifier.value.trim()),busy:creating.value||!!deleting.value}),{immediate:true})
 const sourceLabel={deploy:'部署',logs:'日志',otel:'OTel',manual:'手动'}
-const filtered=computed(()=>{const q=keyword.value.trim().toLocaleLowerCase();return q?applications.value.filter(a=>[applicationName(a),applicationIdentifier(a),a.name].some(v=>v.toLocaleLowerCase().includes(q))):applications.value})
+const source=ref('')
+const sources=computed(()=>[...new Set(applications.value.flatMap(app=>app.sources||[]))].map(value=>({value,label:sourceLabel[value]||value})))
+const filtered=computed(()=>{
+ const q=keyword.value.trim().toLocaleLowerCase()
+ return applications.value.filter(a=>(!source.value||a.sources?.includes(source.value))&&
+   (!q||[applicationName(a),applicationIdentifier(a),a.name].some(v=>v?.toLocaleLowerCase().includes(q))))
+})
 async function load(){loading.value=true;loadError.value='';try{const r=await fetch('/api/registry/applications');if(!r.ok)throw Error('应用列表读取失败，请重试');applications.value=await r.json()||[]}catch(e){loadError.value=e.message;toast(loadError.value,'error')}finally{loading.value=false}}
 async function openDeployment(app){
  try{
@@ -56,16 +63,62 @@ onMounted(load)
 import {confirmDialog} from '../shadcnFeedback.js'
 
 
-import {Button,Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle,Input,Spinner} from '../shadcn-ui.js'
+import {Button,Badge,Card,CardContent,DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuTrigger,Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle,Input,Spinner} from '../shadcn-ui.js'
 
 import {InputGroup,InputGroupInput,InputGroupAddon,InputGroupButton} from '../shadcn-ui.js'
 
-import {XIcon} from '@lucide/vue'
+import {BoxesIcon, PlusIcon, MoreHorizontalIcon, SearchIcon, RefreshCwIcon, XIcon} from '@lucide/vue'
 </script>
 
-<template><div class="application-center"><PageHeader title="应用中心" help="应用是日志、监控、构建和部署共享的稳定身份。数据可以先从任意入口接入，后续仍关联到同一个 application_id。"><template #actions><Button @click="showCreate=true" variant="default" size="default" type="button" :disabled="(me.role!=='admin'||!!deleting)">＋ 新建应用</Button></template></PageHeader><div class="toolbar"><InputGroup  class="min-w-0 "><InputGroupInput v-model="keyword" placeholder="搜索应用名称或标识"/><InputGroupAddon align="inline-end"><InputGroupButton v-if="keyword" :disabled="false" size="icon-xs" aria-label="清空输入" @click="keyword='' "><XIcon/></InputGroupButton></InputGroupAddon></InputGroup><Button @click="load" variant="outline" size="default" type="button" :disabled="(!!deleting)||(loading)"><Spinner v-if="loading"/>刷新</Button></div><div v-if="loading" class="empty">正在加载…</div><div v-else-if="loadError" class="empty"><b>{{loadError}}</b><Button @click="load" variant="outline" size="default" type="button">重新加载</Button></div><div v-else-if="filtered.length" class="app-grid"><article v-for="app in filtered" :key="app.application_id"><div class="app-title"><span><UiIcon name="apps" :size="22"/></span><div><b>{{applicationName(app)}}</b><code>{{applicationIdentifier(app)}}</code></div></div><div class="sources"><span v-for="source in app.sources||[]" :key="source">{{sourceLabel[source]||source}}</span><em v-if="!(app.sources||[]).length">待接入</em></div><small>{{app.status==='managed'?'已纳入平台管理':'由数据上报自动发现'}}</small><div class="application-actions"><Button v-if="app.sources?.includes('deploy')" @click="openDeployment(app)" variant="ghost" size="sm" type="button">部署设置</Button><template v-if="me.role==='admin'"><Button @click="renaming=app" variant="ghost" size="sm" type="button" :disabled="(!!deleting)">修改名称</Button><Button @click="deleteApplication(app)" class="text-destructive" :variant="'destructive'" size="sm" type="button" :disabled="(!!deleting)||(deleting===app.application_id)"><Spinner v-if="deleting===app.application_id"/>删除应用</Button></template></div></article></div><div v-else class="empty"><UiIcon name="apps" :size="32"/><b>{{keyword?'没有匹配的应用':'还没有应用'}}</b><p v-if="!keyword">可以先创建应用，也可以等待日志或 OTel 首次上报后自动发现。</p></div><ApplicationNameEditor :show="!!renaming" :service="renaming" catalog @close="renaming=null" @saved="renamed"/><Dialog :open="showCreate" @update:open="async v=>{if(!v){!creating&amp;&amp;(showCreate=false)}}"><DialogContent class="flex max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[var(--editor-width)]" :class="false?'inset-0 h-dvh max-h-dvh w-screen max-w-none translate-x-0 translate-y-0 rounded-none sm:max-w-none':''" :style="{'--editor-width':typeof (&quot;min(520px, 92vw)&quot;)==='number'?(&quot;min(520px, 92vw)&quot;)+'px':(&quot;min(520px, 92vw)&quot;)}" :show-close-button="!creating" @interact-outside="e=>{if(!(!creating))e.preventDefault()}" @escape-key-down="e=>{if(!(!creating))e.preventDefault()}"><DialogHeader class="shrink-0 border-b p-5 pr-12"><DialogTitle>新建平台应用</DialogTitle><DialogDescription class="sr-only">详情与操作</DialogDescription></DialogHeader><div class="min-h-0 flex-1 overflow-auto p-5"><div class="fld"><label>应用名称</label><Input v-model="name" placeholder="支持中文，例如智能搜索服务" @keydown.enter="createApplication"/><small>显示名称支持中文，后续可修改。</small></div><div class="fld"><label>应用标识</label><Input v-model="identifier" placeholder="例如 estate-ai-seek，创建后不可修改"/><small>小写英文开头，可含数字和短横线。日志、OTel 和部署继续使用固定标识关联。</small></div></div><DialogFooter><Button @click="showCreate=false" variant="outline" size="default" type="button" :disabled="(creating)">取消</Button><Button @click="createApplication" variant="default" size="default" type="button" :disabled="(creating)"><Spinner v-if="creating"/>创建</Button></DialogFooter></DialogContent></Dialog></div></template>
+<template><div class="application-center"><PageHeader title="应用中心" help="应用是日志、监控、构建和部署共享的稳定身份。数据可以先从任意入口接入，后续仍关联到同一个 application_id。">
+ <template #context><Badge v-if="!loading&&!loadError" variant="secondary">{{filtered.length}} 个应用</Badge></template>
+ <template #actions><Button @click="showCreate=true" :disabled="me.role!=='admin'||!!deleting"><PlusIcon/>新建应用</Button></template>
+ <template #filters>
+  <InputGroup class="min-w-0 w-full sm:max-w-sm">
+   <InputGroupInput v-model="keyword" type="search" aria-label="搜索应用" placeholder="搜索应用名称或标识"/>
+   <InputGroupAddon><SearchIcon/></InputGroupAddon>
+   <InputGroupAddon v-if="keyword" align="inline-end"><InputGroupButton size="icon-xs" aria-label="清空输入" @click="keyword=''"><XIcon/></InputGroupButton></InputGroupAddon>
+  </InputGroup>
+  <OptionPicker v-model="source" aria-label="接入来源" class="w-40" all-label="全部来源" :options="sources"/>
+  <Button @click="load" variant="outline" size="icon" aria-label="刷新应用" :disabled="!!deleting||loading"><Spinner v-if="loading"/><RefreshCwIcon v-else/></Button>
+ </template>
+</PageHeader>
+<StatePanel v-if="loading" loading title="正在读取应用…"/>
+<StatePanel v-else-if="loadError" error :title="loadError"><Button @click="load" variant="outline">重新加载</Button></StatePanel>
+<div v-else-if="filtered.length" class="app-grid">
+ <Card v-for="app in filtered" :key="app.application_id" class="min-w-0 gap-0 py-0">
+  <CardContent class="flex h-full min-w-0 flex-col gap-4 p-4">
+   <div class="flex min-w-0 items-center gap-3">
+    <span class="status-icon" data-tone="info"><BoxesIcon class="size-5"/></span>
+    <div class="min-w-0 flex-1"><h3 class="truncate text-base font-semibold" :title="applicationName(app)">{{applicationName(app)}}</h3>
+     <code class="block truncate text-xs text-muted-foreground" :title="applicationIdentifier(app)">{{applicationIdentifier(app)}}</code></div>
+    <DropdownMenu v-if="me.role==='admin'"><DropdownMenuTrigger as-child>
+     <Button variant="ghost" size="icon-sm" :disabled="!!deleting" :aria-label="applicationName(app)+'更多操作'"><Spinner v-if="deleting===app.application_id"/><MoreHorizontalIcon v-else/></Button>
+    </DropdownMenuTrigger><DropdownMenuContent align="end">
+     <DropdownMenuItem @select="renaming=app">修改名称</DropdownMenuItem>
+     <DropdownMenuItem class="text-destructive" @select="deleteApplication(app)">删除应用</DropdownMenuItem>
+    </DropdownMenuContent></DropdownMenu>
+   </div>
+   <div class="flex flex-wrap items-center gap-1.5">
+    <span class="mr-1 text-xs text-muted-foreground">接入来源</span>
+    <Badge v-for="item in app.sources||[]" :key="item" variant="secondary">{{sourceLabel[item]||item}}</Badge>
+    <span v-if="!app.sources?.length" class="text-xs text-muted-foreground">待接入</span>
+   </div>
+   <div class="mt-auto flex min-h-10 flex-wrap items-center justify-between gap-2 border-t pt-3">
+    <span class="status-chip" :data-tone="app.status==='managed'?'ok':'info'"><span class="status-dot"/>{{app.status==='managed'?'已纳入管理':'自动发现'}}</span>
+    <Button v-if="app.sources?.includes('deploy')" @click="openDeployment(app)" variant="ghost" size="sm">部署设置</Button>
+   </div>
+  </CardContent>
+ </Card>
+</div>
+<StatePanel v-else class="rounded-xl border bg-card" :title="keyword||source?'没有匹配的应用':'还没有应用'" :message="keyword||source?'请调整名称或接入来源。':'可以先创建应用，也可以等待日志或 OTel 首次上报后自动发现。'">
+ <Button v-if="keyword||source" variant="outline" @click="keyword='';source=''">清空筛选</Button>
+</StatePanel>
+<ApplicationNameEditor :show="!!renaming" :service="renaming" catalog @close="renaming=null" @saved="renamed"/><Dialog :open="showCreate" @update:open="async v=>{if(!v){!creating&amp;&amp;(showCreate=false)}}"><DialogContent class="flex max-h-[92dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[var(--editor-width)]" :class="false?'inset-0 h-dvh max-h-dvh w-screen max-w-none translate-x-0 translate-y-0 rounded-none sm:max-w-none':''" :style="{'--editor-width':typeof (&quot;min(520px, 92vw)&quot;)==='number'?(&quot;min(520px, 92vw)&quot;)+'px':(&quot;min(520px, 92vw)&quot;)}" :show-close-button="!creating" @interact-outside="e=>{if(!(!creating))e.preventDefault()}" @escape-key-down="e=>{if(!(!creating))e.preventDefault()}"><DialogHeader class="shrink-0 border-b p-5 pr-12"><DialogTitle>新建平台应用</DialogTitle><DialogDescription class="sr-only">详情与操作</DialogDescription></DialogHeader><div class="min-h-0 flex-1 overflow-auto p-5"><div class="fld"><label>应用名称</label><Input v-model="name" placeholder="支持中文，例如智能搜索服务" @keydown.enter="createApplication"/><small>显示名称支持中文，后续可修改。</small></div><div class="fld"><label>应用标识</label><Input v-model="identifier" placeholder="例如 estate-ai-seek，创建后不可修改"/><small>小写英文开头，可含数字和短横线。日志、OTel 和部署继续使用固定标识关联。</small></div></div><DialogFooter><Button @click="showCreate=false" variant="outline" size="default" type="button" :disabled="(creating)">取消</Button><Button @click="createApplication" variant="default" size="default" type="button" :disabled="(creating)"><Spinner v-if="creating"/>创建</Button></DialogFooter></DialogContent></Dialog></div></template>
 
-<style scoped>.application-center{min-width:0}.page-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}.page-head>div{flex:1}.title-row{display:flex;align-items:center;gap:7px}.page-head h2{margin:0;font-size:1.25rem}.toolbar{max-width:420px;margin-bottom:14px}.app-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}.app-grid article{padding:14px;border:1px solid var(--border);border-radius:var(--radius);background:var(--panel)}.app-title{display:flex;gap:9px;align-items:center}.app-title>span{display:grid;place-items:center;width:34px;height:34px;border-radius:var(--radius);background:var(--panel2)}.app-title div{display:flex;flex-direction:column;min-width:0}.app-title code{margin-top:2px;color:var(--dim);font-size:.75rem;overflow:hidden;text-overflow:ellipsis}.sources{display:flex;gap:5px;margin:12px 0 7px}.sources span,.sources em{padding:2px 7px;border-radius:var(--radius);background:color-mix(in srgb,var(--brand) 12%,var(--panel2));color:var(--brand);font-size:.75rem;font-style:normal}.sources em{color:var(--dim);background:var(--panel2)}article>small{color:var(--muted-foreground)}.empty{min-height:260px;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--muted-foreground);gap:7px}.empty>span{font-size:2rem}.empty p{margin:0}.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.fld small{display:block;margin-top:5px;color:var(--muted-foreground)}</style>
-
-<style scoped>.toolbar{display:flex;gap:8px}.application-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:12px;border-top:1px solid var(--border);padding-top:8px}
-.page-head{margin-bottom:20px}.page-head h2{font-size:1.25rem}.app-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:16px}.app-grid article{padding:20px;border-radius:var(--radius);box-shadow:var(--shadow-sm)}.app-title>span{width:44px;height:44px;flex-shrink:0;border-radius:var(--radius);background:var(--brand-soft);color:var(--brand-ink)}.app-title b{font-size:1rem;overflow-wrap:anywhere}.app-title code{font-size:.75rem}.sources span,.sources em{font-size:.75rem}.empty{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius)}.empty>.ui-icon{color:var(--brand-ink);margin-bottom:10px}.empty>b{font-size:1.125rem}</style>
+<style scoped>
+.application-center{min-width:0}
+.app-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,19rem),1fr));gap:1rem}
+.fld small{display:block;margin-top:5px;color:var(--muted-foreground)}
+.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+</style>

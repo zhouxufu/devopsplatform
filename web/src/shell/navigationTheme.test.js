@@ -13,7 +13,9 @@ test('official neutral sidebar selection remains readable in light and dark mode
 })
 test('official sidebar owns active styling and exposes comfortable menu density',()=>{
  assert.match(navigation,/SidebarMenuButton/);assert.match(navigation,/:is-active=/)
- assert.match(navigation,/menu-button\]\]:h-10/);assert.match(navigation,/menu-sub-button\]\]:h-9/)
+ const appearance=readFileSync(new URL('../shared/appearance.css',import.meta.url),'utf8')
+ assert.match(appearance,/\[data-sidebar=menu-button\]\{height:2\.375rem/)
+ assert.match(appearance,/\[data-sidebar=menu-sub-button\]\{height:2rem/)
  assert.doesNotMatch(navigation,/@arco-design|arco-menu/)
  const variants=readFileSync(new URL('../components/ui/sidebar/index.ts',import.meta.url),'utf8')
  assert.match(variants,/data-active:font-medium/);assert.match(variants,/data-active:bg-sidebar-accent/)

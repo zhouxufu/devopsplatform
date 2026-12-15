@@ -11,6 +11,13 @@ test('same document identity reuses a tab regardless of query ordering or protoc
  assert.equal(chooseWorkspace([current],plugin.name,'#/documents?snapshot=7&environment=test&service=orders&protocol=http').workspace.id,1)
  for(const other of [doc(8),doc(7,'billing'),doc(7,'orders','prod'),doc()+'&protocol=dubbo'])assert.equal(chooseWorkspace([current],plugin.name,other),null)
 })
+
+test('我的待办入口不会复用处于交付追踪的标签',()=>{
+ const tracking={id:1,plugin:{name:'research'},hash:'#/?view=owned'}
+ const todo={id:2,plugin:{name:'research'},hash:'#/?view=todo&return=home'}
+ assert.equal(chooseWorkspace([tracking],'research','#/?view=todo',{menu:true}),null)
+ assert.equal(chooseWorkspace([tracking,todo],'research','#/?view=todo',{menu:true,active:1}).workspace,todo)
+})
 test('global search detail and application document share exact identity while preserving search state',()=>{
  const current=ws(1,'#/documents?environment=__all&q=media&snapshot=7&detail_service=orders&detail_environment=test&detail_protocol=http&operation=get%20/a')
  const match=chooseWorkspace([current],plugin.name,doc(7,'orders','test','get /b'))

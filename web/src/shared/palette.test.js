@@ -31,6 +31,10 @@ test('both designs provide readable light and dark semantic pairs',()=>{
 test('both designs define status semantics for light and dark',()=>{
  for(const design of appearancePresets)for(const dark of [false,true]){
   const t=appearanceTokens({design:design.id},dark)
+  for(const tone of ['ok','warn','info','danger']){
+   assert.ok(contrast(t['--'+tone],t['--'+tone+'-soft'])>=4.5,tone)
+   assert.equal(t['--console-'+tone],t['--'+tone])
+  }
   for(const key of ['--console-ok','--console-warn','--console-info','--console-ok-soft','--console-warn-soft','--console-info-soft'])assert.match(t[key],/^#[0-9a-f]{6}$/)
  }
 })

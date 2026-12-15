@@ -170,11 +170,13 @@ const envMenuGroups = computed(() => {
   }]
 })
 
+const homeCounts = ref({})
 const headerTabs = computed(() => {
-  const result = [{ value: 0, label: '个人工作台' }]
+  const result = [{ value: 0, label: '个人工作台', icon: 'home' }]
   for (const w of st.workspaces) {
     result.push({
       value: w.id,
+      icon: workspaceNavigation(w).icon,
       label: workspaceTitle(w)
     })
   }
@@ -533,7 +535,7 @@ import {Badge,Button,Checkbox,ContextMenu,ContextMenuContent,ContextMenuItem,Con
 <!-- v-show must target a native element: SidebarProvider has a provider root. -->
 <div v-show="authReady&&!st.showLogin" class="h-svh" :inert="st.showLogin?true:undefined" data-console-workspace>
 <SidebarProvider class="h-svh min-h-0" :style="{'--sidebar-width':'var(--console-sidebar-width,15rem)',...(activeWorkspace?.plugin?.name==='api-center'&&/^#\/(documents|reports)(\?|$)/.test(activeWorkspace.hash||'')?{'--sidebar-width':'12.5rem'}:{})}">
- <ConsoleNavigation :plugins="st.plugins" :workspace="activeWorkspace" :home="st.active===0" :admin="st.me.role==='admin'" @home="openHome" @open="navigationOpen" @platform="openPlatformWorkspace"/>
+ <ConsoleNavigation :counts="homeCounts" :plugins="st.plugins" :workspace="activeWorkspace" :home="st.active===0" :admin="st.me.role==='admin'" @home="openHome" @open="navigationOpen" @platform="openPlatformWorkspace"/>
  <SidebarInset class="h-svh min-w-0 overflow-hidden">
   <HeaderWithTabs
     :breadcrumbs="workspaceBreadcrumb(st.active===0?null:activeWorkspace)"
@@ -550,15 +552,17 @@ import {Badge,Button,Checkbox,ContextMenu,ContextMenuContent,ContextMenuItem,Con
     @search-open="globalSearchOpen = true"
     @tab-close="closeWorkspaceGroup"
   >
+    <template #leading>
+      <SidebarTrigger aria-label="切换主导航" />
+      <Separator orientation="vertical" class="mx-1 h-4! self-center!" />
+    </template>
     <template #actions>
-      <SidebarTrigger aria-label="切换主导航" class="mr-2" />
-      <Separator orientation="vertical" class="mx-1 h-4" />
       <AppearanceSettings />
       <DropdownMenu>
         <DropdownMenuTrigger as-child>
-          <Button variant="ghost" class="max-w-48 gap-2">
-            <UserRoundIcon class="size-4" />
-            <span class="truncate">{{ st.me.display_name || st.me.username || '本地' }}</span>
+          <Button variant="ghost" :aria-label="st.me.display_name || st.me.username || '本地'" class="max-w-48 gap-2 px-1 sm:px-3">
+            <span class="account-initial" aria-hidden="true">{{ Array.from(st.me.display_name || st.me.username || '本地')[0] }}</span>
+            <span class="hidden truncate sm:inline">{{ st.me.display_name || st.me.username || '本地' }}</span>
             <ChevronDownIcon class="size-3.5" />
           </Button>
         </DropdownMenuTrigger>
@@ -581,7 +585,7 @@ import {Badge,Button,Checkbox,ContextMenu,ContextMenuContent,ContextMenuItem,Con
   />
 
   <div id="wsarea" class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
-    <PersonalHome v-if="windowsReady" v-show="st.active===0" :active="st.active===0&&!st.showLogin" :me="st.me" :plugins="st.plugins" :workspaces="homeWorkspaces" @open="homeOpen" @resume="switchWs" @platform="openPlatformWorkspace"/>
+    <PersonalHome v-if="windowsReady" v-show="st.active===0" :active="st.active===0&&!st.showLogin" :me="st.me" :plugins="st.plugins" :workspaces="homeWorkspaces" @counts="homeCounts=$event" @open="homeOpen" @resume="switchWs" @platform="openPlatformWorkspace"/>
     <div v-if="activeWorkspace&&!activeWorkspace.ready" role="status" class="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Spinner/>正在加载工作区</div>
   </div>
  </SidebarInset>

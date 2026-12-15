@@ -9,7 +9,7 @@ import {syntaxHighlighting} from '@codemirror/language'
 import {sqlTokenHighlighter} from '../sqlHighlight.js'
 import '../sqlHighlight.css'
 import {autocompletion} from '@codemirror/autocomplete'
-const props=defineProps({modelValue:{type:String,default:''},disabled:Boolean,script:Boolean,inputId:String,label:{type:String,default:''},kind:{type:String,default:'dbms'},suggestions:{type:Array,default:()=>[]}})
+const props=defineProps({modelValue:{type:String,default:''},disabled:Boolean,hideToolbar:Boolean,script:Boolean,inputId:String,label:{type:String,default:''},kind:{type:String,default:'dbms'},suggestions:{type:Array,default:()=>[]}})
 const emit=defineEmits(['update:modelValue','execute']),mount=ref(null)
 const access=new Compartment(),language=new Compartment(),completion=new Compartment()
 let view
@@ -29,11 +29,11 @@ watch(()=>props.disabled,()=>view?.dispatch({effects:access.reconfigure(enabled(
 watch(()=>props.kind,()=>view?.dispatch({effects:language.reconfigure(syntax())}))
 watch(()=>props.suggestions,()=>view?.dispatch({effects:completion.reconfigure(completions())}),{deep:true})
 onBeforeUnmount(()=>view?.destroy())
-defineExpose({focus:()=>focusControl(view),execute,insert})
+defineExpose({focus:()=>focusControl(view),execute,insert,format})
 
 import {focusControl} from '../focusControl.js'
 
 
 import {Button} from '../shadcn-ui.js'
 </script>
-<template><section class="query-code min-w-0 space-y-2" :class="{'sql-highlight':script}"><div v-if="!script" class="flex flex-wrap items-center gap-2"><span class="text-xs text-muted-foreground">{{kind==='dbms'?'SQL':'Redis'}} · Ctrl / ⌘ + Enter</span><Button v-if="kind==='dbms'" class="ml-auto" variant="ghost" size="sm" :disabled="disabled" @click="format">格式化</Button></div><div ref="mount" class="code-surface overflow-hidden rounded-lg border focus-within:ring-2 focus-within:ring-ring/50"/><div v-if="suggestions.length" class="completion flex flex-wrap gap-1"><Button v-for="field in suggestions" :key="field" variant="ghost" size="xs" :disabled="disabled" @click="insert(quote(field))">{{field}}</Button></div></section></template>
+<template><section class="query-code min-w-0 space-y-2" :class="{'sql-highlight':script}"><div v-if="!script&&!hideToolbar" class="flex flex-wrap items-center gap-2"><span class="text-xs text-muted-foreground">{{kind==='dbms'?'SQL':'Redis'}} · Ctrl / ⌘ + Enter</span><Button v-if="kind==='dbms'" class="ml-auto" variant="ghost" size="sm" :disabled="disabled" @click="format">格式化</Button></div><div ref="mount" class="code-surface overflow-hidden rounded-lg border focus-within:ring-2 focus-within:ring-ring/50"/><div v-if="suggestions.length" class="completion flex flex-wrap gap-1"><Button v-for="field in suggestions" :key="field" variant="ghost" size="xs" :disabled="disabled" @click="insert(quote(field))">{{field}}</Button></div></section></template>

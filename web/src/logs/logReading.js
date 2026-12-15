@@ -8,6 +8,15 @@ export function logTime(timestamp, full = false) {
   return (full ? date.toLocaleDateString('sv-SE') + ' ' : '') + timeFormat.format(date)
 }
 
+export function logSeverity(hits){
+ const totals={errors:0,warnings:0}
+ for(const hit of hits){
+  if(hit.level==='ERROR'||hit.level==='FATAL')totals.errors++
+  else if(hit.level==='WARN')totals.warnings++
+ }
+ return totals
+}
+
 export function logSummary(raw) {
   const firstLine = raw.split(/\r?\n/, 1)[0]
   if (firstLine.startsWith('{')) {

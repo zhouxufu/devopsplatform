@@ -1,7 +1,7 @@
 // Each colorway belongs to one complete design. Never combine arbitrary accents with surfaces.
 export const appearancePresets = [
- {id:'neutral-tight',label:'黑白灰 · 紧凑',description:'浅色侧栏 · 黑白灰 · 收紧层级与密度',colorways:[
-  {id:'neutral-tight',label:'黑白灰',swatches:['#fafafa','#ffffff','#18181b']},
+ {id:'neutral-tight',label:'黑白灰 · 紧凑',description:'中性底色 · 靛紫进度 · 彩色状态标签',colorways:[
+  {id:'neutral-tight',label:'黑白灰',swatches:['#fcfcfd','#5154c9','#191a20']},
  ]},
  {id:'signal',label:'深色侧栏 · 蓝',description:'深色侧栏 · 蓝色主操作 · 语义状态色',colorways:[
   {id:'signal-blue',label:'深色侧栏蓝',swatches:['#141b2d','#f4f6fb','#2a62f0']},

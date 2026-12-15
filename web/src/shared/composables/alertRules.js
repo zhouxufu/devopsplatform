@@ -43,3 +43,17 @@ export function useAlertRules(environment) {
   }
   return {rules,st,notifs,loading,error,load,saving,busyId,save,action}
 }
+
+export function useRuleFilter(rules,status){
+ const keyword=ref(''),scope=ref('')
+ const firing=computed(()=>rules.value.filter(rule=>rule.enabled&&status.value[rule.id]?.firing).length)
+ const visibleRules=computed(()=>{
+  const search=keyword.value.trim().toLowerCase()
+  return rules.value.filter(rule=>{
+   if(scope.value==='firing'&&!(rule.enabled&&status.value[rule.id]?.firing))return false
+   if(scope.value==='enabled'&&!rule.enabled||scope.value==='disabled'&&rule.enabled)return false
+   return !search||[rule.name,rule.service,rule.environment,rule.metric,rule.keyword].some(field=>String(field??'').toLowerCase().includes(search))
+  })
+ })
+ return {keyword,scope,visibleRules,firing}
+}

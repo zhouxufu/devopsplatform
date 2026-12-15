@@ -3,14 +3,14 @@ import {ref as paginationRef} from 'vue'
 const listPageSize=paginationRef(20)
 import ListPagination from '../../shared/components/ListPagination.vue'
 import {computed,ref,watch} from 'vue'
-import {PlusIcon,RefreshCwIcon} from '@lucide/vue'
+import {PlusIcon,RefreshCwIcon,SearchIcon,ServerIcon,PlugIcon} from '@lucide/vue'
 import DataTable from '../../shared/components/DataTable.vue'
 import OptionPicker from '../../shared/components/OptionPicker.vue'
 import {filterResourceInventory,resourceInventory} from '../resourceWorkspace.js'
 import {resourceCheckLabels,resourceConnectionStatus} from '../resourceExperience.js'
 import {resourceKindLabels} from '../resourceConnections.js'
 import {openWorkspace} from '../../research/api.js'
-import {Badge,Button,DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuTrigger,Empty,EmptyHeader,EmptyTitle,EmptyDescription,EmptyContent,Input,Spinner} from '../../shared/shadcn-ui.js'
+import {Badge,Button,DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuTrigger,Empty,EmptyHeader,EmptyTitle,EmptyDescription,EmptyContent,InputGroup,InputGroupAddon,InputGroupInput,Spinner} from '../../shared/shadcn-ui.js'
 const props=defineProps({request:{type:Function,required:true},connections:Array,hosts:Array,environments:Array,connectionKinds:Array,allowHosts:Boolean,hostOnly:Boolean,loading:Boolean,error:String,showAgents:Boolean,hostPending:Object,connectionPending:Object,hostTests:Object,connectionTests:Object,agentState:Function})
 const emit=defineEmits(['create','edit','fork','remove','test','refresh','agent-config','agent-check','agent-install','agent-deployment','audit'])
 const query=ref(''),kind=ref(''),page=ref(1)
@@ -27,6 +27,13 @@ watch(()=>filtered.value.length,n=>page.value=Math.min(page.value,Math.max(1,Mat
 const pending=row=>row.category==='hosts'?props.hostPending||{}:props.connectionPending||{}
 const testing=row=>(row.category==='hosts'?props.hostTests:props.connectionTests)?.[row.name]
 const busy=row=>props.loading||!!pending(row)[row.name]||testing(row)==='testing'
+function checkTone(row){
+ const test=testing(row)
+ if(test==='testing')return 'info'
+ const status=row.last_check?row.last_check.status:test
+ return ({passed:'ok',ok:'ok',failed:'danger',fail:'danger',stale:'warn',missing_config:'warn',pending_source:'warn'})[status]||'mute'
+}
+const agentTone=state=>({'st-ok':'ok','st-run':'info','st-fail':'danger'})[state?.cls]||'mute'
 const columns=computed(()=>props.hostOnly?[{id:'name',label:'主机',size:200,required:true,flex:true},{id:'endpoint',label:'地址',size:220,flex:true},{id:'environmentLabel',label:'环境',size:120},{id:'agent',label:'Agent 状态',size:160,enabled:props.showAgents},{id:'actions',label:'操作',size:420,required:true,pin:'right'}]:[{id:'name',label:'名称',size:200,required:true},{id:'typeLabel',label:'类型',size:180},{id:'endpoint',label:'地址 / 实例',size:280,flex:true},{id:'environmentLabel',label:'适用范围',size:140},{id:'status',label:'连接状态',size:120},{id:'actions',label:'操作',size:220,required:true,pin:'right'}])
 const usageName=ref(''),usage=ref(null),usageError=ref('')
 let usageRequest=0
@@ -61,7 +68,7 @@ function clear(){query.value='';kind.value=''}
    </template>
   </section>
   <div class="flex flex-wrap items-center gap-3">
-   <Input v-model="query" class="w-full sm:max-w-sm" :placeholder="hostOnly?'搜索主机名称、环境或地址':'搜索名称、类型或地址'" :aria-label="hostOnly?'搜索主机':'搜索服务连接'"/>
+   <InputGroup class="w-full sm:max-w-sm"><InputGroupAddon><SearchIcon/></InputGroupAddon><InputGroupInput v-model="query" type="search" :placeholder="hostOnly?'搜索主机名称、环境或地址':'搜索名称、类型或地址'" :aria-label="hostOnly?'搜索主机':'搜索服务连接'"/></InputGroup>
    <OptionPicker v-if="!hostOnly" v-model="kind" :options="[{value:'',label:'全部类型'},...kinds]" width="190px" aria-label="资源类型"/>
    <div class="ml-auto flex items-center gap-2">
     <Button variant="outline" size="icon" :aria-label="hostOnly?'刷新主机':'刷新服务连接'" :disabled="loading" @click="emit('refresh')"><Spinner v-if="loading"/><RefreshCwIcon v-else/></Button>
@@ -71,11 +78,11 @@ function clear(){query.value='';kind.value=''}
   <Empty v-if="error"><EmptyHeader><EmptyTitle>{{hostOnly?'主机读取失败':'服务连接读取失败'}}</EmptyTitle><EmptyDescription>{{error}}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" @click="emit('refresh')">重新读取</Button></EmptyContent></Empty>
   <template v-else>
    <DataTable :rows="rows" :columns="columns" :table-key="hostOnly?'resource-hosts-v2':'resource-connections-v2'" :loading="loading">
-    <template #cell-name="{record:r}"><strong>{{r.name}}</strong><div v-if="hostOnly" class="mt-1 text-sm text-muted-foreground">SSH · {{r.user||'默认用户'}}</div></template>
-    <template #cell-agent="{record:r}"><span>{{agentState?.(r)?.text||'未检测'}}</span></template>
+    <template #cell-name="{record:r}"><div class="flex items-center gap-2"><span class="status-icon" data-tone="info"><ServerIcon v-if="hostOnly" class="size-4"/><PlugIcon v-else class="size-4"/></span><div class="min-w-0"><strong>{{r.name}}</strong><div v-if="hostOnly" class="text-xs text-muted-foreground">SSH · {{r.user||'默认用户'}}</div></div></div></template>
+    <template #cell-agent="{record:r}"><Badge variant="secondary" :data-tone="agentTone(agentState?.(r))">{{agentState?.(r)?.text||'未检测'}}</Badge></template>
     <template #cell-endpoint="{record:r}"><span class="break-all">{{r.kind==='aliyun-sae'?[r.config?.region,r.config?.oss_bucket].filter(Boolean).join(' / '):r.endpoint||'—'}}</span></template>
     <template #cell-environmentLabel="{record:r}"><span>{{r.environmentLabel}}</span><div v-if="r.kind==='mysql'" class="text-sm text-muted-foreground">绑定应用时选库</div></template>
-    <template #cell-status="{record:r}"><div class="space-y-1"><p class="text-xs text-muted-foreground">{{r.config?.nacos_auth==='none'||r.config?.redis_auth==='none'?'无需凭据':r.secret_configured?'凭据已配置':'凭据未配置'}}</p><Badge :variant="r.last_check?.status==='failed'?'destructive':'secondary'">{{resourceConnectionStatus(r,testing(r))}}</Badge><p v-if="r.last_check?.checked_at" class="text-xs text-muted-foreground">{{new Date(r.last_check.checked_at*1000).toLocaleString('zh-CN')}}</p><p v-if="r.last_check?.affected_applications?.length" class="text-xs whitespace-normal text-muted-foreground">影响应用：{{r.last_check.affected_applications.join('、')}}</p><p v-if="r.last_check?.message" class="text-xs whitespace-normal text-muted-foreground">{{r.last_check.message}}</p></div></template>
+    <template #cell-status="{record:r}"><div class="space-y-1"><p class="text-xs text-muted-foreground">{{r.config?.nacos_auth==='none'||r.config?.redis_auth==='none'?'无需凭据':r.secret_configured?'凭据已配置':'凭据未配置'}}</p><Badge variant="secondary" :data-tone="checkTone(r)">{{resourceConnectionStatus(r,testing(r))}}</Badge><p v-if="r.last_check?.checked_at" class="text-xs text-muted-foreground">{{new Date(r.last_check.checked_at*1000).toLocaleString('zh-CN')}}</p><p v-if="r.last_check?.affected_applications?.length" class="text-xs whitespace-normal text-muted-foreground">影响应用：{{r.last_check.affected_applications.join('、')}}</p><p v-if="r.last_check?.message" class="text-xs whitespace-normal text-muted-foreground">{{r.last_check.message}}</p></div></template>
     <template #cell-actions="{record:r}"><div class="flex flex-wrap gap-1">
      <Button variant="ghost" size="sm" :disabled="busy(r)" @click="emit('edit',r)">{{hostOnly?'连接设置':'编辑'}}</Button>
      <Button variant="ghost" size="sm" :disabled="busy(r)" @click="emit('test',r)"><Spinner v-if="testing(r)==='testing'"/>{{hostOnly?'SSH 测试':'测试连接'}}</Button>

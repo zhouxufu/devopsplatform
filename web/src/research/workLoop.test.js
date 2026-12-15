@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {loopCanAdvance,loopScopeRows,loopCurrent,loopRelatedApplications,loopApplicationRows,loopDeliveryScope} from './workLoop.js'
+import {loopStageIndex,loopTone,loopStatusText,loopCanAdvance,loopScopeRows,loopCurrent,loopRelatedApplications,loopApplicationRows,loopDeliveryScope} from './workLoop.js'
 test('工作项范围保留每个原编号，跟进只可选择本人授权应用的就绪代码和制品',()=>{
  const code={id:71,kind:'code',status:'ready',owner:'alice',service:'bus'}
  const changes=[code,{...code,id:70,kind:'nacos'},{...code,id:72,status:'draft'},{...code,id:73,owner:'bob'},{...code,id:74,kind:'artifact',service:'job'},{...code,id:75,kind:'extension'}]
@@ -32,4 +32,14 @@ test('刷新候选和目录不扩大原授权、不丢失目录中已缺失的�
  const rows=loopApplicationRows([{service:'new-related',kind:'code',status:'ready'}],[{name:'bus',display_name:'总平台'},{name:'unrelated',display_name:'无关应用'}],grantApplications)
  assert.deepEqual(rows,[{name:'new-related',label:'new-related',related:true},{name:'bus',label:'总平台',related:false},{name:'removed-from-catalog',label:'removed-from-catalog',related:false}])
  assert.deepEqual(grantApplications,before)
+})
+
+test('跟进摘要与详情使用同一阶段，阻塞和未知阶段不显示为成功',()=>{
+ assert.equal(loopStageIndex('代码与制品准备'),loopStageIndex('preparation'))
+ assert.equal(loopStageIndex('交付与回归'),loopStageIndex('delivery'))
+ assert.equal(loopStageIndex('unknown'),-1)
+ assert.equal(loopTone('blocked'),'danger')
+ assert.equal(loopTone('completed'),'ok')
+ assert.equal(loopTone('unknown'),'mute')
+ assert.equal(loopStatusText({status:'blocked',stage:'delivery'}),'需要处理')
 })

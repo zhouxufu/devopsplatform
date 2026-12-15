@@ -35,6 +35,7 @@ export function chooseWorkspace(workspaces,plugin,hash,{menu=false,forceNew=fals
   const current=workspaceTarget(plugin,w.routeHash||w.hash);if(!current)continue
   if(!menu&&['logs','monitor','dbms','redis'].includes(plugin)&&context&&['service','environment'].some(key=>(w.context?.[key]||'')!==(context[key]||'')))continue
   if(menu){
+   if(plugin==='research'&&target.path==='/'&&current.path==='/'&&(route(hash).searchParams.get('view')||'todo')!==(route(w.routeHash||w.hash).searchParams.get('view')||'todo'))continue
    if(!current.detail&&!w.dirty&&!w.busy&&workspaceNavigation(w).id===workspaceNavigation({plugin:{name:plugin},hash}).id)return {workspace:w,navigate:false}
   }else if(current.key===target.key){
    const destination=route(hash),origin=route(w.routeHash||w.hash)

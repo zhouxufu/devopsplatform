@@ -54,13 +54,16 @@ watch([() => props.expanded, match], () => {
 </template>
 
 <style scoped>
-.event-row{display:flex;align-items:baseline;gap:.55rem;width:100%;min-width:0;padding:.3rem 1rem;text-align:left;cursor:pointer;font-family:var(--mono,monospace);font-size:.8125rem;line-height:1.55}
+.event-row{display:flex;align-items:baseline;gap:.8rem;width:100%;min-width:0;padding:.42rem 1rem;text-align:left;cursor:pointer;font-family:var(--mono,monospace);font-size:.8125rem;line-height:1.55}
 .event-row:hover,.event-row[aria-expanded=true]{background:var(--muted)}
 .event-row:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
 .event-time,.event-source{color:var(--muted-foreground);font-size:.75rem}
 .event-time,.event-level{flex:none;white-space:nowrap}
-.event-level{width:5ch;text-align:center;font-size:.6875rem;font-weight:600;border-radius:.25rem;background:var(--muted);color:var(--muted-foreground)}
-.event-level[data-level=ERROR],.event-level[data-level=FATAL]{color:var(--destructive)}
+.event-level{width:3.5rem;text-align:center;font-size:.6875rem;font-weight:600;border-radius:.375rem;padding:.125rem .25rem;background:var(--muted);color:var(--muted-foreground)}
+.event-level[data-level=ERROR],.event-level[data-level=FATAL]{color:var(--danger);background:var(--danger-soft)}
+.event-level[data-level=INFO]{background:var(--info-soft);color:var(--info)}
+.log-event+.log-event{border-top:1px solid color-mix(in srgb,var(--border) 52%,transparent)}
+@media(max-width:640px){.event-row{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:.25rem .625rem;padding:.5rem .75rem}.event-row .event-source{max-width:100%;grid-area:1/3}.event-message{grid-area:2/1/3/4;max-width:100%}.event-row>svg{display:none}}
 .event-level[data-level=WARN]{background:var(--warn-soft,var(--muted));color:var(--warn)}
 .event-message,.event-source{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .event-message{min-width:0;flex:1;color:var(--foreground)}

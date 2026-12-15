@@ -9,6 +9,22 @@ export function loopScopeRows(grant){return Object.entries(grant?.policies||{}).
 export function loopRelatedApplications(changes=[]){
  return [...new Set(changes.filter(c=>['code','artifact'].includes(c.kind)&&['draft','ready'].includes(c.status)&&typeof c.service==='string'&&c.service.trim()).map(c=>c.service))]
 }
+
+export function loopTone(state){
+ if(state==='completed')return 'ok'
+ if(state==='blocked')return 'danger'
+ if(['waiting_human','awaiting_acceptance','paused'].includes(state))return 'warn'
+ return ['developing','running'].includes(state)?'info':'mute'
+}
+export function loopStageIndex(stage){
+ const projected={代码与制品准备:'preparation',交付与回归:'delivery',来源回写:'writeback'}
+ return loopStages.findIndex(([key,label])=>key===(projected[stage]||stage)||label===stage)
+}
+export function loopStatusText(task){
+ const stage=loopStageIndex(task.stage)
+ if(task.status==='running'&&stage>=0)return loopStages[stage][1]
+ return loopStateLabels[task.status]||task.status||'状态未知'
+}
 export function loopDeliveryScope(changes,task){
  const restricted=task&&!task.grant.spec.draft_only
  return changes.map(change=>{

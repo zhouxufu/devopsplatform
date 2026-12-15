@@ -1,4 +1,5 @@
 /* Coordinated layout geometry; shared official components retain their interaction contracts. */
+:root[data-console-design] .console-home-lists [data-slot=button][data-variant=link]{color:var(--foreground)}
 :root[data-console-design] .console-home-body{max-width:1500px}
 :root[data-console-design] [data-slot="shell-header"]{height:3rem;background:var(--background);padding-inline:22px}
 :root[data-console-design] [data-slot="workspace-tabs"]{height:2.625rem;background:var(--background);padding-inline:16px}
@@ -6,14 +7,14 @@
 :root[data-console-design] [data-slot="workspace-tabs"]>[data-slot=tabs]{height:calc(100% - 2px)}
 :root[data-console-design] [data-slot="workspace-tabs"] :is([data-slot=tabs-list],[data-workspace-tab],[role=tab]){height:100%;min-height:0}
 :root[data-console-design] [data-slot="personal-home"] [data-slot=page-header] h1{font-size:1.5rem;line-height:1.3;letter-spacing:-.7px}
-:root[data-console-design] [data-slot="personal-home"] [data-slot=card-title]{font-weight:600;font-size:.875rem}
+:root[data-console-design] [data-slot="personal-home"] [data-slot=card-title]{font-weight:600;font-size:1rem}
 :root[data-console-design] [data-slot="personal-home"] aside{border:0;padding:0}
-:root[data-console-design] [data-slot=sidebar-menu-button]{height:2.25rem;gap:12px}
+:root[data-console-design] [data-slot=sidebar-menu-button]{gap:10px}
 :root[data-console-design] .services-page [data-slot=page-header]{margin-bottom:20px}
 :root[data-console-design] .services-page [data-slot=page-header] h2{font-size:1.5rem;letter-spacing:-.7px}
 :root[data-console-design] .services-page .filter-panel{margin-bottom:0}
 :root[data-console-design] .services-page .application-table-scroll{min-width:0}
-:root[data-console-design] .services-page .data-table>div:first-child{padding:10px 12px;border-bottom:1px solid var(--border)}
+:root[data-console-design] .services-page .data-table>div:first-child:not([data-slot=table-container]){padding:10px 12px;border-bottom:1px solid var(--border)}
 :root[data-console-design] .services-page .data-table{gap:0}
 :root[data-console-design] .services-page .data-table table{margin:0}
 :root[data-console-design] .services-page .tag-filters{border-top:1px solid var(--border);padding-top:12px;margin-top:12px}
@@ -22,7 +23,6 @@
 :root[data-console-design] [data-slot=sidebar-header]{min-height:64px;justify-content:center;padding:16px}
 :root[data-console-design] [data-slot=sidebar-footer]{padding:12px}
 
-:root[data-console-design] {--console-sidebar-width:14rem}
 :root[data-console-density] {--console-table-cell-y:.75rem}
 :root[data-console-density="compact"] {--console-table-cell-y:.4rem}
 :root[data-console-design] [data-slot="page-surface"] {background:var(--console-canvas)}
@@ -32,8 +32,6 @@
 :root[data-console-design] [data-slot="shell-header"],:root[data-console-design] [data-slot="workspace-tabs"] {background:var(--background)}
 /* Keep the icon rail centered after collapsing a padded/floating navigation. */
 :root[data-console-design] [data-slot=sidebar][data-collapsible=icon] :is([data-slot=sidebar-header],[data-slot=sidebar-footer]){padding:.5rem}
-@media(min-width:1200px){
-}
 @media(max-width:1100px){
  :root[data-console-design] .console-home-lists{grid-template-columns:1fr}
  :root[data-console-design] [data-home-list=delivery]{grid-column:auto}
@@ -55,77 +53,35 @@
  :root[data-console-design] .console-home-lists [data-slot=card-content],:root[data-console-design] .console-home-lists [data-slot=card-header]{padding-inline:14px}
 }
 
-/* Shared geometry for the two redesigned themes: tighter hierarchy, one navigation rail,
-   semantic status chips and a readable table header. Both keep the official components. */
-:root[data-console-design="signal"],:root[data-console-design="neutral-tight"] {--console-sidebar-width:13.5rem}
-/* Navigation rail: grouped sections, a marked current page and consistent icon rhythm. */
-:root[data-console-design="signal"] [data-slot=sidebar-inner],
-:root[data-console-design="neutral-tight"] [data-slot=sidebar-inner]{border-right:1px solid var(--sidebar-border);background:var(--sidebar)}
-:root[data-console-design="signal"] [data-sidebar=header],
-:root[data-console-design="neutral-tight"] [data-sidebar=header]{height:3.5rem;min-height:3.5rem;padding:0 .75rem;border-bottom:1px solid var(--sidebar-border)}
-:root[data-console-design="signal"] [data-sidebar=header] [data-sidebar=menu-button],
-:root[data-console-design="neutral-tight"] [data-sidebar=header] [data-sidebar=menu-button]{height:2.75rem;padding-inline:.5rem}
-:root[data-console-design="signal"] [data-sidebar=header] [data-sidebar=menu-button] span,
-:root[data-console-design="neutral-tight"] [data-sidebar=header] [data-sidebar=menu-button] span{color:var(--sidebar-accent-foreground);font-size:.875rem;font-weight:600;letter-spacing:-.1px}
-:root[data-console-design="signal"] [data-sidebar=group-label],
-:root[data-console-design="neutral-tight"] [data-sidebar=group-label]{height:auto;padding:1rem .75rem .375rem;color:var(--sidebar-foreground);opacity:.62;font-size:.6875rem;font-weight:600;letter-spacing:.06em}
-:root[data-console-design="signal"] [data-sidebar=menu-button],
-:root[data-console-design="neutral-tight"] [data-sidebar=menu-button]{height:2.25rem;gap:.625rem;padding-inline:.625rem;border-radius:calc(var(--radius) - 2px);color:var(--sidebar-foreground);font-size:.8125rem}
-:root[data-console-design="signal"] [data-sidebar=menu-button] svg,
-:root[data-console-design="neutral-tight"] [data-sidebar=menu-button] svg{width:1rem;height:1rem;flex:0 0 1rem;opacity:.85}
-/* The current page keeps a filled surface plus an inner marker, so it reads at a glance. */
-:root[data-console-design="signal"] [data-sidebar=menu-button][data-active=true]::before,
-:root[data-console-design="neutral-tight"] [data-sidebar=menu-button][data-active=true]::before{content:"";position:absolute;left:.25rem;top:50%;width:.1875rem;height:1rem;margin-top:-.5rem;border-radius:999px;background:var(--primary)}
-:root[data-console-design="neutral-tight"] [data-sidebar=menu-button][data-active=true]::before{background:var(--foreground)}
-:root[data-console-design="signal"] [data-sidebar=menu-button],
-:root[data-console-design="neutral-tight"] [data-sidebar=menu-button]{position:relative}
-:root[data-console-design="signal"] [data-sidebar=menu-button][data-active=true]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground);font-weight:600}
-:root[data-console-design="neutral-tight"] [data-sidebar=menu-button][data-active=true]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground);font-weight:600}
-:root[data-console-design="signal"] [data-sidebar=menu-button][data-active=true] svg,
-:root[data-console-design="neutral-tight"] [data-sidebar=menu-button][data-active=true] svg{opacity:1}
-:root[data-console-design="signal"] [data-sidebar=menu-sub-button],
-:root[data-console-design="neutral-tight"] [data-sidebar=menu-sub-button]{height:2rem;font-size:.8125rem;padding-inline:.625rem}
-:root[data-console-design="signal"] [data-sidebar=footer],
-:root[data-console-design="neutral-tight"] [data-sidebar=footer]{padding:.5rem .75rem;border-top:1px solid var(--sidebar-border)}
-:root[data-console-design="signal"] [data-sidebar=menu],
-:root[data-console-design="neutral-tight"] [data-sidebar=menu]{gap:.125rem}
-:root[data-console-design="signal"] [data-slot="shell-header"],:root[data-console-design="signal"] [data-slot="workspace-tabs"],
-:root[data-console-design="neutral-tight"] [data-slot="shell-header"],:root[data-console-design="neutral-tight"] [data-slot="workspace-tabs"]{background:var(--background);border-color:var(--border)}
-:root[data-console-design="signal"] [data-slot="shell-header"],:root[data-console-design="neutral-tight"] [data-slot="shell-header"]{height:3rem;padding-inline:1.25rem}
-:root[data-console-design="signal"] [data-slot="workspace-tabs"],:root[data-console-design="neutral-tight"] [data-slot="workspace-tabs"]{height:2.5rem;padding-inline:1rem}
-:root[data-console-design="signal"] [data-slot="workspace-tabs"] [aria-selected=true],
-:root[data-console-design="neutral-tight"] [data-slot="workspace-tabs"] [aria-selected=true]{color:var(--primary);font-weight:600}
-:root[data-console-design="signal"] [data-slot="page-surface"],
-:root[data-console-design="neutral-tight"] [data-slot="page-surface"]{background:var(--console-canvas)}
-:root[data-console-design="signal"] [data-slot="personal-home"],
-:root[data-console-design="neutral-tight"] [data-slot="personal-home"]{background:var(--console-canvas);padding:1.25rem 1.5rem}
-:root[data-console-design="signal"] [data-slot="personal-home"] [data-slot=page-header] h1,
-:root[data-console-design="neutral-tight"] [data-slot="personal-home"] [data-slot=page-header] h1{font-size:1.375rem;letter-spacing:-.4px}
-:root[data-console-design="signal"] [data-slot=card],
-:root[data-console-design="neutral-tight"] [data-slot=card]{background:var(--card);border:1px solid var(--border);box-shadow:0 1px 2px color-mix(in srgb,var(--foreground) 5%,transparent)}
-/* Queue cards follow their records instead of a fixed viewport height, so a short queue leaves no dead space. */
-:root[data-console-design="signal"] [data-slot="personal-home"] .home-queue-card,
-:root[data-console-design="neutral-tight"] [data-slot="personal-home"] .home-queue-card{min-height:13rem}
-:root[data-console-design="signal"] [data-slot="personal-home"] .home-queue-list article,
-:root[data-console-design="neutral-tight"] [data-slot="personal-home"] .home-queue-list article{padding-block:.625rem}
-:root[data-console-design="signal"] [data-slot="personal-home"] .console-home-lists,
-:root[data-console-design="neutral-tight"] [data-slot="personal-home"] .console-home-lists{gap:1rem}
-/* Table headers carry a tinted surface so the record area starts below a visible boundary. */
-:root[data-console-design="signal"] [data-slot=table-header] th,
-:root[data-console-design="neutral-tight"] [data-slot=table-header] th{background:var(--muted);color:var(--muted-foreground);font-weight:600}
-:root[data-console-design="signal"] [data-slot=table-row]:hover td,
-:root[data-console-design="neutral-tight"] [data-slot=table-row]:hover td{background:color-mix(in srgb,var(--muted) 60%,transparent)}
-:root[data-console-design="signal"] .data-table,
-:root[data-console-design="neutral-tight"] .data-table{border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
-/* Semantic status chips read the same tokens as charts and state text. */
-:root[data-console-design="signal"] .st-ok,:root[data-console-design="neutral-tight"] .st-ok{color:var(--ok)}
-:root[data-console-design="signal"] .st-run,:root[data-console-design="neutral-tight"] .st-run{color:var(--warn)}
-:root[data-console-design="signal"] .st-fail,:root[data-console-design="neutral-tight"] .st-fail{color:var(--destructive)}
+:root[data-console-design]{--console-sidebar-width:13rem}
+:root[data-console-design] [data-slot=shell-header-merged]{background:var(--background);min-width:0}
+:root[data-console-design] .account-initial{display:grid;place-items:center;flex:none;width:1.75rem;height:1.75rem;border-radius:50%;color:var(--info);background:var(--info-soft);font-size:.8125rem}
+:root[data-console-design] [data-sidebar=header]{height:3.5rem;min-height:3.5rem;padding:0 .75rem}
+:root[data-console-design] [data-sidebar=header] [data-sidebar=menu-button]{height:2.75rem;padding-inline:.5rem}
+:root[data-console-design] [data-sidebar=header] [data-sidebar=menu-button] span{color:var(--sidebar-accent-foreground);font-size:1rem;font-weight:600;letter-spacing:-.02em}
+:root[data-console-design] [data-sidebar=header] [data-sidebar=menu-button] svg{width:1.25rem;height:1.25rem}
+:root[data-console-design] [data-sidebar=content]{gap:.625rem;padding-block:.375rem}
+:root[data-console-design] [data-sidebar=group-label]{height:auto;padding:.875rem .625rem .5rem;color:var(--sidebar-foreground);font-size:.75rem;font-weight:500}
+:root[data-console-design] [data-sidebar=menu-button]{height:2.375rem;gap:.625rem;padding-inline:.625rem;border-radius:calc(var(--radius) - 2px);color:var(--sidebar-foreground);font-size:.875rem}
+:root[data-console-design] [data-sidebar=menu-button] svg{width:1rem;height:1rem;flex-shrink:0}
+:root[data-console-design] [data-sidebar=menu-button] svg.ml-auto{width:.875rem}
+:root[data-console-design] [data-sidebar=menu-button]:is([data-active=true],:hover){background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+:root[data-console-design] :is([data-sidebar=menu-button],[data-sidebar=menu-sub-button])[data-active=true]{font-weight:600}
+:root[data-console-design] [data-sidebar=menu-sub-button]{height:2rem;font-size:.8125rem;padding-inline:.625rem}
+:root[data-console-design] [data-sidebar=footer]{padding:.625rem .75rem;border-top:1px solid var(--sidebar-border)}
+:root[data-console-design] [data-sidebar=menu]{gap:.125rem}
+:root[data-console-design] [data-slot=sidebar]:not([data-collapsible=icon]) [data-sidebar=group]{padding-inline:.75rem}
+:root[data-console-design] [data-slot=sidebar][data-collapsible=icon] [data-sidebar=menu-button]{justify-content:center}
+:root[data-console-design] [data-slot=sidebar][data-collapsible=icon] [data-sidebar=menu-button] :is(span,.ml-auto){display:none}
+:root[data-console-design] [data-slot=personal-home]{background:var(--console-canvas);padding:1.375rem 1.75rem}
+:root[data-console-design] [data-slot=card]{background:var(--card);border:1px solid var(--border);border-radius:calc(var(--radius) + 2px);box-shadow:none}
+:root[data-console-design] [data-slot=table-header] th{background:var(--muted);color:var(--muted-foreground);font-size:.8125rem;font-weight:600}
+:root[data-console-design] [data-slot=table-row]:hover td{background:color-mix(in srgb,var(--muted) 70%,var(--card))}
+:root[data-console-design] .data-table{border:1px solid var(--border);overflow:hidden}
+:root[data-console-design] .st-ok{color:var(--ok)}
+:root[data-console-design] .st-run{color:var(--info)}
+:root[data-console-design] .st-fail{color:var(--danger)}
 @media(max-width:767px){
- :root[data-console-design="signal"] [data-slot="personal-home"],
- :root[data-console-design="neutral-tight"] [data-slot="personal-home"]{padding:1rem}
- :root[data-console-design="signal"] [data-slot="shell-header"],
- :root[data-console-design="neutral-tight"] [data-slot="shell-header"]{padding-inline:.75rem}
- :root[data-console-design="signal"] [data-slot="workspace-tabs"],
- :root[data-console-design="neutral-tight"] [data-slot="workspace-tabs"]{padding-inline:.5rem}
+ :root[data-console-design] [data-slot=personal-home]{padding:1rem}
+ :root[data-console-design] [data-slot=shell-header-merged]{padding-inline:.5rem;gap:.25rem}
 }

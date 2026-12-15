@@ -54,7 +54,17 @@ const menuRoute=useMenuRoute(),menuRouter=useMenuRouter()
 
 import {SidebarMenu,SidebarMenuButton,SidebarMenuItem} from '../shared/shadcn-ui.js'
 </script>
-<template><div :class="{ embedded }" class="layout"><WorkspaceSidebar v-slot="{collapsed}"><span class="logo"><UiIcon name="logs"/></span><SidebarMenu class="platform-navigation"><SidebarMenuItem v-for="n in [['/search','search','搜索'],['/live','live','实时日志'],['/subs','bell',externalLogSource?'本地订阅':'订阅'],['/status','status',externalLogSource?'本地采集':'状态']]" :aria-label="n[2]"><SidebarMenuButton class="h-10 text-sm" :is-active="([menuRoute.path]).includes(n[0])" @click="(key=>menuRouter.push(key))(n[0])"><UiIcon :name="n[1]"/><span><span>{{n[2]}}</span></span></SidebarMenuButton></SidebarMenuItem></SidebarMenu><PlatformNav @open="platformPanel=$event"/></WorkspaceSidebar><main :class="{'log-query-host':menuRoute.path==='/search'||menuRoute.path==='/'}"><PageSurface :fill="['/','/search','/live'].includes(menuRoute.path)" :flush="['/','/search','/live'].includes(menuRoute.path)"><RouterView/></PageSurface></main><PlatformPanel :view="platformPanel" plugin="logs" @switch="platformPanel=$event" @close="platformPanel=''"/></div></template>
+<template><div :class="{ embedded }" class="layout"><WorkspaceSidebar v-slot="{collapsed}"><span class="logo"><UiIcon name="logs"/></span><SidebarMenu class="platform-navigation"><SidebarMenuItem v-for="n in [['/search','search','搜索'],['/live','live','实时日志'],['/subs','bell',externalLogSource?'本地订阅':'订阅'],['/status','status',externalLogSource?'本地采集':'状态']]" :aria-label="n[2]"><SidebarMenuButton class="h-10 text-sm" :is-active="([menuRoute.path]).includes(n[0])" @click="(key=>menuRouter.push(key))(n[0])"><UiIcon :name="n[1]"/><span><span>{{n[2]}}</span></span></SidebarMenuButton></SidebarMenuItem></SidebarMenu><PlatformNav @open="platformPanel=$event"/></WorkspaceSidebar><main :class="{'log-query-host':menuRoute.path==='/search'||menuRoute.path==='/'}"><PageSurface class="logs-surface" :fill="['/','/search','/live'].includes(menuRoute.path)" :flush="['/','/search','/live'].includes(menuRoute.path)"><RouterView/></PageSurface></main><PlatformPanel :view="platformPanel" plugin="logs" @switch="platformPanel=$event" @close="platformPanel=''"/></div></template>
 
 
 <style scoped>main{flex:1;min-width:0;min-height:0;overflow:auto}.logo{display:flex;align-items:center;gap:.5rem;padding:.75rem;font-weight:600}.standalone-context{display:flex;flex-wrap:wrap;align-items:end;gap:1rem;margin-bottom:1.5rem}</style>
+
+<style>
+.logs-surface .log-workspace{padding:1.25rem 1.5rem 1rem}
+.logs-surface .log-workspace .log-page-heading{padding:0}
+.logs-surface .log-workspace :is(.log-query-toolbar,.live-toolbar){padding:.875rem 1rem;gap:.625rem;border:1px solid var(--border);border-radius:var(--radius) var(--radius) 0 0;background:var(--card)}
+.logs-surface .log-workspace .stream{min-height:10rem;background:var(--card);border-inline:1px solid var(--border);overscroll-behavior:contain}
+.logs-surface .log-workspace :is(footer,.statusbar){padding:.5rem 1rem;border:1px solid var(--border);border-radius:0 0 var(--radius) var(--radius);background:var(--card)}
+.logs-surface .log-workspace .source-scope{background:var(--warn-soft);color:var(--warn)}
+@media(max-width:767px){.logs-surface .log-workspace{padding:1rem .75rem;overflow:auto}.logs-surface .log-workspace .log-page-heading [data-slot=page-header]{margin-bottom:.75rem}.logs-surface .log-workspace :is(.log-query-toolbar,.live-toolbar){padding:.75rem;gap:.5rem}.logs-surface .log-workspace .live-toolbar>[data-slot=button][role=combobox]{flex:1 1 8rem}}
+</style>

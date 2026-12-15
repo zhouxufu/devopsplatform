@@ -1,4 +1,6 @@
 <script setup>
+import {loopTone} from '../workLoop.js'
+import {statusTone} from '../../deploy/statusTone.js'
 import ReasonDisclosure from '@/shared/ReasonDisclosure.vue'
 import {ref as paginationRef} from 'vue'
 const listPageSize=paginationRef(20)
@@ -243,7 +245,7 @@ import {confirmAction} from "../../shared/shadcnFeedback.js"
       <p v-if="record.run_id||record.work_item_id||record.owner" class="text-xs text-muted-foreground break-words"><template v-if="record.run_id||record.work_item_id">{{record.run_id?(record.source_kind==='release'?'发布单':'执行单'):'工作项'}} {{record.source_kind==='release'?releaseOrderLabel({id:record.run_id,number:record.run_number}):'#'+(record.run_id||record.work_item_id)}}</template><template v-if="record.owner">{{record.run_id||record.work_item_id?' · ':''}}{{record.owner}}</template></p>
      </div>
     </template>
-    <template #cell-c1="{record}"><div class="min-w-0 space-y-1.5"><p class="whitespace-normal break-words">{{record.stage||labels[record.kind]||record.kind}}</p><div class="flex flex-wrap items-center gap-1.5"><Badge :variant="record.status==='failed'?'destructive':'secondary'">{{state(record)}}</Badge><span v-if="record.progress" class="text-xs text-muted-foreground">{{record.progress}}</span></div></div></template>
+    <template #cell-c1="{record}"><div class="min-w-0 space-y-1.5"><p class="whitespace-normal break-words">{{record.stage||labels[record.kind]||record.kind}}</p><div class="flex flex-wrap items-center gap-1.5"><Badge variant="secondary" :data-tone="record.work_loop_id?loopTone(record.status):statusTone(record.status)">{{state(record)}}</Badge><span v-if="record.progress" class="text-xs text-muted-foreground">{{record.progress}}</span></div></div></template>
     <template #cell-c2="{record}"><div class="min-w-0 space-y-1"><p class="whitespace-normal break-words">{{record.version||'独立交付'}}</p><p class="whitespace-normal break-words text-xs text-muted-foreground">{{record.environment||'—'}} · {{record.services?.join('、')||record.service||'—'}}</p></div></template>
     <template #cell-c3="{record}"><p class="whitespace-normal break-words">{{record.assignees?.join('、')||'—'}}</p></template>
     <template #cell-c4="{record}"><div class="min-w-0 space-y-1"><p class="whitespace-normal break-words leading-6">{{record.next_action||'核对当前任务并处理'}}</p><p v-if="record.attention_state==='archived'&&mandatoryTask(record)" class="text-xs text-muted-foreground">个人追踪已归档，任务仍待处理</p><p v-if="record.attention_reason" class="text-xs text-muted-foreground whitespace-normal break-words">个人处理原因：{{record.attention_reason}}</p><p v-if="record.blocked_reason" class="whitespace-normal break-words text-xs text-destructive">{{record.blocked_reason}}</p></div></template>
