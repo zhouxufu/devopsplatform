@@ -1745,11 +1745,12 @@ func registerDeliveryRoutes(mux *http.ServeMux, st *Store, manager *ReleaseManag
 				}
 				reply(w, struct {
 					*DeliveryPlan
-					InitialDispatch *[]string          `json:"initial_dispatch,omitempty"`
-					Review          *publicationReview `json:"publication_review,omitempty"`
-					ExecutionDigest string             `json:"execution_digest"`
-					SQLReview       []sqlReviewHint    `json:"sql_review,omitempty"`
-				}{p, dispatch, reviewPublication(p, []any{deliveryRequestDigest(req), secrets}), deliveryPreflightHash(req, p, secrets), st.pendingSQLReview(r, req, p.Scope)}, nil)
+					InitialDispatch   *[]string          `json:"initial_dispatch,omitempty"`
+					Review            *publicationReview `json:"publication_review,omitempty"`
+					ExecutionDigest   string             `json:"execution_digest"`
+					DevelopmentReview *developmentReview `json:"development_review,omitempty"`
+					SQLReview         []sqlReviewHint    `json:"sql_review,omitempty"`
+				}{p, dispatch, reviewPublication(p, []any{deliveryRequestDigest(req), secrets}), deliveryPreflightHash(req, p, secrets), st.planDevelopmentReview(r.Context(), deliveryActor(r), p), st.pendingSQLReview(r, req, p.Scope)}, nil)
 				return
 			}
 		}

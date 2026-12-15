@@ -5,7 +5,7 @@ import ChangeEventList from '../../workbench/ChangeEventList.vue'
 import {openWorkspace} from '../../research/api.js'
 import {changeKinds} from '../../research/workChangeOverview.js'
 
-const props=defineProps({hints:Array,changes:Array,checklist:Array,editable:Boolean,busy:Boolean})
+const props=defineProps({developmentReview:Object,hints:Array,changes:Array,checklist:Array,editable:Boolean,busy:Boolean})
 const emit=defineEmits(['include','writing'])
 const api=inject('api')
 const active=ref(0), adjusted=ref({}), writing=ref(false)
@@ -30,8 +30,14 @@ function reviewed(id,state){
 </script>
 
 <template>
-  <div v-if="summary||rows.length" class="min-w-0 space-y-2 text-sm" aria-label="发布范围核对">
+  <div v-if="summary||rows.length||developmentReview" class="min-w-0 space-y-2 text-sm" aria-label="发布范围核对">
     <p v-if="summary" class="text-muted-foreground">{{summary}}</p>
+    <p v-if="developmentReview" role="status" class="flex flex-wrap items-center gap-x-2">
+      <strong v-if="developmentReview.unavailable">未能读取本人开发会话，请核对变更清单</strong>
+      <strong v-else class="text-amber-800 dark:text-amber-300">相关开发会话有 {{developmentReview.missing||0}} 项待补录、{{developmentReview.review||0}} 项待核对</strong>
+      <span class="text-muted-foreground">仅供核对，发布范围未改变。</span>
+      <Button size="sm" variant="link" @click="openWorkspace('deploy','#/changes?tab=changes&view=sessions')">查看开发会话</Button>
+    </p>
     <section v-for="h in rows" :key="h.work_item_id" class="space-y-1">
       <p v-if="h.unavailable" role="status">未能核对全部工作项的 SQL 调试记录，请刷新预览或到变更总览核对。</p>
       <template v-else>

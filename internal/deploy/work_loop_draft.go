@@ -76,6 +76,9 @@ func draftSaveDigest(content *WorkDeliverySave) string {
 
 func (s *Store) saveTrackedDrafts(t *WorkLoop, revision int64, content *WorkDeliverySave) error {
 	digest := draftSaveDigest(content)
+	if content.session != nil {
+		digest = digestJSON([]any{digest, content.session})
+	}
 	if receipt := t.DraftReceipt; receipt != nil && receipt.Revision == revision && receipt.Digest == digest {
 		return nil
 	}
@@ -125,14 +128,14 @@ func checkTrackedDraftEdit(tx *deployTx, old Change, next *Change, workItem int6
 		return err
 	}
 	if linked != 0 {
-		return fmt.Errorf("草稿已共享、执行或纳入版本，请单独核对")
+		return draftConflict("草稿已共享、执行或纳入版本，请单独核对")
 	}
 	blocks, err := maintenanceActiveRuns(tx, old.ID)
 	if err != nil {
 		return err
 	}
 	if len(blocks) > 0 {
-		return fmt.Errorf("变更已冻结在执行单 #%d", blocks[0].RunID)
+		return draftConflict(fmt.Sprintf("变更已冻结在执行单 #%d", blocks[0].RunID))
 	}
 	return nil
 }

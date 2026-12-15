@@ -216,6 +216,7 @@ func workDeliveryIncludes(run *DeliveryRun, id int64) bool {
 	return run.Plan.Version != nil && (has(run.Plan.Version.WorkItems) || changes(run.Plan.Version.Changes))
 }
 func registerWorkDeliveryRecordRoutes(mux *http.ServeMux, s *Store) {
+	mux.HandleFunc("GET /api/research/work-items/{id}/delivery-matrix", s.serveWorkEnvironmentMatrix)
 	mux.HandleFunc("GET /api/research/work-items/{id}/changes/{change}/environments", s.serveWorkChangeEnvironments)
 	mux.HandleFunc("GET /api/research/work-items/{id}/delivery-records/{run}", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)

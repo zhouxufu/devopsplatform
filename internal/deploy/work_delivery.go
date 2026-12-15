@@ -84,6 +84,7 @@ type WorkDelivery struct {
 	Changes       []Change         `json:"changes"`
 }
 type WorkDeliverySave struct {
+	session             *developmentNote
 	ReadyDigests        map[int64]string `json:"ready_change_digests,omitempty"`
 	tracking            *WorkLoop
 	loopReceiptKey      string // server-only; committed with the same transaction
@@ -166,7 +167,7 @@ func (s *Store) WorkDelivery(id int64) (*WorkDelivery, error) {
 // implementation or a frozen version reference. All validation and writes are
 // one metadata transaction; no external build/configuration/SQL is executed.
 func (s *Store) SaveWorkDelivery(id int64, req *WorkDeliverySave, actor string, admin bool) error {
-	if len(req.Changes) == 0 || len(req.Changes) > 100 {
+	if len(req.Changes) == 0 && (req.session == nil || id != 0) || len(req.Changes) > 100 {
 		return fmt.Errorf("一次保存 1–100 项交付内容")
 	}
 	if len(req.AlsoWorkItemIDs) > 100 {
@@ -263,6 +264,17 @@ func (s *Store) SaveWorkDelivery(id int64, req *WorkDeliverySave, actor string, 
 			return err
 		}
 	}
+	var sessionEdits []int64
+	if req.session != nil && id == 0 {
+		for _, c := range req.Changes {
+			if c.ID != 0 {
+				sessionEdits = append(sessionEdits, c.ID)
+			}
+		}
+		if err := lockSessionDrafts(tx, actor, sessionEdits); err != nil {
+			return err
+		}
+	}
 	current, err := loadWorkDelivery(tx, id)
 	if err != nil {
 		return err
@@ -270,6 +282,19 @@ func (s *Store) SaveWorkDelivery(id int64, req *WorkDeliverySave, actor string, 
 	existing := map[int64]Change{}
 	for _, c := range current.Changes {
 		existing[c.ID] = c
+	}
+	var session *developmentSession
+	if note := req.session; note != nil {
+		session, err = loadDevelopmentSession(tx, actor, note.Ref, note.Revision)
+		if err != nil {
+			return err
+		}
+		if id == 0 {
+			existing, err = session.pendingDrafts(tx, actor, sessionEdits)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	if len(req.ReadyDigests) > 0 {
 		if id <= 0 || !req.MarkReady || len(req.AlsoWorkItemIDs) != 0 || len(req.ReadyDigests) != len(req.Changes) {
@@ -315,7 +340,7 @@ func (s *Store) SaveWorkDelivery(id int64, req *WorkDeliverySave, actor string, 
 				return fmt.Errorf("第 %d 项：变更不属于当前需求或重复提交", i+1)
 			}
 			submitted[c.ID] = true
-			if req.tracking != nil {
+			if req.tracking != nil || req.session != nil {
 				if err := checkTrackedDraftEdit(tx, old, c, id); err != nil {
 					return err
 				}
@@ -423,6 +448,11 @@ func (s *Store) SaveWorkDelivery(id int64, req *WorkDeliverySave, actor string, 
 			if _, err = tx.Exec(`INSERT INTO research_activity(work_item_id,actor,kind,content,created_at) VALUES(?,?,?,?,?)`, wid, actor, kind, string(raw), now); err != nil {
 				return err
 			}
+		}
+	}
+	if session != nil {
+		if err := session.record(tx, actor, *req.session, req.Changes); err != nil {
+			return err
 		}
 	}
 	if req.tracking != nil {

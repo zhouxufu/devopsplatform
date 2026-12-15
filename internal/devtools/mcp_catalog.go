@@ -41,7 +41,7 @@ func toolGroup(t Tool) string {
 		return "资源"
 	case isDebugSQLTool(t.Name), strings.Contains(t.Name, "change_tracking"):
 		return "变更与SQL"
-	case strings.Contains(t.Name, "work_loop"), t.Name == "follow_work_item":
+	case strings.Contains(t.Name, "work_loop"), t.Name == "follow_work_item", t.Name == "list_development_sessions", t.Name == "attach_development_changes":
 		return "研发跟进"
 	}
 	scope, _, _ := strings.Cut(t.Scope, ":")

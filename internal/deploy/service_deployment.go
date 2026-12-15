@@ -381,13 +381,24 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 			return
 		}
 		var hints []sqlReviewHint
+		var review *developmentReview
 		if g.Change != nil {
 			hints = s.pendingSQLReview(r, g.Change.Request, nil)
+			var ids []int64
+			if g.Change.Batch != nil {
+				for _, c := range g.Change.Batch.Changes {
+					ids = append(ids, c.ID)
+				}
+			} else if g.Spec.ChangeID > 0 {
+				ids = []int64{g.Spec.ChangeID}
+			}
+			review = s.developmentReview(r.Context(), deliveryActor(r), ids)
 		}
 		deliveryJSON(w, struct {
 			*ServiceDeploymentGrant
-			SQLReview []sqlReviewHint `json:"sql_review,omitempty"`
-		}{g, hints})
+			DevelopmentReview *developmentReview `json:"development_review,omitempty"`
+			SQLReview         []sqlReviewHint    `json:"sql_review,omitempty"`
+		}{g, review, hints})
 	})
 	mux.HandleFunc("POST /api/service-deployments", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

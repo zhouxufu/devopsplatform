@@ -93,6 +93,7 @@ func TestMCPCompactManifestAndDiscovery(t *testing.T) {
 		t.Fatal("unexpected summary", search)
 	}
 	for name, route := range map[string]string{"get_task_context": "direct", "execute_api_test": runTool, "get_api_test_case": queryTool, "execute_debug_sql": runTool,
+		"list_development_sessions": queryTool, "attach_development_changes": runTool,
 		"report_api_document": "direct", "patch_api_document": "direct", "get_work_item_image": queryTool, "get_build_log": queryTool, "list_changes": queryTool} {
 		item := call(findTools, map[string]any{"name": name})
 		if item["via"] != route || item["inputSchema"] == nil {

@@ -138,6 +138,10 @@ func loadChangePayload(q interface{ QueryRow(string, ...any) *sql.Row }, v *Chan
 	if err != nil {
 		return err
 	}
+	return decodeChangePayload(doc, v)
+}
+
+func decodeChangePayload(doc string, v *Change) error {
 	var payload struct {
 		Prerequisites []ChangePrerequisite `json:"prerequisites,omitempty"`
 		SQL           *SQLChange           `json:"sql"`

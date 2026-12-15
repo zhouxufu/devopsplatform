@@ -18,7 +18,7 @@ async function load(){
  finally{if(generation===token)loading.value=false}
 }
 function toggle(){opened.value=!opened.value;if(opened.value)load()}
-const labels={covered:'成功单覆盖当前内容',steps_succeeded:'本项节点已完成',partial_steps:'部分节点已完成',step_failed:'本项节点失败',step_uncertain:'本项结果待核对',blocked:'本项受阻',snapshot_only:'仅有范围快照',changed:'内容或就绪状态已变化',no_receipt:'暂无可见回执',not_applicable:'此环境无需执行',skipped:'已跳过'}
+const labels={manual_evidence:'含人工确认，查看处置依据',covered:'成功单覆盖当前内容',steps_succeeded:'本项节点已完成',partial_steps:'部分节点已完成',step_failed:'本项节点失败',step_uncertain:'本项结果待核对',blocked:'本项受阻',snapshot_only:'仅有范围快照',changed:'内容或就绪状态已变化',no_receipt:'暂无可见回执',not_applicable:'此环境无需执行',skipped:'已跳过'}
 const view=id=>openWorkspace('deploy','#/orchestration?run='+id)
 </script>
 <template>

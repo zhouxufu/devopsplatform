@@ -5,12 +5,15 @@ import {ArrowUpRightIcon,BotIcon,RefreshCwIcon,SearchIcon} from '@lucide/vue'
 import {Badge,Button,Card,Empty,EmptyDescription,EmptyHeader,EmptyTitle,Input,Spinner} from '../../shared/shadcn-ui.js'
 import PageHeader from '../../shared/components/PageHeader.vue'
 import OptionPicker from '../../shared/components/OptionPicker.vue'
+import DevelopmentSessions from '../components/DevelopmentSessions.vue'
+import {Tabs,TabsList,TabsTrigger} from '../../shared/shadcn-ui.js'
 import LoopProgress from '../components/LoopProgress.vue'
 import {api,stamp} from '../api.js'
 import {loopStateLabels,loopTone,loopStatusText} from '../workLoop.js'
 
 defineOptions({name:'ResearchAITasks'})
 const router=useRouter()
+const panel=ref('tasks')
 const items=ref([]),total=ref(0),page=ref(1),size=20
 const busy=ref(false),error=ref(''),selected=ref(''),detail=ref(null),detailError=ref('')
 const search=ref(''),submitted=ref(''),status=ref(''),scope=ref('active')
@@ -60,14 +63,18 @@ onDeactivated(cancel)
 onBeforeUnmount(cancel)
 </script>
 <template>
- <PageHeader title="AI 任务中心" help="查看本人授权的开发与交付跟进任务。授权、暂停和人工验收在对应工作项中处理。">
-  <template #context><Badge v-if="!error" variant="secondary">{{total}}</Badge></template>
+ <PageHeader title="AI 任务中心" help="跟进任务记录开发和交付进度。开发会话按窗口汇总本人已登记的改动与建议归属。">
+  <template #context><Badge v-if="!error&&panel==='tasks'" variant="secondary">{{total}}</Badge></template>
   <template #actions>
-   <Button variant="ghost" size="icon" :disabled="busy" aria-label="刷新任务" @click="load(page)"><RefreshCwIcon/></Button>
+   <Button v-if="panel==='tasks'" variant="ghost" size="icon" :disabled="busy" aria-label="刷新任务" @click="load(page)"><RefreshCwIcon/></Button>
    <Button @click="router.push('/work?quick=assigned')">选择工作项<ArrowUpRightIcon/></Button>
   </template>
  </PageHeader>
- <Card class="task-center gap-0 overflow-hidden py-0">
+ <Tabs v-model="panel" aria-label="AI 工作记录" class="mb-3">
+  <TabsList><TabsTrigger value="tasks">跟进任务</TabsTrigger><TabsTrigger value="sessions">开发会话</TabsTrigger></TabsList>
+ </Tabs>
+ <DevelopmentSessions v-if="panel==='sessions'"/>
+ <Card v-show="panel==='tasks'" class="task-center gap-0 overflow-hidden py-0">
   <form class="flex flex-wrap items-center gap-2 border-b p-3" @submit.prevent="filter">
    <Input v-model="search" class="min-w-40 flex-1" placeholder="搜索任务、应用或环境" aria-label="搜索任务"/>
    <OptionPicker v-model="status" class="w-36" aria-label="任务状态" :options="options" @change="filter"/>

@@ -230,6 +230,13 @@ func (s *ToolService) Call(ctx context.Context, token *AccessToken, name string,
 		response := cloneJSON(value)
 		if e == nil {
 			registrationHint(name, mapValue(response))
+			if name == "save_work_loop_changes" && args["session"] != nil {
+				hint := mapValue(mapValue(response)["change_registration"])
+				if hint != nil {
+					hint["readback"] = map[string]any{"tool": "list_development_sessions", "ref": stringArg(mapValue(args["session"]), "ref")}
+					hint["check"] = "按原 ref 回读完整会话，核对 scan_id 和变更编号，只补未登记差异。"
+				}
+			}
 		}
 		return scrubAny(response), service, environment, e
 	}

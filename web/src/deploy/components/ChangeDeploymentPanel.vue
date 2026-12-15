@@ -100,7 +100,7 @@ onBeforeUnmount(()=>{sequence++;clearTimeout(timer)})
       <Button v-if="!grant" :disabled="busy||refreshing" @click="preview"><Spinner v-if="busy||refreshing"/>预览整次发布</Button>
       <template v-else>
         <h3 class="font-semibold">{{grant.spec.service || '本次交付'}} 发布到 {{grant.spec.environment}}</h3>
-        <SQLReviewNotice :hints="grant.sql_review" :changes="changes" :checklist="grant.change.publication_scope?.checklist" :busy="busy"
+        <SQLReviewNotice :development-review="grant.development_review" :hints="grant.sql_review" :changes="changes" :checklist="grant.change.publication_scope?.checklist" :busy="busy"
           :editable="editable&&!preparationId" @writing="v=>reviewing=v" @include="includeReviewed"/>
         <section v-if="difference" aria-live="polite" class="space-y-1">
           <h4 class="font-semibold">发布预览已更新</h4>

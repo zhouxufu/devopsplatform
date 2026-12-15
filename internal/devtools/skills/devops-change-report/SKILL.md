@@ -1,8 +1,8 @@
 ---
 name: devops-change-report
-description: 使用 DevOps MCP 开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发自动登记本人变更草稿并查漏。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
+description: 使用 DevOps MCP 开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.3.1"
+  version: "2.6.0"
 ---
 
 # 研发变更登记
@@ -11,14 +11,37 @@ metadata:
 
 使用用户已连接的研发效能平台 MCP；文中的工具名为逻辑名称，调用客户端实际暴露的对应工具，不假定固定命名空间或平台地址。核心工具为 `list_applications`、`list_changes`、`get_change`、`get_change_maintenance`、`maintain_change`、`report_changes`、`confirm_platform_action`、`get_platform_action`。缺少工具或权限时说明缺项，引导在平台「MCP 与集成」授权并重新连接，不用直接 HTTP、管理端口或伪造身份替代。
 
+## 持续查漏与自动补录
+
+按下面的开发默认动作启动。每段开发完成、提交前后、交接和发布前，运行 `python3 <Skill目录>/scripts/change_candidates.py --inventory --session <ref> --service <应用>`。单仓多应用逐个加 `--scope <相对目录>`，不要把整个仓库分别报给多个应用。各仓使用同一会话，分别核对。只在本地查看路径、other_paths 和实际差异。测试和示例默认跳过，确需交付仍按内容补录。普通业务读写 SQL 与迁移分开判断。删除、撤回、超大文件、并行修改、受控 SQL 回执和外部操作单独核对。缺本次基线时说明范围，不声称已覆盖全部改动。
+
+- 按本人原 ref 回读完整 `list_development_sessions(ref)`，不要加 pending 或工作项过滤。用标准输入将返回的单会话 JSON（ref、revision、findings，或包含这一项的 items 结果）交给同一脚本 `--session <ref> --reconcile`，不要把回执落入项目文件。重新执行 inventory，只处理 pending 中的差异。先检查原编号，已写但响应丢失时不重报。上报后再回读核对。counts 按线索计数，pending 是本地未核对，needed、review 仍需补充，均不代表草稿已登记。
+- 传递 finding 内的 key、kind、service 和随机 scan_id，按实际结果填写状态与业务说明。不要传递本地路径。相同 key 的新 scan_id 表示内容变动，核对并更新原编号；原线索消失要检查是否已撤回。旧 MCP 不支持 scan_id 时省略，按原编号及实际内容核对，不伪造回执。
+- MCP 暂不可用也继续扫描。仅在用户私有缓存保留基线、路径、指纹和线索，不缓存脚本正文、配置值、凭据或写请求。下次开发继续时先用 `--sessions` 查看本工作区记录，核实本人原 ref、应用、归属与最新差异，再回读补录，不自动重放外部操作。只有本次开发结束、所有目录已复扫且已核对回执，才可用 `--session <ref> --finish` 清理本地记录。
+
+1. 按 ref 回读完整 `list_development_sessions`，按 key 与原变更 ID 逐项比对。客户端支持 `session.findings` 时，每次通过原 `save_work_loop_changes` 增量传入变化的线索。用短业务标题更新 summary（含依赖顺序和验证结论），同一业务意图保持 key，多个文件对应同一草稿可共用目标，分批 SQL 独立区分。每批最多 100 个线索。字段 key、kind、label、state 必填，label 用脱敏业务描述替换通用提示，最多 100 字。reason 最多 160 字，不上传脚本、配置值、密钥、原始路径或 diff。
+2. 本轮归属明确、结构化内容完整的缺项自动补录本人草稿，无需再次确认。把变更放入 content.changes，同时传 `{"key":"order-note","kind":"code","service":"orders","label":"订单备注字段","state":"registered","draft_index":1}`，序号从 1 起。已登记项更新必须带原草稿 ID。只核对本会话已有项时用 change_id 替代 draft_index。应用、类型必须一致，不用同类任意一条充数。不要因线索删除或改写他人草稿。
+3. 缺必要参数用 needed，待判断用 review，明确无需交付用 excluded，已撤回用 withdrawn。以上均填 reason 且不带编号，保留原 key。接口变更用 api 线索核对独立文档回执，不擅自上报。排除或撤回不删除原草稿，仍有正式变更时核对交付范围。明确项继续登记。未传 findings 时原记录保留。
+4. 结束前回读原 ref 的 report 和 findings，核对 missing、review 和关联编号，输出开发总结及未完成事项。交接时提供 ref。用户要求发布时可用 `get_work_item_changes(work_item_id, matrix_only=true)` 读取环境矩阵。只有 covered 代表当前内容被成功单覆盖，早期覆盖与最新失败并列时要核对最新结果，未见回执不能认定未执行。矩阵不授权重放或更改交付范围。旧客户端按原清单和执行回执逐项核实。
+
 ## 开发默认动作
 
 用户明确要求实现或修复时启动，项目无需配置 AGENTS.md、Git 钩子或额外开关。遵从用户不登记的要求。仅查看、排查、咨询、评审不建任务、不保存；开发指令不含执行 SQL、写配置中心、上报接口文档、就绪、发布或关闭 Bug 的授权。
 
-1. 确认平台工作项 ID，外部单号先匹配来源和类型，不直接当平台 ID。用 `get_task_context(work_item_id, compact=true)` 获取清单摘要、本人任务及上次登记编号。只有工具参数声明支持时才传 compact。缺少读取权限或工作项不明时照常开发，保留有依据的候选，交接时一次说明未登记项，不绑定到猜测的需求。
-2. 动手前在每个相关 Git 工作区运行本 Skill 的 `python3 <Skill目录>/scripts/change_candidates.py --start`，保留输出的本机临时路径。每段完成、提交前后、交接和结束前用 `--since <临时路径>` 查看新增、已提交、被撤回及原有改动的候选路径。只在本地使用该文件，完成后清理自己生成的记录。没有脚本、基线或 Python 时直接核对 Git 状态、实际 diff、未跟踪文件和本轮提交。换窗口时先取原登记回执与清单，再核对前一段未登记的实际改动，不能用新基线忽略遗留差异。
+1. 确认平台工作项 ID，外部单号先匹配来源和类型，不直接当平台 ID。用 `get_task_context(work_item_id, compact=true)` 获取清单摘要、本人任务及上次登记编号。只有工具参数声明支持时才传 compact。未指定工作项时使用下方开发会话流程。缺少权限或已指定但尚未核实的工作项先保留本地候选，交接时一次说明未登记项，不绑定到猜测的需求。
+2. 按下节确定本人开发会话 ref，动手前在每个相关 Git 工作区运行 `python3 <Skill目录>/scripts/change_candidates.py --start --session <ref>`。重复启动保留原基线，结束前按上节复扫。未支持会话缓存时沿用 `--start`、`--since <临时路径> --inventory` 或直接核对 Git 状态、实际 diff、未跟踪文件和本轮提交。换窗口不能用新基线忽略遗留差异。
 3. 按下面的持续登记流程及时保存，不等用户要求提交或发布。路径只作线索，结合本轮具体编辑、迁移内容、配置引用、接口、任务处理器及外部操作回执判断。排除并行工作、示例、临时验证与无关文件。配置文件修改不一定需要 Nacos 写入。不得上传整份差异、密钥或日志。没有证据的项单独待补，其余继续。
 4. 结束前回读同一工作项，比较实际变更、调试候选及已保存编号。对已撤回或归属冲突的内容列出差异，勿静默删除原记录。只汇报新增、更新的编号和仍待处理项，不能把扫描结果或预览当作已保存。工具未调用或回执未核实时说明登记未完成。
+
+## 开发会话与需求建议
+
+仅在用户明确开发、修复或要求补录时启用。无需项目 AGENTS.md。先检查 `save_work_loop_changes` 参数是否有 `session`，有则优先使用本节，旧版继续走已有工作项登记或独立登记。不要为缺失参数申请额外权限。
+
+1. 使用客户端实际提供的稳定会话标识作为 `session.ref`。没有时为本次开发生成一次随机 UUID 并在本轮持续复用，交接提供该编号。不得用工作项 ID、标题、日期或分支猜测会话。以本人身份调用 `list_development_sessions(ref)` 回读原修订、摘要和变更编号，必要时用 `find_platform_tools` 查入口。不同开发者和不同会话各自保留记录。
+2. 首次开发调用 `save_work_loop_changes({"session":{"ref":"真实会话标识","summary":"简述本次开发目标"}})` 建立个人记录。已有会话复用原记录。后续每次带原 ref、最新摘要和 `session.revision`（上次的 `session_revision` 或回读的 revision）。同一修订只写一次。结果未知或冲突只读原会话和变更，核对后再登记未保存的差异。
+3. 每段完成后按实际 diff、脚本和已核实的外部回执整理代码、SQL、Nacos、Redis、XXL-JOB。明确工作项时，在原 `work_item_id + content.digest + content.changes` 或本人草稿任务登记中附带 session。没有指定工作项时，传 `session` 与 `content.changes`，省略 work_item_id、task_id、content.digest、依赖和就绪字段。每条有具体 service、kind、title 及对应结构化内容。复用本人原编号增量修订，未变化不重复建单。无法确定应用、存在敏感内容或缺少证据的部分，仅在摘要中简述待核对项。已经通过受控 SQL 调试记录的操作保留原回执，不能重复建草稿。
+4. 核对可读的 `list_work_items` 与 `get_work_item`，结合明确的工单引用、应用、分支、接口路径和实际变更分析关联。仅有一个有充分依据的候选时，在 session 中附 `suggested_work_item_id` 和 `reason`，例如订单详情接口路径和字段名均命中。存在歧义、已关闭或无依据则省略两字段。每次传完整的当前建议，省略表示清除。建议本身不触发关联。用户明确要求归属后，用 `list_development_sessions(pending=true)` 查待归属，按 `work_item_id` 反查本人已关联的会话。根据用户明确的目标选取变更，保留原编号。用 `attach_development_changes(ref, revision, work_item_id, change_ids, checks)` 关联，每项 checks 传回读的 id 和 fingerprint。`changed=true` 表示登记后又被修改，先核对原变更，不随整组默认选入。只把回执 change_ids 视为已关联，逐条列出 skipped 的编号和原因，重新核对这些项，不重报已成功项。多需求分批关联，按返回的 revision 继续。已关联的内容在相应需求下维护。
+5. 结束前回读会话，对照实际改动、原草稿、漏项和撤回项。需要补充总结时仅传 session，摘要最多 500 字，建议依据最多 250 字。只上传必要的业务摘要，不含凭据、完整聊天、脚本正文或日志。回报会话编号、已保存的变更编号、推荐与未登记项。本人可在「AI 任务中心 → 开发会话」和「变更中心 → 按会话查看 / 待归属」复查。所有操作仅保存草稿或关联，不授权执行。
 
 ## 开发 SQL 调试与候选
 
@@ -45,7 +68,7 @@ metadata:
 
 ## 开发过程中持续登记
 
-普通需求开发只走读取上下文和增量保存两个入口。若 `save_work_loop_changes` 的参数声明包含 `work_item_id`，首次有实际增量时直接传 `work_item_id` 和 `content={digest, changes}`。平台复用本人个人开发记录并根据本次应用补齐范围，不同时传 task_id 或 revision。不要再调用独立上报或授权创建工具。没有实际差异不建空任务。
+已有明确需求时，按上文建立会话，再读取工作项上下文并增量保存。若 `save_work_loop_changes` 的参数声明包含 `work_item_id`，首次有实际增量时直接传 `work_item_id` 和 `content={digest, changes}`，支持 `session` 时同时附带当前会话。平台复用本人个人开发记录并根据本次应用补齐范围，不同时传 task_id 或 revision。不要再调用独立上报或授权创建工具。没有实际差异时只维护会话摘要，不建空跟进任务。
 
 兼容旧版时，用 `get_work_item_changes` 和 `list_work_loops(work_item_id)` 核对清单和本人记录；在首次有增量时用 `follow_work_item(work_item_id, applications)` 建立或找回个人记录，再按任务号、修订保存。已有单独授权或完整跟进任务只按原任务权限和应用范围继续。遇暂停、撤销、已结束、多个相冲突的任务时不绕开限制另建，不切换接口重试不明结果。
 

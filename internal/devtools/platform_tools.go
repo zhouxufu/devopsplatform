@@ -45,7 +45,7 @@ func platformTools() []Tool {
 		makeTool("get_work_item", "读取工作项详情、来源状态、操作记录及来源 Bug 图片清单；图片按需用 get_work_item_image 读取", "workitems:read", map[string]any{"work_item_id": id}, "work_item_id"),
 		makeTool("get_work_item_image", "读取指定工作项的来源 Bug 图片并返回可查看的图片内容；file_id 来自 get_work_item 图片清单，重新校验本人权限及附件归属；单张最多 8 MiB", "workitems:read", map[string]any{"work_item_id": id, "file_id": id}, "work_item_id", "file_id"),
 		makeTool("get_work_item_action_options", "读取 Bug 状态操作的可选人员、解决方案和乐观锁摘要", "workitems:read", map[string]any{"work_item_id": id, "action": str("resolve、activate、close、assignTo、comment")}, "work_item_id", "action"),
-		makeTool("get_work_item_changes", "读取工作项全部交付内容与编辑摘要", "changes:read", map[string]any{"work_item_id": id}, "work_item_id"),
+		makeTool("get_work_item_changes", "读取工作项全部交付内容与编辑摘要。matrix_only=true 仅查各环境交付回执与原执行单，不返回脚本。", "changes:read", map[string]any{"work_item_id": id, "matrix_only": map[string]any{"type": "boolean"}}, "work_item_id"),
 		makeTool("list_my_tasks", "查询本人待处理或已处理的确认审批任务（不能代审）", "workitems:read", map[string]any{"view": str("todo 或 done，默认 todo")}),
 		makeTool("list_changes", "查询应用变更（SQL、Nacos、代码、Redis、自定义记录）", "changes:read", map[string]any{"service": str("应用标识"), "status": str("draft 或 ready")}, "service"),
 		makeTool("get_change_maintenance", "读取本人变更原始内容、CAS摘要、修订规则和占用执行单", "changes:read", map[string]any{"service": str("应用标识"), "change_id": id}, "service", "change_id"),
@@ -359,6 +359,29 @@ func (s *ToolService) callPlatform(ctx context.Context, t *AccessToken, name str
 			return get("/api/research/work-items/"+id, nil)
 		}
 		if name == "get_work_item_changes" {
+			if args["matrix_only"] == true {
+				if !t.HasScope("delivery:read") || !t.HasScope("workitems:read") {
+					return nil, fmt.Errorf("查交付矩阵需要工作项与交付读取权限")
+				}
+				value, err := get("/api/research/work-items/"+id+"/delivery-matrix", nil)
+				if err != nil {
+					return nil, err
+				}
+				changes, _ := mapValue(value)["changes"].([]any)
+				for _, item := range changes {
+					c := mapValue(item)
+					cells, _ := c["cells"].([]any)
+					allowed := []any{}
+					for _, cell := range cells {
+						env := stringArg(mapValue(cell), "environment")
+						if env != "" && t.Allows(stringArg(c, "service"), env) == nil {
+							allowed = append(allowed, cell)
+						}
+					}
+					c["cells"] = allowed
+				}
+				return value, nil
+			}
 			return get("/api/work-items/"+id+"/delivery-content", nil)
 		}
 		if !validBugAction(stringArg(args, "action")) {

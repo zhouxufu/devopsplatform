@@ -97,6 +97,97 @@ class InstallerTest(unittest.TestCase):
         self.assertNotIn("never-output-test-value", output)
         self.assertNotIn("ALTER TABLE", output)
         self.assertFalse((self.project / "AGENTS.md").exists())
+        java.write_text('@Value("${orders.limit:private-value}")\n@XxlJob("invoice")\n@GetMapping("/orders")\nredisTemplate.set(key, value)')
+        def scan():
+            payload = run(sys.executable, script, "--since", baseline, "--inventory", "--service", "orders")
+            for secret in ("private-value", "never-output-test-value", "ALTER TABLE", "invoice"):
+                self.assertNotIn(secret, payload)
+            return {r["path"]: r["findings"] for r in map(json.loads, payload.splitlines())}
+        (self.project / "OrdersTest.java").write_text('@XxlJob("invoice")')
+        (self.project / "orders.go").write_text('db.Exec("insert into orders values(1)")')
+        hints = scan()
+        self.assertEqual(hints["OrdersTest.java"], [])
+        self.assertEqual([r["kind"] for r in hints["orders.go"]], ["code"])
+        self.assertEqual({v["kind"] for v in hints[java.name]}, {"code", "xxl_job", "api", "redis", "nacos"})
+        self.assertEqual(hints["V1.sql"][0]["kind"], "mysql")
+        self.assertEqual(hints[config.name][0]["state"], "review")
+        self.assertEqual(hints, scan())
+
+    def test_resume_inventory_from_platform_receipts(self):
+        package = next(b for b in BUNDLES if b["id"] == "devops-change-report")
+        self.run_install(package=package, scope="user", apply=True)
+        script = self.home / ".agents/skills/devops-change-report/scripts/change_candidates.py"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(HOME=str(self.home), TMPDIR=str(self.home), GIT_CONFIG_NOSYSTEM="1")
+
+        def git(*args):
+            subprocess.check_call(["git", "-c", "user.name=Fixture", "-c", "user.email=dev@example.invalid",
+                                   *args], cwd=self.project, env=env)
+
+        def invoke(*args, receipt=None, fail=False):
+            cmd = [sys.executable, script, *args]
+            if "--sessions" not in args:
+                cmd += ["--session", "dev:alpha"]
+            proc = subprocess.run(cmd, cwd=self.project, env=env, capture_output=True,
+                                  input=json.dumps(receipt), text=True)
+            self.assertNotIn("secret-in-source", proc.stdout + proc.stderr)
+            if fail:
+                self.assertNotEqual(proc.returncode, 0)
+                return
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        def inventory():
+            return invoke("--inventory", "--service", "orders", "--scope", "orders")
+
+        git("init", "-q")
+        git("commit", "--allow-empty", "-qm", "base")
+        invoke("--start")
+        (self.project / "other.sql").write_text("other app")
+        app = self.project / "orders"
+        app.mkdir()
+        sql = app / "001.sql"
+        sql.write_text("secret-in-source")
+        config = app / "app.yml"
+        config.write_text("secret-in-source")
+        before = inventory()
+        self.assertEqual(before["counts"], {"pending": 2})
+        invoke("--start")
+        self.assertEqual(invoke("--sessions")["counts"], {"pending": 2})
+        self.assertEqual(before, inventory())
+        invoke("--finish", fail=True)
+        migration, settings = [item["finding"] for item in before["pending"]]
+        saved = dict(migration, state="registered", change_id=6)
+        receipt = {"ref": "dev:alpha", "revision": 2, "findings": [saved, dict(settings, state="needed")]}
+        invoke("--reconcile", receipt=dict(receipt, ref="other"), fail=True)
+        invoke("--reconcile", receipt=dict(receipt, findings=[dict(saved, change_id=0)]), fail=True)
+        self.assertEqual(invoke("--reconcile", receipt={"items": [receipt]})["counts"], {"registered": 1, "needed": 1})
+        git("add", "orders/001.sql")
+        git("commit", "-qm", "same bytes")
+        self.assertFalse(inventory()["pending"])
+        sql.write_text("new secret-in-source")
+        new = inventory()["pending"][0]["finding"]
+        self.assertEqual(new["key"], migration["key"])
+        self.assertNotEqual(new["scan_id"], migration["scan_id"])
+        invoke("--reconcile", receipt=dict(receipt, revision=1), fail=True)
+        self.assertEqual(invoke("--reconcile", receipt=receipt)["counts"]["pending"], 1)
+        config.unlink()
+        removed = inventory()["pending"][1]["finding"]
+        self.assertIn("撤回", removed["reason"])
+        self.assertEqual(removed["key"], settings["key"])
+        for file in (self.home / ".cache/devops-change-report").rglob("*.json"):
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn("secret-in-source", file.read_text())
+        invoke("--reconcile", receipt=dict(receipt, revision=3, findings=[
+            dict(new, state="registered", change_id=6), dict(removed, state="withdrawn")]))
+        invoke("--inventory", "--service", "another", "--scope", "orders", fail=True)
+        sql.write_text("last-minute edit")
+        invoke("--finish", fail=True)
+        final = inventory()["pending"][0]["finding"]
+        self.assertNotEqual(final["scan_id"], new["scan_id"])
+        invoke("--reconcile", receipt=dict(receipt, revision=4, findings=[dict(final, state="registered", change_id=6)]))
+        invoke("--finish")
+        invoke("--inventory", fail=True)
 
     def test_install_all_packages_and_duplicate_is_noop(self):
         for bundle in BUNDLES:

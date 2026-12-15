@@ -1,19 +1,23 @@
 <script setup>
 import {computed,ref,watch} from 'vue'
+import {MessagesSquareIcon, RefreshCwIcon, TablePropertiesIcon} from '@lucide/vue'
 import SQLCode from '../../shared/components/SQLCode.vue'
 import MarkdownContent from '../../shared/components/MarkdownContent.vue'
+import WorkDeliveryMatrix from './WorkDeliveryMatrix.vue'
 import WorkChangeEnvironments from './WorkChangeEnvironments.vue'
 import ChangeEventList from '../../workbench/ChangeEventList.vue'
+import DevelopmentSessions from './DevelopmentSessions.vue'
 import {api, post} from '../api.js'
 import {Badge,Button,Input,Spinner,Empty,EmptyHeader,EmptyTitle,EmptyDescription} from '../../shared/shadcn-ui.js'
 import OptionPicker from '../../shared/components/OptionPicker.vue'
 import {applicationOption} from '../../shared/applicationName.js'
 import {sourcePerson} from '../issueFields.js'
 import {changeBlocker,changeKinds,overviewGroups} from '../workChangeOverview.js'
+const sessionsOpen=ref(false),matrixOpen=ref(false)
 const props=defineProps({workItemId:[Number,String],changes:{type:Array,default:()=>[]},services:{type:Array,default:()=>[]},people:{type:Object,default:()=>({})},loading:Boolean,error:String})
 const emit=defineEmits(['retry','edit','handoff'])
 const application=ref(''),kind=ref(''),query=ref(''),state=ref('')
-watch(()=>props.workItemId,clear)
+watch(()=>props.workItemId,()=>{sessionsOpen.value=false;matrixOpen.value=false;clear()})
 const matching=computed(()=>overviewGroups(props.changes,{application:application.value,kind:kind.value,query:query.value}).flatMap(group=>group.changes))
 const groups=computed(()=>overviewGroups(matching.value,{state:state.value}))
 const states=computed(()=>[
@@ -35,11 +39,18 @@ function clear(){application.value='';kind.value='';query.value='';state.value='
 </script>
 
 <template>
- <section class="min-w-0 space-y-6" aria-label="工作项变更总览" :aria-busy="loading">
+ <section class="min-w-0 space-y-4" aria-label="工作项变更总览" :aria-busy="loading">
   <div class="flex flex-wrap items-center justify-between gap-3">
    <div><h3 class="text-lg font-semibold">变更总览</h3><p class="text-sm text-muted-foreground">{{typeSummary||'暂无变更'}} · {{changes.filter(c=>c.status==='ready').length}}/{{changes.length}} 项就绪</p></div>
-   <div class="flex flex-wrap gap-2"><Button variant="ghost" :disabled="loading" @click="emit('retry')"><Spinner v-if="loading"/>刷新</Button><Button variant="outline" :disabled="loading||!!error" @click="emit('handoff')">复制给 Agent</Button><Button @click="emit('edit')">登记变更</Button></div>
+   <div class="flex flex-wrap gap-2">
+    <Button variant="ghost" size="icon" aria-label="刷新变更总览" title="刷新变更总览" :disabled="loading" @click="emit('retry')"><Spinner v-if="loading"/><RefreshCwIcon v-else/></Button>
+    <Button :variant="matrixOpen?'secondary':'outline'" :aria-expanded="matrixOpen" @click="matrixOpen=!matrixOpen;sessionsOpen=false"><TablePropertiesIcon/>{{matrixOpen?'收起矩阵':'交付矩阵'}}</Button>
+    <Button :variant="sessionsOpen?'secondary':'outline'" :aria-expanded="sessionsOpen" @click="sessionsOpen=!sessionsOpen;matrixOpen=false"><MessagesSquareIcon/>{{sessionsOpen?'收起开发会话':'我的开发会话'}}</Button>
+    <Button variant="outline" :disabled="loading||!!error" @click="emit('handoff')">复制给 Agent</Button><Button @click="emit('edit')">登记变更</Button>
+   </div>
   </div>
+  <WorkDeliveryMatrix v-if="matrixOpen" :work-item-id="workItemId" :refresh-key="changes"/>
+  <DevelopmentSessions v-if="sessionsOpen" :key="'sessions-'+workItemId" :work-item-id="workItemId"/>
   <ChangeEventList :key="workItemId" :work-item-id="workItemId" :request="debugRequest" :changes="changes" @promoted="emit('retry')"/>
   <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(150px,220px)_minmax(130px,170px)]">
    <Input v-model="query" aria-label="搜索变更内容" placeholder="搜索标题、分支、SQL 或配置项"/>

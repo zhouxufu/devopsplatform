@@ -49,6 +49,11 @@ func registrationHint(name string, out map[string]any) {
 			review = mapValue(preview["plan"])["sql_review"]
 		}
 		hint := map[string]any{"check": "核对本次代码、SQL、配置及依赖是否漏登。调试候选不自动纳入发布，不重复确认未变化项。"}
+		if dev := preview["development_review"]; dev != nil {
+			hint["development_review"] = dev
+		} else if dev := mapValue(preview["plan"])["development_review"]; dev != nil {
+			hint["development_review"] = dev
+		}
 		if review != nil {
 			hint["sql_review"] = review
 		}
@@ -144,10 +149,14 @@ func (s *ToolService) syncDevelopmentChanges(ctx context.Context, t *AccessToken
 		return nil, fmt.Errorf("当前任务不允许自动登记，请核对原任务")
 	}
 	taskID := stringArg(task, "id")
-	saved, err := s.callWorkLoop(ctx, t, "save_work_loop_changes", map[string]any{
+	request := map[string]any{
 		"task_id": taskID, "revision": task["revision"],
 		"content": map[string]any{"digest": digest, "changes": delta},
-	})
+	}
+	if note := args["session"]; note != nil {
+		request["session"] = note
+	}
+	saved, err := s.callWorkLoop(ctx, t, "save_work_loop_changes", request)
 	if err != nil {
 		return nil, fmt.Errorf("任务 %s 登记未确认，请回读 get_work_loop 和清单，勿直接重报：%w", taskID, err)
 	}
@@ -156,8 +165,12 @@ func (s *ToolService) syncDevelopmentChanges(ctx context.Context, t *AccessToken
 	if mapValue(saved)["id"] != taskID || receipt["request_revision"] != task["revision"] || len(ids) != len(delta) {
 		return nil, fmt.Errorf("任务 %s 保存回执不完整，请回读原任务与清单，不重报", taskID)
 	}
-	return map[string]any{"id": taskID, "work_item_id": args["work_item_id"], "revision": mapValue(saved)["revision"],
-		"state": mapValue(saved)["state"], "draft_receipt": receipt}, nil
+	result := map[string]any{"id": taskID, "work_item_id": args["work_item_id"], "revision": mapValue(saved)["revision"],
+		"state": mapValue(saved)["state"], "draft_receipt": receipt}
+	if note := mapValue(args["session"]); note != nil {
+		result["session_revision"] = intArg(note, "revision", 0) + 1
+	}
+	return result, nil
 }
 
 func personalDraftTask(task map[string]any, owner string, workID int64) bool {

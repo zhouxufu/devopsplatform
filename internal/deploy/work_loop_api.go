@@ -91,6 +91,7 @@ func (s *Store) dispatchWorkLoop(mux *http.ServeMux, r *http.Request, t *WorkLoo
 	return nil
 }
 func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m *ReleaseManager) {
+	registerDevelopmentSessions(mux, s)
 	registerWorkLoopAuthorizationRoutes(mux, s)
 	registerWorkLoopBackgroundStatus(mux, s)
 	decode := func(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -367,9 +368,21 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 		var req struct {
 			Revision int64            `json:"revision"`
 			Content  WorkDeliverySave `json:"content"`
+			Session  *developmentNote `json:"session,omitempty"`
 		}
 		if !decode(w, r, &req) {
 			return
+		}
+		if req.Session != nil {
+			if !t.Grant.Spec.DraftOnly {
+				deliveryWriteError(w, 400, "开发会话仅用于草稿登记")
+				return
+			}
+			if err := s.validateNote(r.Context(), t.Owner, req.Session); err != nil {
+				deliveryWriteError(w, 400, err)
+				return
+			}
+			req.Content.session = req.Session
 		}
 		if t.Grant.Spec.DraftOnly {
 			if t.Authority == "mcp" && r.Header.Get("X-Work-Loop-Authority") == "mcp" && t.AuthorityKeyID != r.Header.Get("X-Work-Loop-Key-ID") {
