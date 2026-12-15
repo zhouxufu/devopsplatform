@@ -80,6 +80,14 @@ func (s *ToolService) Tools() []Tool {
 }
 
 func (s *ToolService) VisibleTools(token *AccessToken) []Tool {
+	tools := s.authorizedTools(token)
+	if token.compactMCP {
+		return compactTools(tools)
+	}
+	return tools
+}
+
+func (s *ToolService) authorizedTools(token *AccessToken) []Tool {
 	out := []Tool{}
 	for _, tool := range s.Tools() {
 		if strings.HasPrefix(tool.Scope, "resources:") {
@@ -219,7 +227,11 @@ func (s *ToolService) Call(ctx context.Context, token *AccessToken, name string,
 		if strings.HasPrefix(tool.Scope, "apitests:") {
 			return testingOutput(name, cloneJSON(value)), service, environment, e
 		}
-		return scrubAny(cloneJSON(value)), service, environment, e
+		response := cloneJSON(value)
+		if e == nil {
+			registrationHint(name, mapValue(response))
+		}
+		return scrubAny(response), service, environment, e
 	}
 	switch name {
 	case "list_applications":

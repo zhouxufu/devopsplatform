@@ -182,9 +182,15 @@ func (s *Store) expandDeliveryResourceNodes(nodes []DeliveryNode, scope *Deliver
 			return nil, nil, fmt.Errorf("单个逻辑资源节点最多关联 500 个变更")
 		}
 		seen := map[int64]bool{}
-		buckets := map[string][]int64{}
+		var separate map[int64]bool
+		if node.Kind == "mysql" && len(ids) > 1 {
+			var err error
+			if separate, err = s.separateSQLChanges(ids); err != nil {
+				return nil, nil, err
+			}
+		}
+		buckets := map[string][][]DeliveryResourceTarget{}
 		order := []string{}
-		resolved := []DeliveryResourceTarget{}
 		for _, id := range ids {
 			if seen[id] {
 				return nil, nil, fmt.Errorf("变更 #%d 在节点中重复", id)
@@ -210,8 +216,16 @@ func (s *Store) expandDeliveryResourceNodes(nodes []DeliveryNode, scope *Deliver
 			if _, ok := buckets[key]; !ok {
 				order = append(order, key)
 			}
-			buckets[key] = append(buckets[key], id)
-			resolved = append(resolved, t)
+			// Explicit occurrences run as independent sequential stages.
+			// Never move a later write ahead of one of these boundaries.
+			stages := buckets[key]
+			last := len(stages) - 1
+			if last < 0 || separate[id] || separate[stages[last][0].ChangeID] {
+				stages = append(stages, []DeliveryResourceTarget{t})
+			} else {
+				stages[last] = append(stages[last], t)
+			}
+			buckets[key] = stages
 		}
 		if len(order) == 0 {
 			node.ChangeIDs = ids
@@ -219,19 +233,26 @@ func (s *Store) expandDeliveryResourceNodes(nodes []DeliveryNode, scope *Deliver
 			continue
 		}
 		for _, key := range order {
-			n := node
-			n.ChangeIDs = append([]int64{}, buckets[key]...)
-			if len(order) > 1 {
-				hash := strings.TrimPrefix(digestJSON([]string{node.ID, node.Kind, key}), "sha256:")
-				n.ID = "resource-" + hash[:32]
-				n.Name = node.Name + " · " + key
-			}
-			out = append(out, n)
-			for _, t := range resolved {
-				if t.Label == key {
+			for _, stage := range buckets[key] {
+				n := node
+				n.ChangeIDs = make([]int64, 0, len(stage))
+				if len(order) > 1 || len(buckets[key]) > 1 {
+					identity := []string{node.ID, node.Kind, key}
+					n.Name = node.Name + " · " + key
+					if len(buckets[key]) > 1 {
+						part := fmt.Sprintf("#%d", stage[0].ChangeID)
+						identity = append(identity, part)
+						n.Name += " · " + part
+					}
+					hash := strings.TrimPrefix(digestJSON(identity), "sha256:")
+					n.ID = "resource-" + hash[:32]
+				}
+				for _, t := range stage {
+					n.ChangeIDs = append(n.ChangeIDs, t.ChangeID)
 					t.NodeID, t.OriginNodeID = n.ID, node.ID
 					targets = append(targets, t)
 				}
+				out = append(out, n)
 			}
 		}
 	}

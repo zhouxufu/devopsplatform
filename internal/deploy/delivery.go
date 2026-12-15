@@ -213,6 +213,25 @@ func (s *Store) initDeliverySchema() error {
 			return err
 		}
 	}
+	if _, err := s.db.Exec(`SELECT separate_delivery FROM change_events LIMIT 0`); err != nil {
+		if _, err = s.db.Exec(`ALTER TABLE change_events ADD COLUMN separate_delivery BIGINT NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	for _, column := range []struct{ name, typ string }{{"ignored_by", "VARCHAR(191)"}, {"ignore_reason", "VARCHAR(500)"}} {
+		if _, err := s.db.Exec("SELECT " + column.name + " FROM change_events LIMIT 0"); err != nil {
+			if _, err = s.db.Exec("ALTER TABLE change_events ADD COLUMN " + column.name + " " + column.typ + " NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+		}
+	}
+	if err := s.ensureIndexes(
+		storeIndex{"change_events", "idx_events_promoted", "promoted_id,change_id"},
+		storeIndex{"change_events", "idx_events_session", "actor,session_ref"},
+		storeIndex{"change_events", "idx_events_work_digest", "work_item_id,digest"},
+	); err != nil {
+		return err
+	}
 	if err := s.reconcileInterruptedDebugSQL(); err != nil {
 		return err
 	}
@@ -1729,7 +1748,8 @@ func registerDeliveryRoutes(mux *http.ServeMux, st *Store, manager *ReleaseManag
 					InitialDispatch *[]string          `json:"initial_dispatch,omitempty"`
 					Review          *publicationReview `json:"publication_review,omitempty"`
 					ExecutionDigest string             `json:"execution_digest"`
-				}{p, dispatch, reviewPublication(p, []any{deliveryRequestDigest(req), secrets}), deliveryPreflightHash(req, p, secrets)}, nil)
+					SQLReview       []sqlReviewHint    `json:"sql_review,omitempty"`
+				}{p, dispatch, reviewPublication(p, []any{deliveryRequestDigest(req), secrets}), deliveryPreflightHash(req, p, secrets), st.pendingSQLReview(r, req, p.Scope)}, nil)
 				return
 			}
 		}

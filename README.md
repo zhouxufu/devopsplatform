@@ -154,6 +154,16 @@ export LOGPLATFORM_MCP_TOKEN="lp_dev_..."
 codex mcp list
 ```
 
+默认连接使用精简清单，按令牌权限最多列出 25 个入口。日常研发直接用 `get_task_context`、`save_work_loop_changes`、`deploy_service` 或 `publish_delivery`。接口文档版本查询、完整上报和局部修订分别用 `list_api_documents`、`report_api_document` 和 `patch_api_document`。Skill 查询和下载保留原入口。已有客户端仍可调用原工具名。
+
+专业工具按需查询。调用 `find_platform_tools` 查看可用分组，传 `group` 或 `q` 搜索摘要，传 `name` 获取单个工具的参数定义和 `via`。例如查找 `get_recent_releases` 后，使用 `query_platform_tool` 传入以下参数。
+
+```json
+{"name":"get_recent_releases","arguments":{"service":"orders","environment":"dev","limit":5}}
+```
+
+写操作按查询结果使用 `run_platform_tool`，仍遵循原工具的预览、确认和权限要求。结果未知时查询原回执。请勿将此入口加入客户端免审清单。客户端若依赖逐工具白名单、禁用规则或独立审批，请在上方 URL 末尾加 `?profile=full` 并重新连接。完整模式只提供原工具，不提供聚合调用入口。两种模式均由服务端检查实际操作权限，审计记录原工具名。
+
 查询权限包含 `logs:read / metrics:read / traces:read / builds:read / releases:read / workitems:read / changes:read / delivery:read`。可查实时 Bug、自定义工作项（connection=manual）、本人待办、交付变更、Git 分支、构建日志、制品、资源绑定、数据同步任务定义、版本、编排模板及执行进度。应用与环境使用服务端真实记录校验，不能只传入一个授权应用名就读取其他应用的数据。工作项、交付内容和版本跨应用，当前要求显式授权应用 `*`；来源数据仍受绑定账号在来源平台上的权限约束。
 
 写权限 `workitems:write / changes:write / builds:trigger` 独立选择。操作路径：读取来源和目标 → 必要时 `attach_source_work_item` 关联来源 Bug 引用 → `change_work_item_state` / `add_work_item_changes` / `trigger_build` 生成预览 → 向用户展示完整目标与内容 → 用户同意后 `confirm_platform_action`。确认有效期 10 分钟，绑定令牌、账号、目标摘要与冻结参数；状态或配置变化后须重新预览。并发/重复确认、进程重启和不确定结果不会自动重放写入，使用 `get_platform_action` 查询确认状态。

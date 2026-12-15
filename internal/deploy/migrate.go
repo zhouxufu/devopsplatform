@@ -125,7 +125,7 @@ var deployMigrationTables = func() []deployMigrationTable {
 		migrationTable("issue_sync_state", "connection,last_at,status,detail", "connection"),
 		migrationTable("external_work_items", "connection,kind,external_id,work_item_id", "connection,kind,external_id"),
 		migrationTable("sql_execution_ledger", "connection,database_name,change_id,digest,status,run_id,node_id,detail", "connection,database_name,change_id"),
-		migrationTable("change_events", "operation_id,actor,service,environment,session_ref,work_item_id,change_id,promoted_id,digest,status,created_at,started_at,document,detail", "operation_id"),
+		migrationTable("change_events", "operation_id,actor,service,environment,session_ref,work_item_id,change_id,promoted_id,digest,status,created_at,started_at,document,detail,separate_delivery,ignored_by,ignore_reason", "operation_id"),
 		migrationTable("audit_events", "id,actor,action,resource_type,resource_id,detail,created_at", "id"),
 		migrationTable("agent_configs", "host_name,server_url,monitor_url,run_user,run_group,spool_max_mb,collect,updated_at,applied_at,last_apply_error", "host_name"),
 	}

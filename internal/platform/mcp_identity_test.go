@@ -20,6 +20,9 @@ func TestMCPGatewayReplacesSpoofedDirectoryWithCurrentUsers(t *testing.T) {
 		t.Fatal(e)
 	}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/mcp" || r.URL.Query().Get("profile") != "full" {
+			t.Error("gateway dropped MCP catalog selection", r.URL)
+		}
 		if strings.Contains(r.Header.Get("X-MCP-Users"), "mallory") {
 			t.Error("client forged MCP identity")
 		}
@@ -38,7 +41,7 @@ func TestMCPGatewayReplacesSpoofedDirectoryWithCurrentUsers(t *testing.T) {
 	g := NewGateway("enabled")
 	g.SetPlugins([]*Manifest{{Name: "devtools", AdminAddr: u.Host}})
 	h := g.Routes(reg, NewBus())
-	r := httptest.NewRequest("POST", "http://localhost/api/plugins/devtools/mcp", strings.NewReader(`{}`))
+	r := httptest.NewRequest("POST", "http://localhost/api/plugins/devtools/mcp?profile=full", strings.NewReader(`{}`))
 	r.Header.Set("X-MCP-Users", `[{"username":"mallory","role":"admin","enabled":true}]`)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)

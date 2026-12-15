@@ -53,6 +53,7 @@ func adminTokenScope(scope string) bool {
 
 type AccessToken struct {
 	Owner        string `json:"owner,omitempty"`
+	compactMCP   bool   // Request-local discovery preference, never a permission.
 	role         string
 	verified     bool
 	identities   string

@@ -2,7 +2,9 @@
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -56,6 +58,45 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse((self.project / ".agents").exists())
         self.assertEqual(self.run_install(apply=True, update_only=True)["state"], "not_installed")
         self.assertFalse((self.project / ".agents").exists())
+
+    def test_development_inventory_without_project_instructions(self):
+        package = next(b for b in BUNDLES if b["id"] == "devops-change-report")
+        self.run_install(package=package, scope="user", apply=True)
+        script = self.home / ".agents/skills/devops-change-report/scripts/change_candidates.py"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(HOME=str(self.home), TMPDIR=str(self.home), GIT_CONFIG_NOSYSTEM="1")
+
+        def run(*args):
+            return subprocess.check_output(args, cwd=self.project, env=env, text=True).strip()
+
+        def commit():
+            run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "-qm", "test")
+
+        run("git", "init", "-q")
+        java = self.project / "Orders.java"
+        java.write_text("original")
+        run("git", "add", "Orders.java")
+        commit()
+        (self.project / "another-task.sql").write_text("preexisting")
+        config = self.project / "服务 配置.yaml"
+        config.write_text("before")
+        baseline = run(sys.executable, script, "--start")
+        self.assertEqual(run(sys.executable, script, "--since", baseline), "")
+        java.write_text("updated")
+        run("git", "add", "Orders.java")
+        commit()
+        config.write_text("never-output-test-value")
+        (self.project / "V1.sql").write_text("ALTER TABLE orders ADD COLUMN x INT")
+        output = run(sys.executable, script, "--since", baseline)
+        rows = {item["path"]: item for item in map(json.loads, output.splitlines())}
+        self.assertEqual(set(rows), {"Orders.java", "V1.sql", config.name})
+        self.assertTrue(rows["Orders.java"]["committed"])
+        self.assertTrue(rows[config.name]["preexisting"])
+        self.assertEqual(rows["V1.sql"]["hint"], "sql")
+        self.assertNotIn("never-output-test-value", output)
+        self.assertNotIn("ALTER TABLE", output)
+        self.assertFalse((self.project / "AGENTS.md").exists())
 
     def test_install_all_packages_and_duplicate_is_noop(self):
         for bundle in BUNDLES:

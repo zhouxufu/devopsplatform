@@ -1,6 +1,9 @@
 package deploy
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 type ReleaseChecklistItem struct {
 	ID            int64                `json:"id"`
@@ -23,10 +26,15 @@ func releaseChecklist(plan *DeliveryPlan) []ReleaseChecklistStep {
 		return nil
 	}
 	applied := map[int64]int64{}
+	debugReceipts := map[int64]string{}
 	exempt := map[int64]string{}
 	for _, p := range plan.SQLPlans {
 		for _, a := range p.Applied {
-			applied[a.ChangeID] = a.RunID
+			if op, ok := strings.CutPrefix(a.NodeID, "debug-"); a.RunID == 0 && ok && debugOperationID(op) {
+				debugReceipts[a.ChangeID] = op
+			} else {
+				applied[a.ChangeID] = a.RunID
+			}
 		}
 		for _, s := range p.ScriptSelections {
 			if s.Skip {
@@ -54,6 +62,8 @@ func releaseChecklist(plan *DeliveryPlan) []ReleaseChecklistStep {
 			}
 			if id := applied[c.ID]; id > 0 {
 				item.Status, item.PriorRunID, item.Reason = "applied", id, fmt.Sprintf("目标已核对成功回执 #%d", id)
+			} else if op := debugReceipts[c.ID]; op != "" {
+				item.Status, item.Reason = "applied", "开发库已执行，已核对调试回执 "+op
 			} else if reason, ok := exempt[c.ID]; ok {
 				item.Status, item.Reason = "not_applicable", reason
 			}

@@ -2,14 +2,18 @@
 name: devops-api-docs
 description: 通过研发效能平台 MCP 按应用和环境查询、整理、比较或上报 OpenAPI 接口文档，检查业务分组与接口标题，处理重复快照及确认回执。适用于接口文档同步、版本差异和文档上报请求；普通接口编码或接口测试不自动上传。
 metadata:
-  version: "1.2.0"
+  version: "1.2.1"
 ---
 
 # 接口文档维护
 
+优先直接调用已列出的工具。精简模式下，未列出的工具先用 `find_platform_tools(name=原工具名)` 获取参数定义。按返回的 `via` 使用 `query_platform_tool` 或 `run_platform_tool`，传 `name` 和原参数对象 `arguments`。沿用原权限、确认和回执，结果不明不换入口重试。只有按需查找后仍不可用或老版本确实缺失，才报告缺项。
+
 使用用户已连接的研发效能平台 MCP，按客户端实际命名空间调用工具，不内置服务器地址或凭据。使用 `list_applications`、`list_environments`、`list_api_documents`、`get_api_document`、`compare_api_documents`、`report_api_document`、`confirm_platform_action`、`get_platform_action`。只读请求仅需查询能力；缺工具或上报权限时引导重新连接/授权，不绕过网关改用直接 HTTP。
 
 ## 明确来源和目标
+
+- 日常上报直接用 `list_api_documents` 核对已有版本。完整文档用 `report_api_document`，基于已有修订的局部修改用 `patch_api_document`，两者择一。核对预览后仍按下文确认，保留原确认编号和上报回执。只读查找、比较、单接口详情等按需使用。
 
 - 用平台记录确认稳定应用标识和文档环境；复用用户已确认的应用、环境、范围及本次任务中的生成授权，不要求重新确认相同信息。文档版本按应用与环境隔离，不把测试环境文档登记为生产。
 - 先读取 `list_applications` 的当前可见应用，结合用户已确认的映射、仓库现有平台绑定及应用/模块配置核对归属。展示名、目录名、Maven/Gradle 模块名、OpenAPI 标题可能与平台应用标识不同；它们只是查找线索，不能据此认定是独立应用或自动绑定到名字相近的应用。明确映射且目标在可见列表中时直接沿用；模块之间有依赖不代表接口归属相同。

@@ -28,31 +28,34 @@ type debugSQLDocument struct {
 }
 
 type changeEvent struct {
-	OperationID   string   `json:"operation_id"`
-	Actor         string   `json:"actor"`
-	Service       string   `json:"service"`
-	Environment   string   `json:"environment"`
-	SessionRef    string   `json:"session_ref,omitempty"`
-	WorkItemID    int64    `json:"work_item_id"`
-	ChangeID      int64    `json:"debug_change_id,omitempty"`
-	PromotedID    int64    `json:"promoted_change_id,omitempty"`
-	Digest        string   `json:"digest"`
-	Status        string   `json:"status"`
-	CreatedAt     int64    `json:"created_at"`
-	StartedAt     int64    `json:"started_at,omitempty"`
-	Detail        string   `json:"detail,omitempty"`
-	Database      string   `json:"database"`
-	ResourceAlias string   `json:"resource_alias"`
-	Tables        []string `json:"tables"`
-	document      debugSQLDocument
+	OperationID      string   `json:"operation_id"`
+	Actor            string   `json:"actor"`
+	Service          string   `json:"service"`
+	Environment      string   `json:"environment"`
+	SessionRef       string   `json:"session_ref,omitempty"`
+	WorkItemID       int64    `json:"work_item_id"`
+	ChangeID         int64    `json:"debug_change_id,omitempty"`
+	PromotedID       int64    `json:"promoted_change_id,omitempty"`
+	SeparateDelivery bool     `json:"separate_delivery,omitempty"`
+	IgnoredBy        string   `json:"ignored_by,omitempty"`
+	IgnoreReason     string   `json:"ignore_reason,omitempty"`
+	Digest           string   `json:"digest"`
+	Status           string   `json:"status"`
+	CreatedAt        int64    `json:"created_at"`
+	StartedAt        int64    `json:"started_at,omitempty"`
+	Detail           string   `json:"detail,omitempty"`
+	Database         string   `json:"database"`
+	ResourceAlias    string   `json:"resource_alias"`
+	Tables           []string `json:"tables"`
+	document         debugSQLDocument
 }
 
-const changeEventSelect = `SELECT operation_id,actor,service,environment,session_ref,work_item_id,COALESCE(change_id,0),promoted_id,digest,status,created_at,started_at,detail,document FROM change_events`
+const changeEventSelect = `SELECT operation_id,actor,service,environment,session_ref,work_item_id,COALESCE(change_id,0),promoted_id,digest,status,created_at,started_at,detail,document,separate_delivery,ignored_by,ignore_reason FROM change_events`
 
 func scanChangeEvent(row rowScanner) (*changeEvent, error) {
 	event := &changeEvent{}
 	var raw string
-	err := row.Scan(&event.OperationID, &event.Actor, &event.Service, &event.Environment, &event.SessionRef, &event.WorkItemID, &event.ChangeID, &event.PromotedID, &event.Digest, &event.Status, &event.CreatedAt, &event.StartedAt, &event.Detail, &raw)
+	err := row.Scan(&event.OperationID, &event.Actor, &event.Service, &event.Environment, &event.SessionRef, &event.WorkItemID, &event.ChangeID, &event.PromotedID, &event.Digest, &event.Status, &event.CreatedAt, &event.StartedAt, &event.Detail, &raw, &event.SeparateDelivery, &event.IgnoredBy, &event.IgnoreReason)
 	if err != nil {
 		return nil, err
 	}
@@ -188,14 +191,19 @@ func (s *Store) startDebugSQL(ctx context.Context, event *changeEvent) (*changeE
 		return nil, err
 	}
 	event.StartedAt, event.Status, event.ChangeID = started, "running", change.ID
-	operation, environment, plan := event.OperationID, event.Environment, event.document.Plan
-	plan.ChangeIDs = []int64{change.ID}
+	go s.executeDebugSQL(event.OperationID, event.Environment, event.executionPlan(), change)
+	return event, nil
+}
+
+// Previews are frozen before the debug change receives its durable ID.
+func (event *changeEvent) executionPlan() SQLExecutionPlan {
+	plan := event.document.Plan
+	plan.ChangeIDs = []int64{event.ChangeID}
 	plan.Statements = append([]SQLStatement(nil), plan.Statements...)
 	for pos := range plan.Statements {
-		plan.Statements[pos].ChangeID = change.ID
+		plan.Statements[pos].ChangeID = event.ChangeID
 	}
-	go s.executeDebugSQL(operation, environment, plan, change)
-	return event, nil
+	return plan
 }
 
 func (s *Store) executeDebugSQL(operation, environment string, plan SQLExecutionPlan, change *Change) {
@@ -225,6 +233,71 @@ func (s *Store) executeDebugSQL(operation, environment string, plan SQLExecution
 		status, detail = "uncertain", "执行结果待核对，请查看原回执"
 	}
 	_, _ = s.db.Exec(`UPDATE change_events SET status=?,detail=? WHERE operation_id=? AND status IN ('running','uncertain')`, status, detail, operation)
+}
+
+// Preserve explicit delivery boundaries when standard orchestration groups
+// changes by database. No SQL text heuristics are used here.
+func (s *Store) separateSQLChanges(ids []int64) (map[int64]bool, error) {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.db.Query(`SELECT promoted_id FROM change_events WHERE separate_delivery=1 AND promoted_id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	separate := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		separate[id] = true
+	}
+	return separate, rows.Err()
+}
+
+// A promoted change has a new ID. Reuse only its own original development
+// receipt, never a different operation that happens to have the same script.
+func (s *Store) appliedDebugSQL(c *Change, destination *ResourceConnection, environment string) (*AppliedSQLChange, error) {
+	if c.ID <= 0 {
+		return nil, nil
+	}
+	event, err := scanChangeEvent(s.db.QueryRow(changeEventSelect+` WHERE promoted_id=? ORDER BY change_id LIMIT 1`, c.ID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	plan := event.executionPlan()
+	original := *destination
+	original.Name = plan.Connection
+	sameTarget := plan.Database == destination.Config["database"] && plan.DestinationDigest == sqlDestination(&original)
+	if event.Environment != environment {
+		if sameTarget || (plan.Database == destination.Config["database"] && (plan.Connection == destination.Name ||
+			s.sqlPhysicalTarget(plan.Connection, plan.Database) == s.sqlPhysicalTarget(destination.Name, plan.Database))) {
+			return nil, fmt.Errorf("变更 #%d 与开发调试共用目标库，请核对环境绑定", c.ID)
+		}
+		return nil, nil
+	}
+	env := s.GetEnvironment(environment)
+	proof := digestJSON([]any{c.Service, c.SQL})
+	if !sameTarget || env == nil || env.Purpose != "development" || env.Protected ||
+		event.Status != "success" || event.ChangeID <= 0 || plan.NodeID != "debug-"+event.OperationID ||
+		len(plan.ChangeDigests) != 1 || plan.ChangeDigests[0] != proof || event.Service != c.Service ||
+		event.Digest != digestJSON([]any{c.Service, environment, plan.DestinationDigest, c.SQL}) {
+		return nil, fmt.Errorf("变更 #%d 的开发调试目标或内容已变化，请核对原回执 %s", c.ID, event.OperationID)
+	}
+	var status, ledgerDigest string
+	err = s.db.QueryRow(`SELECT status,digest FROM sql_execution_ledger WHERE connection=? AND database_name=? AND change_id=? AND run_id=0 AND node_id=?`,
+		plan.Connection, plan.Database, event.ChangeID, plan.NodeID).Scan(&status, &ledgerDigest)
+	if err != nil || status != "success" || ledgerDigest != sqlChangeDigest(&plan, event.ChangeID) {
+		return nil, fmt.Errorf("变更 #%d 的调试台账无法验证，请核对原回执 %s", c.ID, event.OperationID)
+	}
+	return &AppliedSQLChange{ChangeID: c.ID, NodeID: plan.NodeID, Service: c.Service, Alias: c.SQL.ResourceAlias,
+		ChangeDigest: proof, DestinationDigest: sqlDestination(destination), LedgerDigest: ledgerDigest}, nil
 }
 
 func (s *Store) debugSQLLedger(plan *SQLExecutionPlan, changeID int64) (string, string, error) {

@@ -15,7 +15,7 @@ func TestCapabilityRegistryMatchesMCPListForToken(t *testing.T) {
 	svc := NewToolService(Upstreams{})
 	token, secret, _ := store.Create(CreateTokenRequest{Owner: "alice", Name: "agent", Scopes: []string{"delivery:prepare", "changes:read", "changes:write", "resources:read"}, Applications: []string{"*"}, Environments: []string{"test"}})
 	h := NewMCPHandler(store, svc)
-	r := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	r := httptest.NewRequest("POST", "/mcp?profile=full", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	r.Header.Set("Authorization", "Bearer "+secret)
 	r.Header.Set("X-MCP-Users", `[{"username":"alice","role":"admin","enabled":true}]`)
 	w := httptest.NewRecorder()

@@ -1,7 +1,10 @@
 interface:
   display_name: "研发变更登记"
-  short_description: "登记开发变更，核对 SQL 调试回执、归属和定稿范围"
-  default_prompt: "使用 $devops-change-report 核对当前工作项的开发变更和 SQL 调试候选，整理本次交付范围。"
+  short_description: "随需求开发和 Bug 修复自动登记代码、SQL 与配置草稿，交接前查漏"
+  default_prompt: "使用 $devops-change-report 随本次开发自动登记变更，复用本人原草稿，回读清单并说明缺项。"
+
+policy:
+  allow_implicit_invocation: true
 
 dependencies:
   tools:

@@ -2,12 +2,108 @@ package devtools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"logplatform/internal/deploy"
 )
+
+func TestDevelopmentRegistrationWithDraftScopes(t *testing.T) {
+	svc, key, st, id, writes := changesFixture(t)
+	key.Applications = []string{"*"}
+	key.Scopes = append(key.Scopes, "workitems:read")
+	work := map[string]any{"work_item_id": id, "compact": true}
+	read := func() map[string]any {
+		return mapValue(docCall(t, svc, key, "get_task_context", work))
+	}
+	before := mapValue(read()["change_registration"])
+	if writes.Load() != 0 || intArg(before, "tasks", -1) != 0 || before["write_scope"] != true {
+		t.Fatal("read created a task or required delivery scopes", before)
+	}
+	hub := deploy.NewLogHub()
+	server := httptest.NewServer(deploy.Routes(st, deploy.NewBuilder(st, t.TempDir(), hub), hub, "", deploy.NewStepLib(t.TempDir())))
+	defer server.Close()
+	svc.up.Deploy = server.URL
+	save := func(digest any, delta []any) map[string]any {
+		return map[string]any{"work_item_id": id, "content": map[string]any{"digest": digest, "changes": delta}}
+	}
+	reject := func(token *AccessToken, input map[string]any) {
+		t.Helper()
+		if _, _, _, err := svc.Call(context.Background(), token, "save_work_loop_changes", input); err == nil {
+			t.Fatal("unexpected draft acceptance")
+		}
+	}
+	rows := developmentChanges()
+	for _, row := range rows {
+		mapValue(row)["service"] = "orders"
+	}
+	batch := save(before["digest"], rows)
+	invalid := mapValue(cloneJSON(batch))
+	mapValue(invalid["content"])["mark_ready"] = true
+	reject(key, invalid)
+	invalid = mapValue(cloneJSON(batch))
+	invalid["task_id"] = "wrong"
+	reject(key, invalid)
+	readonly := *key
+	readonly.Scopes = []string{"workitems:read", "changes:read"}
+	reject(&readonly, batch)
+	if intArg(mapValue(read()["change_registration"]), "tasks", -1) != 0 {
+		t.Fatal("invalid request created a follow")
+	}
+	first := mapValue(docCall(t, svc, key, "save_work_loop_changes", batch))
+	ids := mapValue(first["draft_receipt"])["change_ids"].([]any)
+	if len(ids) != 3 || first["confirmation_id"] != nil {
+		t.Fatal("expected code, SQL and Nacos in one draft save")
+	}
+	reject(key, batch) // stale digest must never create duplicate rows
+	svc = NewToolService(Upstreams{Deploy: server.URL})
+	snapshot := read()
+	raw, _ := json.Marshal(snapshot)
+	index := mapValue(snapshot["change_registration"])
+	if intArg(index, "tasks", -1) != 1 || intArg(index, "count", -1) != 3 ||
+		!strings.Contains(string(raw), "开发变更") || !strings.Contains(string(raw), stringArg(first, "id")) ||
+		strings.Contains(string(raw), "ALTER TABLE") || strings.Contains(string(raw), "datasource.password") {
+		t.Fatal("unexpected registration summary", string(raw))
+	}
+	code := mapValue(rows[0])
+	code["id"], code["title"] = ids[0], "更新订单字段"
+	update := save(index["digest"], []any{code})
+	other := *key
+	other.Owner = "bob"
+	reject(&other, update)
+	second := mapValue(docCall(t, svc, key, "save_work_loop_changes", update))
+	if second["id"] != first["id"] || mapValue(second["draft_receipt"])["change_ids"].([]any)[0] != ids[0] {
+		t.Fatal("lost original task or draft")
+	}
+	d, err := st.WorkDelivery(id)
+	if err != nil || len(d.Changes) != 3 || d.Changes[0].Title != code["title"] {
+		t.Fatal("did not resume existing draft", err)
+	}
+	for _, c := range d.Changes {
+		if c.Status != deploy.ChangeDraft || c.Owner != key.Owner {
+			t.Fatal("unexpected change state")
+		}
+	}
+	docCall(t, svc, key, "control_change_tracking", map[string]any{"task_id": second["id"], "revision": second["revision"], "action": "pause"})
+	reject(key, save(d.Digest, rows))
+	if intArg(mapValue(read()["change_registration"]), "tasks", -1) != 1 {
+		t.Fatal("bypassed paused task")
+	}
+}
+
+func TestRegistrationHintOutsideFrozenPreview(t *testing.T) {
+	plan := map[string]any{"sql_review": []any{map[string]any{"pending": 2}}, "digest": "original"}
+	preview := map[string]any{"plan": plan}
+	before := fingerprint(preview)
+	out := map[string]any{"preview": preview}
+	registrationHint("publish_delivery", out)
+	if mapValue(out["change_registration"])["sql_review"] == nil || fingerprint(preview) != before {
+		t.Fatal("missing advisory or mutated frozen preview")
+	}
+}
 
 // Exercise the MCP contract with the real store and routes, without any delivery environment.
 func TestDraftTrackingIncrementalMCP(t *testing.T) {

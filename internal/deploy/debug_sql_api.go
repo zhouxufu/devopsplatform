@@ -15,12 +15,16 @@ import (
 const debugSQLPath = "/api/workbench/dbms/debug-sql"
 
 type changeEventSelection struct {
-	IDs         []string `json:"operation_ids"`
-	WorkItemID  int64    `json:"work_item_id"`
-	Service     string   `json:"service,omitempty"`
-	Environment string   `json:"environment,omitempty"`
-	Intent      string   `json:"intent,omitempty"`
-	Verify      string   `json:"verify,omitempty"`
+	IDs            []string `json:"operation_ids"`
+	SeparateIDs    []string `json:"separate_operation_ids,omitempty"`
+	WorkItemID     int64    `json:"work_item_id"`
+	Service        string   `json:"service,omitempty"`
+	Environment    string   `json:"environment,omitempty"`
+	Intent         string   `json:"intent,omitempty"`
+	Verify         string   `json:"verify,omitempty"`
+	Decision       string   `json:"decision,omitempty"`
+	Reason         string   `json:"reason,omitempty"`
+	UnassignedOnly bool     `json:"unassigned_only,omitempty"`
 }
 
 func (s *Store) listChangeEvents(r *http.Request, actor string) ([]*changeEvent, error) {
@@ -87,11 +91,25 @@ func (s *Store) mutateChangeEvents(ctx context.Context, actor string, selection 
 		}
 	}
 	selection.Intent, selection.Verify = strings.TrimSpace(selection.Intent), strings.TrimSpace(selection.Verify)
+	selection.Reason = strings.TrimSpace(selection.Reason)
+	if selection.Decision != "" {
+		if promote || (selection.Decision != "ignore" && selection.Decision != "restore") ||
+			(selection.Decision == "ignore" && (selection.Reason == "" || len([]rune(selection.Reason)) > 500)) {
+			return nil, fmt.Errorf("请选择忽略或恢复，忽略须说明原因（最多 500 字）")
+		}
+	}
 	if promote && (selection.WorkItemID == 0 || selection.Intent == "" || selection.Verify == "" || len(selection.Intent) > 2000 || len(selection.Verify) > 2000) {
 		return nil, fmt.Errorf("定稿须关联工作项并填写变更意图和验证方法，各最多 2000 字节")
 	}
 	ids := slices.Clone(selection.IDs)
 	slices.Sort(ids)
+	separate := make(map[string]bool, len(selection.SeparateIDs))
+	for _, id := range selection.SeparateIDs {
+		if _, selected := slices.BinarySearch(ids, id); !promote || !selected || separate[id] {
+			return nil, fmt.Errorf("单独定稿的回执必须在本次选择内且不能重复")
+		}
+		separate[id] = true
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -118,7 +136,28 @@ func (s *Store) mutateChangeEvents(ctx context.Context, actor string, selection 
 		if err != nil || event.Status == "preview" || (selection.Service != "" && selection.Service != event.Service) || (selection.Environment != "" && selection.Environment != event.Environment) {
 			return nil, fmt.Errorf("调试记录不存在或不在本次范围")
 		}
-		if !promote {
+		if selection.Decision != "" {
+			if event.WorkItemID != selection.WorkItemID || event.WorkItemID == 0 && event.Actor != actor ||
+				event.PromotedID != 0 || (event.Status != "success" && event.Status != "failed") {
+				return nil, fmt.Errorf("仅可处理原范围内尚未定稿、结果明确的记录")
+			}
+			if selection.Decision == "ignore" {
+				if event.IgnoredBy != "" && (event.IgnoredBy != actor || event.IgnoreReason != selection.Reason) {
+					return nil, fmt.Errorf("记录已由其他操作处理，请刷新核对")
+				}
+				event.IgnoredBy, event.IgnoreReason = actor, selection.Reason
+			} else {
+				event.IgnoredBy, event.IgnoreReason = "", ""
+			}
+			if _, err := tx.Exec(`UPDATE change_events SET ignored_by=?,ignore_reason=? WHERE operation_id=?`, event.IgnoredBy, event.IgnoreReason, id); err != nil {
+				return nil, err
+			}
+		} else if event.IgnoredBy != "" {
+			return nil, fmt.Errorf("记录已忽略，请先恢复再处理")
+		} else if !promote {
+			if selection.UnassignedOnly && event.WorkItemID != 0 && event.WorkItemID != selection.WorkItemID {
+				return nil, fmt.Errorf("记录已关联其他工作项，请刷新核对")
+			}
 			if event.Actor != actor || event.PromotedID != 0 {
 				return nil, fmt.Errorf("仅可调整本人尚未定稿的调试记录")
 			}
@@ -136,10 +175,8 @@ func (s *Store) mutateChangeEvents(ctx context.Context, actor string, selection 
 	if promote {
 		slices.SortFunc(results, func(left, right *changeEvent) int { return cmp.Compare(left.ChangeID, right.ChangeID) })
 		for _, event := range results {
-			if event.PromotedID == 0 {
-				if err := s.promoteSQLEvent(tx, event, actor, selection.Intent, selection.Verify); err != nil {
-					return nil, err
-				}
+			if err := s.promoteSQLEvent(tx, event, actor, selection.Intent, selection.Verify, separate[event.OperationID]); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -149,12 +186,26 @@ func (s *Store) mutateChangeEvents(ctx context.Context, actor string, selection 
 	return results, nil
 }
 
-func (s *Store) promoteSQLEvent(tx *deployTx, event *changeEvent, actor, intent, verify string) error {
+func (s *Store) promoteSQLEvent(tx *deployTx, event *changeEvent, actor, intent, verify string, separate bool) error {
+	// The original operation is the retry key, including for intentional repeats.
+	if event.PromotedID > 0 {
+		if separate != event.SeparateDelivery {
+			return fmt.Errorf("回执 %s 已定稿为变更 #%d，合并方式有变化，请核对该项交付次数", event.OperationID, event.PromotedID)
+		}
+		return nil
+	}
 	var existing int64
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(promoted_id),0) FROM change_events WHERE work_item_id=? AND `+s.changeEventMatch("actor")+` AND digest=?`, event.WorkItemID, event.Actor, event.Digest).Scan(&existing); err != nil {
-		return err
+	if !separate {
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(promoted_id),0) FROM change_events WHERE separate_delivery=0 AND work_item_id=? AND `+s.changeEventMatch("actor")+` AND digest=?`, event.WorkItemID, event.Actor, event.Digest).Scan(&existing); err != nil {
+			return err
+		}
 	}
 	if existing > 0 {
+		current, err := scanChange(tx.QueryRow(changeSelect+` WHERE id=? AND EXISTS (SELECT 1 FROM work_item_changes WHERE work_item_id=? AND change_id=changes.id)`, existing, event.WorkItemID))
+		if err != nil || current.Status != ChangeReady || current.Service != event.Service || loadChangePayload(tx, &current) != nil ||
+			current.SQL == nil || digestJSON(current.SQL) != digestJSON(event.document.Script) {
+			return fmt.Errorf("已定稿变更 #%d 的内容、状态或归属已变化，请核对该项", existing)
+		}
 		event.PromotedID = existing
 	} else {
 		change := &Change{Kind: "mysql", Service: event.Service, Owner: event.Actor, Title: "数据库变更 · " + event.ResourceAlias, Summary: intent + "\n\n验证：" + verify, Status: ChangeReady, SQL: &event.document.Script}
@@ -177,13 +228,14 @@ func (s *Store) promoteSQLEvent(tx *deployTx, event *changeEvent, actor, intent,
 		if err := recordResearchRelation(tx, event.WorkItemID, actor, "participant"); err != nil {
 			return err
 		}
-		activity, _ := json.Marshal(map[string]any{"change_id": change.ID, "title": change.Title, "kind": change.Kind, "status": change.Status, "source_actor": event.Actor, "operation_id": event.OperationID, "intent": intent, "verify": verify})
+		activity, _ := json.Marshal(map[string]any{"change_id": change.ID, "title": change.Title, "kind": change.Kind, "status": change.Status, "source_actor": event.Actor, "operation_id": event.OperationID, "separate": separate, "intent": intent, "verify": verify})
 		if _, err := tx.Exec(`INSERT INTO research_activity(work_item_id,actor,kind,content,created_at) VALUES(?,?,'change-created',?,?)`, event.WorkItemID, actor, string(activity), time.Now().Unix()); err != nil {
 			return err
 		}
 		event.PromotedID = change.ID
 	}
-	_, err := tx.Exec(`UPDATE change_events SET promoted_id=? WHERE operation_id=?`, event.PromotedID, event.OperationID)
+	event.SeparateDelivery = separate
+	_, err := tx.Exec(`UPDATE change_events SET promoted_id=?, separate_delivery=? WHERE operation_id=?`, event.PromotedID, separate, event.OperationID)
 	return err
 }
 
@@ -258,11 +310,15 @@ func registerDebugSQLRoutes(mux *http.ServeMux, s *Store) {
 	handle("GET "+debugSQLPath, func(w http.ResponseWriter, r *http.Request, actor string) error {
 		events, err := s.listChangeEvents(r, actor)
 		if err == nil {
-			deliveryJSON(w, map[string]any{"events": events, "has_more": len(events) == 100})
+			out := map[string]any{"events": events, "has_more": len(events) == 100}
+			if r.URL.Query().Get("unassigned_only") == "true" && r.URL.Query().Get("suggest") == "true" {
+				out["suggestions"] = s.sqlSessionSuggestions(r.Context(), actor, events)
+			}
+			deliveryJSON(w, out)
 		}
 		return err
 	})
-	for _, action := range []string{"attach", "promote"} {
+	for _, action := range []string{"attach", "promote", "review"} {
 		handle("POST "+debugSQLPath+"/"+action, func(w http.ResponseWriter, r *http.Request, actor string) error {
 			var selection changeEventSelection
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&selection); err != nil {
@@ -273,6 +329,9 @@ func registerDebugSQLRoutes(mux *http.ServeMux, s *Store) {
 			}
 			if selection.Environment != r.URL.Query().Get("environment") && r.URL.Query().Get("environment") != "" {
 				return fmt.Errorf("环境超出本次范围")
+			}
+			if (selection.Decision != "") != (action == "review") {
+				return fmt.Errorf("调试记录处理方式不匹配")
 			}
 			out, err := s.mutateChangeEvents(r.Context(), actor, selection, action == "promote")
 			if err == nil {

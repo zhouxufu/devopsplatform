@@ -25,6 +25,7 @@ const states=computed(()=>[
 const visibleCount=computed(()=>groups.value.reduce((n,g)=>n+g.changes.length,0))
 const applications=computed(()=>[...new Set(props.changes.map(c=>c.service).filter(Boolean))].map(name=>applicationOption(props.services.find(s=>s.name===name)||{name})))
 const kinds=computed(()=>[...new Set(props.changes.map(c=>c.kind))].map(value=>({value,label:changeKinds[value]||value})))
+const typeSummary=computed(()=>kinds.value.map(k=>k.label+' '+props.changes.filter(c=>c.kind===k.value).length+' 项').join(' · '))
 const appLabel=name=>applications.value.find(a=>a.value===name)?.label||'未指定应用'
 const person=account=>sourcePerson(account,props.people)
 const risk={low:'低风险',medium:'中风险',high:'高风险'}
@@ -36,15 +37,15 @@ function clear(){application.value='';kind.value='';query.value='';state.value='
 <template>
  <section class="min-w-0 space-y-6" aria-label="工作项变更总览" :aria-busy="loading">
   <div class="flex flex-wrap items-center justify-between gap-3">
-   <div><h3 class="text-lg font-semibold">变更总览</h3><p class="text-sm text-muted-foreground">共 {{changes.length}} 项 · {{changes.filter(c=>c.status==='ready').length}} 项就绪</p></div>
+   <div><h3 class="text-lg font-semibold">变更总览</h3><p class="text-sm text-muted-foreground">{{typeSummary||'暂无变更'}} · {{changes.filter(c=>c.status==='ready').length}}/{{changes.length}} 项就绪</p></div>
    <div class="flex flex-wrap gap-2"><Button variant="ghost" :disabled="loading" @click="emit('retry')"><Spinner v-if="loading"/>刷新</Button><Button variant="outline" :disabled="loading||!!error" @click="emit('handoff')">复制给 Agent</Button><Button @click="emit('edit')">登记变更</Button></div>
   </div>
+  <ChangeEventList :key="workItemId" :work-item-id="workItemId" :request="debugRequest" :changes="changes" @promoted="emit('retry')"/>
   <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(150px,220px)_minmax(130px,170px)]">
    <Input v-model="query" aria-label="搜索变更内容" placeholder="搜索标题、分支、SQL 或配置项"/>
    <OptionPicker v-model="application" :options="applications" all-label="全部应用" aria-label="筛选变更应用"/>
    <OptionPicker v-model="kind" :options="kinds" all-label="全部类型" aria-label="筛选变更类型"/>
   </div>
-  <ChangeEventList :key="workItemId" :work-item-id="workItemId" :request="debugRequest" @promoted="emit('retry')"/>
   <div class="flex flex-wrap gap-1" role="group" aria-label="变更状态"><Button v-for="option in states" :key="option.key" size="sm" :variant="state===option.key?'secondary':'ghost'" :aria-pressed="state===option.key" @click="state=option.key">{{option.label}} {{option.count}}</Button></div>
   <div v-if="loading" role="status" class="flex items-center gap-2 py-8 text-muted-foreground"><Spinner/>正在读取全部变更</div>
   <Empty v-else-if="error"><EmptyHeader><EmptyTitle>变更内容读取失败</EmptyTitle><EmptyDescription>{{error}}</EmptyDescription></EmptyHeader><Button variant="outline" @click="emit('retry')">重试读取</Button></Empty>

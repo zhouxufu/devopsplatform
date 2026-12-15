@@ -380,7 +380,14 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 			deliveryWriteError(w, 409, e)
 			return
 		}
-		deliveryJSON(w, g)
+		var hints []sqlReviewHint
+		if g.Change != nil {
+			hints = s.pendingSQLReview(r, g.Change.Request, nil)
+		}
+		deliveryJSON(w, struct {
+			*ServiceDeploymentGrant
+			SQLReview []sqlReviewHint `json:"sql_review,omitempty"`
+		}{g, hints})
 	})
 	mux.HandleFunc("POST /api/service-deployments", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

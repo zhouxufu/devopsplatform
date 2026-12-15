@@ -85,7 +85,7 @@ func (s *Store) appliedSQLChange(c *Change, destination *ResourceConnection, env
 		}
 		return &AppliedSQLChange{c.ID, e.run, e.node, c.Service, c.SQL.ResourceAlias, proof, sqlDestination(destination), e.digest}, nil
 	}
-	return nil, nil
+	return s.appliedDebugSQL(c, destination, environment)
 }
 
 func (s *Store) verifySQLReuse(p *SQLExecutionPlan, environment string) error {
@@ -102,7 +102,7 @@ func (s *Store) verifySQLReuse(p *SQLExecutionPlan, environment string) error {
 		if err != nil {
 			return err
 		}
-		if found == nil || found.RunID != skip.RunID || found.LedgerDigest != skip.LedgerDigest {
+		if found == nil || found.RunID != skip.RunID || found.NodeID != skip.NodeID || found.LedgerDigest != skip.LedgerDigest {
 			return fmt.Errorf("历史成功记录变化，请重新预检")
 		}
 	}

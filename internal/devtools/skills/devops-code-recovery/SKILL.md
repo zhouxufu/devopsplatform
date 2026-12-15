@@ -2,10 +2,12 @@
 name: devops-code-recovery
 description: 通过研发效能平台 MCP 读取原交付任务的冻结冲突上下文，在本地独立 Git 工作区解决冲突，预览冲突解决提交，经授权推送并恢复原任务。适用于用户明确要求处理交付代码冲突或恢复原代码准备；普通编码、变更登记不自动合并、推送或构建。
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # 原交付代码冲突恢复
+
+优先直接调用已列出的工具。精简模式下，未列出的工具先用 `find_platform_tools(name=原工具名)` 获取参数定义。按返回的 `via` 使用 `query_platform_tool` 或 `run_platform_tool`，传 `name` 和原参数对象 `arguments`。沿用原权限、确认和回执，结果不明不换入口重试。只有按需查找后仍不可用或老版本确实缺失，才报告缺项。
 
 使用用户已连接的研发效能平台 MCP，按客户端实际命名空间调用 `get_code_conflict`、`get_code_preparation`、`resume_code_preparation`、`confirm_platform_action`、`get_platform_action`。缺工具时引导重新连接；缺权限时说明所需 `builds:read` / `delivery:prepare`、本人 Key 与应用/环境范围，不改用管理端口或索取聊天中的凭据。当前 MCP 恢复仅开放非受保护开发/测试环境，其他环境在原交付页面处理。
 

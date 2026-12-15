@@ -20,12 +20,18 @@ type BuildListPage struct {
 }
 
 func (s *Store) ensureBuildWorkbenchIndexes() error {
-	for _, v := range []struct{ table, name, columns string }{
-		{"pipeline_runs", "idx_build_runs_service", "service,id"},
-		{"artifacts", "idx_build_artifacts_service", "service,id"},
-		{"release_orders", "idx_build_releases_service", "service,id"},
-		{"release_orders", "idx_build_artifact_releases", "artifact_id,status"},
-	} {
+	return s.ensureIndexes(
+		storeIndex{"pipeline_runs", "idx_build_runs_service", "service,id"},
+		storeIndex{"artifacts", "idx_build_artifacts_service", "service,id"},
+		storeIndex{"release_orders", "idx_build_releases_service", "service,id"},
+		storeIndex{"release_orders", "idx_build_artifact_releases", "artifact_id,status"},
+	)
+}
+
+type storeIndex struct{ table, name, columns string }
+
+func (s *Store) ensureIndexes(indexes ...storeIndex) error {
+	for _, v := range indexes {
 		statement := "CREATE INDEX IF NOT EXISTS " + v.name + " ON " + v.table + "(" + v.columns + ")"
 		if s.db.dialect == "mysql" {
 			var count int

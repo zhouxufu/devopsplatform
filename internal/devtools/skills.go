@@ -191,7 +191,8 @@ func (s *ToolService) callWorkflowSkill(token *AccessToken, name string, args ma
 		return nil, err
 	}
 	visible := map[string]bool{}
-	for _, t := range s.VisibleTools(token) {
+	// A Skill can also use the tools discovered on demand.
+	for _, t := range s.authorizedTools(token) {
 		visible[t.Name] = true
 	}
 	for i := range catalog {

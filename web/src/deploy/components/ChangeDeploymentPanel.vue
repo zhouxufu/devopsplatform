@@ -2,12 +2,19 @@
 import {computed, inject, onBeforeUnmount, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import DeliveryDispatchSummary from './DeliveryDispatchSummary.vue'
+import SQLReviewNotice from './SQLReviewNotice.vue'
 import OptionPicker from '../../shared/components/OptionPicker.vue'
 import {Accordion,AccordionItem,AccordionTrigger,AccordionContent,Button, Spinner} from '../../shared/shadcn-ui.js'
 import {randomUUID} from '../../shared/uuid.js'
 import {publicationDifference, differenceLines} from '../publicationDifference.js'
 
-const props=defineProps({changes:Array, request:Object, preparationId:Number, taskId:String})
+const props=defineProps({changes:Array, request:Object, preparationId:Number, taskId:String,editable:Boolean,refreshing:Boolean})
+const emit=defineEmits(['include'])
+const reviewing=ref(false)
+function includeReviewed(ids,work){
+  grant.value=null
+  emit('include',ids,work)
+}
 const api=inject('api'), route=useRoute(), router=useRouter()
 const grant=ref(null), task=ref(null), busy=ref(false), error=ref('')
 let timer, sequence=0, requestId=''
@@ -90,9 +97,11 @@ onBeforeUnmount(()=>{sequence++;clearTimeout(timer)})
     </template>
     <template v-else>
       <div v-if="!grant && spec.delivery && !preparationId" v-for="app in codeApps" :key="app" class="flex items-center gap-3"><span>{{app}}</span><OptionPicker :aria-label="app+'发布方式'" :model-value="modes[app]||request?.code_modes?.[app]||'merge'" :options="choices" :disabled="busy" @update:model-value="v=>modes={...modes,[app]:v}"/></div>
-      <Button v-if="!grant" :disabled="busy" @click="preview"><Spinner v-if="busy"/>预览整次发布</Button>
+      <Button v-if="!grant" :disabled="busy||refreshing" @click="preview"><Spinner v-if="busy||refreshing"/>预览整次发布</Button>
       <template v-else>
         <h3 class="font-semibold">{{grant.spec.service || '本次交付'}} 发布到 {{grant.spec.environment}}</h3>
+        <SQLReviewNotice :hints="grant.sql_review" :changes="changes" :checklist="grant.change.publication_scope?.checklist" :busy="busy"
+          :editable="editable&&!preparationId" @writing="v=>reviewing=v" @include="includeReviewed"/>
         <section v-if="difference" aria-live="polite" class="space-y-1">
           <h4 class="font-semibold">发布预览已更新</h4>
           <p v-for="(line,index) in differenceLines(difference)" :key="index" class="break-words text-sm">{{line}}</p>
@@ -105,7 +114,7 @@ onBeforeUnmount(()=>{sequence++;clearTimeout(timer)})
         <p v-if="grant.change.publication_scope?.requires_review" class="text-sm">执行前需要独立审批<span v-if="grant.change.publication_scope.environment_reviewers?.length"> · {{grant.change.publication_scope.environment_reviewers.join('、')}}</span></p>
         <ol class="list-decimal pl-6 text-sm"><li v-if="grant.change.mark_ready_draft_digest">校验并将变更 #{{grant.spec.change_id}} 标为就绪</li><li v-for="n in [...grant.change.preparation_steps,...grant.change.release_steps]" :key="n.kind+':'+n.id">{{n.name}}<span v-if="Object.hasOwn(grant.spec.delivery?.skipped_nodes||{},n.id)"> · 本次跳过</span><span v-if="n.depends_on?.length"> · 前置：{{n.depends_on.map(id=>grant.change.release_steps.find(n=>n.id===id)?.name||id).join('、')}}</span><span v-if="n.approvers?.length"> · {{n.approvers.join('、')}}</span><div v-for="test in n.extension?.tests" :key="test.service">{{test.service}} · 回归测试集 #{{test.suite_id}}（修订 {{test.suite_revision}}） · {{test.target_key}}</div></li></ol>
         </template>
-        <div class="flex gap-2"><Button :disabled="busy" @click="confirm"><Spinner v-if="busy"/>{{difference?'确认差异并发布到':'确认并发布到'}} {{grant.spec.environment}}</Button><Button variant="ghost" :disabled="busy" @click="grant=null">返回</Button></div>
+        <div class="flex gap-2"><Button :disabled="busy||reviewing" @click="confirm"><Spinner v-if="busy"/>{{difference?'确认差异并发布到':'确认并发布到'}} {{grant.spec.environment}}</Button><Button variant="ghost" :disabled="busy||reviewing" @click="grant=null">返回</Button></div>
       </template>
     </template>
     <p v-if="error" role="alert" class="text-sm text-destructive">{{error}}</p>

@@ -30,7 +30,10 @@ func workLoopTools() []Tool {
 		makeTool("follow_work_item", "接手或找回本人需求／Bug 的开发记录，仅登记本人草稿；发布时单独确认交付范围", "changes:write", map[string]any{"work_item_id": id, "applications": map[string]any{"type": "array", "items": str, "minItems": 0, "maxItems": 10}}, "work_item_id"),
 		makeTool("list_work_loops", "读取本人工作项跟进任务和轮次", "workitems:read", map[string]any{"work_item_id": id}, "work_item_id"),
 		makeTool("get_work_loop", "读取原跟进任务、阻塞原因、轮次与操作回执", "workitems:read", map[string]any{"task_id": str}, "task_id"),
-		makeTool("save_work_loop_changes", "在授权工作项增量保存本人变更。仅登记授权省略 mark_ready，返回 draft_receipt.items（新增或更新、标题、类型）及 change_ids；交付跟进授权可校验就绪", "changes:write", map[string]any{"task_id": str, "revision": id, "content": objectSchema(map[string]any{"digest": str, "changes": map[string]any{"type": "array", "items": change, "minItems": 1, "maxItems": 100}, "mark_ready": map[string]any{"type": "boolean"}}, "digest", "changes")}, "task_id", "revision", "content"),
+		{Name: "save_work_loop_changes", Title: "增量登记开发变更", Scope: "changes:write",
+			Description: "明确开发需求或修复 Bug 后默认自动登记。传 work_item_id 和 content，按本人记录增量保存草稿，更新带原 id，不用 mark_ready。已有独立授权用 task_id 和 revision 代替 work_item_id。超时查原回执，不重报。",
+			Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true},
+			InputSchema: objectSchema(map[string]any{"work_item_id": id, "task_id": str, "revision": id, "content": objectSchema(map[string]any{"digest": str, "changes": map[string]any{"type": "array", "items": change, "minItems": 1, "maxItems": 100}, "mark_ready": map[string]any{"type": "boolean"}}, "digest", "changes")}, "content")},
 		makeTool("start_work_loop_delivery", "提交本轮变更及验证说明，启动已授权的开发/测试交付", "delivery:execute", map[string]any{"task_id": str, "revision": id, "change_ids": map[string]any{"type": "array", "items": id, "minItems": 1, "maxItems": 100}, "summary": str}, "task_id", "revision", "change_ids", "summary"),
 		makeTool("advance_work_loop", "按任务授权推进一个阶段或核对原执行，无需重复人工确认；持续调用直至等待人员或终态", "delivery:execute", map[string]any{"task_id": str, "revision": id}, "task_id", "revision"),
 		makeTool("control_work_loop", "暂停、撤销、接手、恢复原任务或创建下一开发轮次", "delivery:write", map[string]any{"task_id": str, "revision": id, "action": map[string]any{"type": "string", "enum": []string{"pause", "revoke", "resume", "claim", "next_iteration"}}, "claimant": str}, "task_id", "revision", "action"),
@@ -112,6 +115,17 @@ func (s *ToolService) prepareWorkLoop(ctx context.Context, t *AccessToken, args 
 	return nil
 }
 func (s *ToolService) callWorkLoop(ctx context.Context, t *AccessToken, name string, args map[string]any) (any, error) {
+	if name == "save_work_loop_changes" {
+		if _, scoped := args["work_item_id"]; scoped {
+			if args["task_id"] != nil || args["revision"] != nil {
+				return nil, fmt.Errorf("工作项自动登记不能同时指定任务或修订")
+			}
+			return s.syncDevelopmentChanges(ctx, t, args)
+		}
+		if intArg(args, "revision", 0) <= 0 {
+			return nil, fmt.Errorf("原任务登记需要 task_id 和 revision")
+		}
+	}
 	if name == "follow_work_item" {
 		if err := draftTrackingAccess(t, true); err != nil {
 			return nil, err
