@@ -82,6 +82,10 @@ func validateRunApprovals(p *DeliveryPlan, owner string) error {
 	return nil
 }
 
+func requiresDeliveryApproval(p *DeliveryPlan) bool {
+	return deliveryReviewRequired(p) || hasApprovalNodes(p)
+}
+
 // Decisions are part of the immutable run's execution document and use the
 // same revision CAS as execution. An administrator cannot skip a stage.
 func (s *Store) ReviewDeliveryNode(id int64, actor, digest, nodeID, comment string, approve bool) (*DeliveryRun, error) {

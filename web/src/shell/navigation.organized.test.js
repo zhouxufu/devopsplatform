@@ -19,9 +19,13 @@ test('database and Redis actions are contiguous and owned by their own capabilit
  assert.deepEqual(data.items[1].items.map(s=>s.id),['redis','redis-change','redis-history'])
  for(const [plugin,label]of [['dbms','数据库'],['redis','Redis']]){const sections=availableGroups([{name:plugin}])[0].items;assert.equal(sections.length,1);assert.equal(sections[0].label,label);assert.ok(navigationLeaves(sections).every(s=>s.plugin===plugin))}
 })
-test('section headings do not introduce another expandable navigation level',()=>{
+test('navigation reveals the active subgroup without expanding its siblings',()=>{
  for(const group of navigationGroups)for(const entry of group.items)if(entry.items)assert.ok(entry.items.every(item=>!item.items))
- for(const [leaf,parent]of [['sql-history','data'],['redis-history','data'],['build','delivery'],['changes','delivery'],['orchestration','delivery'],['rules','monitoring'],['agents','logging']])assert.deepEqual(navigationOpenKeys(leaf),[parent])
+ for(const group of navigationGroups)for(const item of group.items){
+  for(const leaf of item.items||[item])assert.deepEqual(navigationOpenKeys(leaf.id),item.items?[group.id,item.id]:[group.id])
+ }
+ assert.deepEqual(navigationOpenKeys('redis-history'),['data','redis-group'])
+ assert.deepEqual(navigationOpenKeys('sql-history'),['data','database-group'])
  assert.deepEqual(navigationOpenKeys('resources'),['management'])
  assert.deepEqual(navigationOpenKeys('home'),[])
  assert.deepEqual(navigationOpenKeys('dbms',availableGroups([{name:'redis'}])),[])

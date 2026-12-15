@@ -30,8 +30,11 @@ export const navigationGroups=[
 ]
 export function navigationLeaves(nodes=navigationGroups){return nodes.flatMap(node=>node.items?navigationLeaves(node.items):[node])}
 export function navigationPath(key,nodes=navigationGroups){for(const node of nodes){if(node.id===key)return [key];const child=node.items&&navigationPath(key,node.items);if(child?.length)return [node.id,...child]}return []}
-// Section titles are MenuItemGroup labels, not expandable third-level menus.
-export function navigationOpenKeys(key,groups=navigationGroups){if(['apps','resources','mcp','plugins'].includes(key))return ['management'];const root=navigationPath(key,groups)[0];return root&&groups.some(g=>g.id===root&&g.items)?[root]:[]}
+// Reveal only ancestors of the destination. Other subgroups keep their toggle state.
+export function navigationOpenKeys(key,groups=navigationGroups){
+ if(groups===navigationGroups&&['apps','resources','mcp','plugins'].includes(key))return ['management']
+ return navigationPath(key,groups).slice(0,-1)
+}
 export function availableGroups(plugins){const names=new Set(plugins.map(p=>p.name));const filter=nodes=>nodes.flatMap(node=>{if(!node.items)return names.has(node.plugin)?[node]:[];const items=filter(node.items);return items.length?[{...node,items}]:[]});const groups=filter(navigationGroups)
  if(names.has('deploy')&&!names.has('research')){
   const delivery=groups.find(group=>group.id==='delivery')

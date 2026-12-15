@@ -24,6 +24,32 @@ func researchApprovers(raw string) []string {
 	return out
 }
 
+// Display evidence only. Scheduling still checks dependencies independently.
+func presentationStep(v *DeliveryRun) *DeliveryStep {
+	var first, failure *DeliveryStep
+	for i := range v.Steps {
+		step := &v.Steps[i]
+		if scheduleStepDone(*step) {
+			continue
+		}
+		switch step.Status {
+		case "uncertain", "timed_out", "needs_review":
+			return step
+		case "failed", "interrupted":
+			if failure == nil {
+				failure = step
+			}
+		}
+		if first == nil {
+			first = step
+		}
+	}
+	if failure != nil {
+		return failure
+	}
+	return first
+}
+
 func researchRunSummary(v *DeliveryRun) ResearchTask {
 	t := ResearchTask{ID: fmt.Sprintf("delivery:%d", v.ID), SourceKind: "delivery", RunID: v.ID, Title: v.Plan.Template.Name, Owner: v.Owner, At: v.CreatedAt, UpdatedAt: v.CreatedAt, Digest: v.Digest, Status: v.Status, ReadOnly: true, Environment: v.Plan.Environment.DisplayName}
 	t.Revision = v.Revision
@@ -49,17 +75,17 @@ func researchRunSummary(v *DeliveryRun) ResearchTask {
 	}
 	sort.Strings(t.Services)
 	done := 0
-	var current *DeliveryStep
+	current := presentationStep(v)
+	manualRecovery := false
 	for i := range v.Steps {
 		x := &v.Steps[i]
 		t.UpdatedAt = max(t.UpdatedAt, x.StartedAt, x.EndedAt)
 		for _, r := range x.Reviews {
 			t.UpdatedAt = max(t.UpdatedAt, r.At)
 		}
-		if x.Status == "success" {
+		manualRecovery = manualRecovery || x.ManualRecovery != nil
+		if scheduleStepDone(*x) {
 			done++
-		} else if current == nil {
-			current = x
 		}
 	}
 	t.Progress = fmt.Sprintf("%d / %d", done, len(v.Steps))
@@ -92,7 +118,12 @@ func researchRunSummary(v *DeliveryRun) ResearchTask {
 			t.Assignees = []string{v.Owner}
 		} else {
 			t.Stage, t.NextAction = "交付完成", "查看执行结果；运行状态以实时检测为准"
+			if manualRecovery {
+				t.Stage, t.NextAction = "含人工确认", "查看人工确认依据与原执行回执"
+			}
 		}
+	case "completed_with_exceptions":
+		t.Stage, t.NextAction, t.Assignees = "含人工处置", "核对跳过或人工完成的节点及处置依据", nil
 	case "failed":
 		t.Kind, t.NextAction, t.Assignees = "exception", "核对执行台账和日志，再按原交付恢复；不重放成功的写操作", []string{v.Owner}
 		if current != nil {
@@ -119,6 +150,13 @@ func researchRunSummary(v *DeliveryRun) ResearchTask {
 		}
 	default:
 		t.Assignees, t.NextAction = []string{v.Owner}, "查看原执行单核对状态"
+	}
+	if current != nil && (v.Status == "running" || v.Status == "failed") {
+		switch current.Status {
+		case "uncertain", "timed_out", "needs_review":
+			t.Kind, t.Assignees = "exception", []string{v.Owner}
+			t.BlockedReason, t.NextAction = current.Detail, "先核对原执行回执，结果未明确前不要重试"
+		}
 	}
 	return t
 }
@@ -184,14 +222,11 @@ func (s *Store) researchSummary(v *DeliveryRun) ResearchTask {
 			// node advanced. Do not let the old acknowledgement hide it.
 			t.EventDigest = digestJSON([]any{control.lease, control.LeaseUntil, control.State})
 		}
-		if control.State == "running" {
+		if control.State == "running" && t.Kind != "exception" {
 			t.NextAction = "协调器自动推进中；人工节点与批次观察将暂停"
 		}
 	}
-	for _, step := range v.Steps {
-		if step.Status == "success" {
-			continue
-		}
+	if step := presentationStep(v); step != nil {
 		if step.ReleaseID > 0 {
 			if child := s.GetReleaseOrder(step.ReleaseID); child != nil {
 				if child.Status == "waiting_next_batch" || child.Status == "failed" {
@@ -225,7 +260,6 @@ func (s *Store) researchSummary(v *DeliveryRun) ResearchTask {
 				}
 			}
 		}
-		break
 	}
 	return t
 }

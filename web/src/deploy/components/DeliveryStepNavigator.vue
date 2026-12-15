@@ -2,7 +2,7 @@
 import {computed, nextTick, ref, watch} from 'vue'
 import {useMediaQuery} from '@vueuse/core'
 import {ChevronDown} from '@lucide/vue'
-import {Button, Card, CardHeader, CardTitle, CardContent, Input, SidebarMenu, SidebarMenuButton, SidebarMenuItem} from '../../shared/shadcn-ui.js'
+import {Button, Card, CardHeader, CardTitle, CardContent, Input} from '../../shared/shadcn-ui.js'
 import {executionEntries, executionIssue, groupSummary} from '../executionGroups.js'
 
 const props = defineProps({steps:Array, index:Number, plan:Object, services:Array, label:Function, statusOf:Function, duration:Function})
@@ -67,11 +67,16 @@ function toggle(key) { if (expanded.value.has(key)) expanded.value.delete(key); 
               <ChevronDown aria-hidden="true" :class="['size-4 shrink-0', !isOpen(group.key) && '-rotate-90']"/>
               <span class="grid min-w-0 flex-1 gap-0.5 break-words"><span class="font-medium">{{group.title}}</span><span :class="['text-xs font-normal', group.issue?'text-destructive':'text-muted-foreground']">{{group.summary}}</span></span><small class="shrink-0 text-muted-foreground">{{group.total}} 步</small>
             </Button>
-            <SidebarMenu v-if="!grouped || isOpen(group.key)" :aria-label="grouped ? group.title+'的执行步骤' : '选择执行步骤'" :class="grouped && 'ps-3'">
-              <SidebarMenuItem v-for="{step,index:i} in group.entries" :key="step.node_id+':'+(step.service||'')"><SidebarMenuButton :data-step-index="i" class="h-auto min-h-10 items-start whitespace-normal" :is-active="index===i" :aria-current="index===i?'step':undefined" @click="select(i)"><div class="min-w-0 break-words"><div>{{i+1}}. {{step.name}}</div><small class="text-muted-foreground">{{label(step)}} {{duration(step)}}</small></div></SidebarMenuButton>
+            <ol v-if="!grouped || isOpen(group.key)" :aria-label="grouped ? group.title+'的执行步骤' : '选择执行步骤'" class="space-y-1" :class="grouped && 'ps-3'">
+              <li v-for="{step,index:i} in group.entries" :key="step.node_id+':'+(step.service||'')">
+                <Button type="button" :variant="index===i?'secondary':'ghost'" :data-step-index="i" class="h-auto min-h-10 w-full justify-start gap-2 whitespace-normal px-2 py-2 text-left" :aria-current="index===i?'step':undefined" @click="select(i)">
+                  <span class="shrink-0 text-xs tabular-nums text-muted-foreground">{{String(i+1).padStart(2,'0')}}</span>
+                  <span class="min-w-0 flex-1 break-words">{{step.name}}</span>
+                  <span class="max-w-[42%] text-right text-xs font-normal" :class="executionIssue(statusOf(step))?'text-destructive':'text-muted-foreground'">{{label(step)}}<span v-if="duration(step)" class="block tabular-nums">{{duration(step)}}</span></span>
+                </Button>
                 <slot v-if="inlineDetail && index===i"/>
-              </SidebarMenuItem>
-            </SidebarMenu>
+              </li>
+            </ol>
           </section>
         </div>
         <p v-if="!visible.length" role="status">没有匹配的步骤</p>

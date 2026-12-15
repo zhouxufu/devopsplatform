@@ -13,6 +13,9 @@ type deliveryRecord struct {
 	Status        string `json:"status"`
 	NextAction    string `json:"next_action"`
 	Continue      bool   `json:"can_continue_preparation"`
+	// Receipt provenance for display only, never used for scheduling or filters.
+	ManualEvidence bool `json:"manual_evidence,omitempty"`
+	ReviewReceipt  bool `json:"review_receipt,omitempty"`
 }
 
 func latestDeliveryRecordClause(driver string) string {
@@ -25,6 +28,14 @@ func latestDeliveryRecordClause(driver string) string {
 
 func recordForRun(run *DeliveryRun, summary ResearchTask) deliveryRecord {
 	record := deliveryRecord{ID: run.ID, Status: run.Status, NextAction: summary.NextAction}
+	for _, step := range run.Steps {
+		if step.ManualRecovery != nil {
+			record.ManualEvidence = true
+		}
+		if (run.Status == "running" || run.Status == "failed") && (step.Status == "uncertain" || step.Status == "timed_out" || step.Status == "needs_review") {
+			record.ReviewReceipt = true
+		}
+	}
 	if run.Plan.PreparationRequest != nil {
 		record.PreparationID = run.ID
 		record.Continue = run.Status == "success"
@@ -35,7 +46,7 @@ func recordForRun(run *DeliveryRun, summary ResearchTask) deliveryRecord {
 		record.ExecutionID = run.ID
 		if parent := run.Plan.PreparationRunID; parent > 0 {
 			record.ID, record.PreparationID = parent, parent
-			if run.Status == "success" {
+			if run.Status == "success" && !record.ManualEvidence {
 				record.NextAction = "查看执行结果"
 			}
 		}

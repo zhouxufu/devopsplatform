@@ -7,6 +7,7 @@ import {randomUUID} from '../../shared/uuid.js'
 import {toast} from '../../shared/composables/toast.js'
 import CodePreparationPanel from './CodePreparationPanel.vue'
 import {preparationIdentity} from '../workflowPreparation.js'
+import {scheduledStep} from '../deliverySchedule.js'
 
 const props=defineProps({request:Object,me:Object,recordOnly:Boolean})
 const emit=defineEmits(['checkpoint','ready','state','updated','restart'])
@@ -15,13 +16,13 @@ let sequence=0,timer,creationKey='',emitted=''
 const post=(url,body)=>api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
 const body=computed(()=>({strategy_kind:'custom',template_id:props.request.template_id,source_type:props.request.source_type,version_id:props.request.version_id||0,work_item_ids:props.request.work_item_ids||[],source_change_ids:props.request.source_change_ids||null,selected_change_ids:props.request.selected_change_ids,environment:props.request.environment,scene:props.request.scene||'',artifact_sources:props.request.artifact_sources||{},reason:props.request.reason||''}))
 const origin=computed(()=>preparationIdentity(body.value))
-const active=computed(()=>run.value?.steps.find(s=>!['success','skipped'].includes(s.status)))
+const active=computed(()=>scheduledStep(run.value))
 const node=computed(()=>run.value?.plan.nodes.find(n=>n.id===active.value?.node_id))
 const canReview=computed(()=>node.value&&['manual','approval','verify'].includes(node.value.kind)&&node.value.approvers?.includes(props.me.username)&&!active.value.reviews?.some(r=>r.actor===props.me.username&&r.approved)&&(node.value.kind!=='approval'||run.value.owner!==props.me.username))
 const canManage=computed(()=>run.value&&(run.value.owner===props.me.username||props.me.role==='admin'))
 const canAdvance=computed(()=>run.value&&['approved','running'].includes(run.value.status)&&canManage.value&&!(active.value?.detail&&['code-prepare','code-verify'].includes(active.value.kind)))
 const stateNames={waiting_confirmation:'待范围确认',pending_approval:'待审核',approved:'待执行下一节点',running:'准备节点执行中',blocked:'代码准备待处理',success:'准备完成',failed:'准备失败',rejected:'已拒绝',canceled:'已终止'}
-const stepNames={pending:'未开始',reviewing:'待确认',executing:'执行中 / 中断待核对',running:'进行中',blocked:'代码准备待处理',success:'已完成',failed:'失败',rejected:'已拒绝',canceled:'已终止'}
+const stepNames={manual_done:'人工完成',skipped:'已跳过',pending:'未开始',reviewing:'待确认',executing:'执行中 / 中断待核对',running:'进行中',blocked:'代码准备待处理',success:'已完成',failed:'失败',rejected:'已拒绝',canceled:'已终止'}
 async function act(fn){if(busy.value)return;busy.value=true;error.value='';try{await fn()}catch(e){error.value=e.message;toast(e.message,'error')}finally{busy.value=false}}
 function requestMatches(value){const stored=value.plan.preparation_request;return !!stored&&preparationIdentity(stored)===origin.value}
 async function accept(value){

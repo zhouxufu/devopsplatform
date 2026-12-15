@@ -320,10 +320,10 @@ func (s *Store) deliveryRunPage(q, status, environment, version, owner string, s
 		for _, step := range r.Steps {
 			if scheduleStepDone(step) {
 				v.Completed++
-			} else if v.CurrentNode == "" {
-				v.CurrentNode = step.Name
-				v.CurrentKind = step.Kind
 			}
+		}
+		if step := presentationStep(r); step != nil {
+			v.CurrentNode, v.CurrentKind = step.Name, step.Kind
 		}
 		v.Record = recordForRun(r, t)
 		if v.Preparation && r.Status == "success" {

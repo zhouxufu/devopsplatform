@@ -285,7 +285,8 @@ func TestDeliveryInitialDispatchAndFrozenLimit(t *testing.T) {
 	mux.ServeHTTP(w, request)
 	var preview struct {
 		DeliveryPlan
-		InitialDispatch []string `json:"initial_dispatch"`
+		InitialDispatch  []string `json:"initial_dispatch"`
+		RequiresApproval *bool    `json:"requires_approval"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &preview); err != nil || w.Code != http.StatusOK || preview.PreflightToken == "" || preview.MaxActiveNodes != 1 || !slices.Equal(preview.InitialDispatch, []string{"deploy"}) {
 		t.Fatal(w.Code, err, preview.InitialDispatch, preview.Blockers)
@@ -299,6 +300,9 @@ func TestDeliveryInitialDispatchAndFrozenLimit(t *testing.T) {
 	run, err := st.CreateDeliveryRun(signed, "alice", m)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if preview.RequiresApproval == nil || *preview.RequiresApproval != (run.Status == "pending_approval") {
+		t.Fatal("preview must describe the approval gate on the created run")
 	}
 	if run.Plan.MaxActiveNodes != 1 {
 		t.Fatal("limit not frozen")

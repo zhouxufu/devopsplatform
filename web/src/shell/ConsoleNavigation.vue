@@ -6,7 +6,7 @@ import {ChevronRightIcon,BoxIcon} from '@lucide/vue'
 import {Badge,DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuLabel,DropdownMenuTrigger} from '../shared/shadcn-ui.js'
 import ConsoleIcon from './ConsoleIcon.vue'
 import {createReusableTemplate} from '@vueuse/core'
-import {managementMenu,selectedNavigation,navigationLeaves,sidebarSections} from './navigation.js'
+import {managementMenu,selectedNavigation,navigationLeaves,navigationOpenKeys,sidebarSections} from './navigation.js'
 
 const props=defineProps({counts:{type:Object,default:()=>({})},plugins:{type:Array,default:()=>[]},workspace:Object,home:Boolean,admin:Boolean})
 const emit=defineEmits(['open','home','platform'])
@@ -15,11 +15,16 @@ const sections=computed(()=>sidebarSections(props.plugins))
 const selected=computed(()=>props.home?'home':selectedNavigation(props.workspace?.plugin?.name,props.workspace?.hash))
 const compact=computed(()=>state.value==='collapsed'&&!isMobile.value)
 const [DefineMenuEntry,MenuEntry]=createReusableTemplate()
+const [DefineLeaf,MenuLeaf]=createReusableTemplate()
 const management=computed(()=>managementMenu(props.plugins,props.admin))
 const expanded=ref('')
+const folded=ref(new Set())
+const openKeys=computed(()=>navigationOpenKeys(selected.value,[...sections.value.flatMap(section=>section.items),management.value]))
 const activeGroup=entry=>entry.items&&navigationLeaves(entry.items).some(item=>item.id===selected.value)
-watch([selected,sections,management],()=>{
- expanded.value=[...sections.value.flatMap(section=>section.items),management.value].find(activeGroup)?.id||''
+watch([selected,()=>openKeys.value[0],()=>openKeys.value[1]],()=>{
+ const [parent,subgroup]=openKeys.value
+ expanded.value=parent||''
+ if(subgroup)folded.value.delete(subgroup)
 },{immediate:true})
 function select(entry){
  setOpenMobile(false)
@@ -29,6 +34,11 @@ function select(entry){
 }
 </script>
 <template>
+ <DefineLeaf v-slot="{child}">
+  <SidebarMenuSubItem>
+   <SidebarMenuSubButton as="button" class="w-full" :is-active="selected===child.id" :aria-current="selected===child.id?'page':undefined" @click="select(child)">{{child.label}}</SidebarMenuSubButton>
+  </SidebarMenuSubItem>
+ </DefineLeaf>
  <DefineMenuEntry v-slot="{entry}">
       <SidebarMenuButton v-if="!entry.items" :is-active="selected===entry.id" :tooltip="entry.label" :aria-label="entry.label" @click="select(entry)">
        <ConsoleIcon :name="entry.icon"/><span>{{entry.label}}</span>
@@ -47,10 +57,18 @@ function select(entry){
        </SidebarMenuButton></CollapsibleTrigger>
        <CollapsibleContent><SidebarMenuSub>
         <template v-for="item in entry.items" :key="item.id">
-         <SidebarMenuSubItem v-if="item.items"><SidebarGroupLabel>{{item.label}}</SidebarGroupLabel></SidebarMenuSubItem>
-         <SidebarMenuSubItem v-for="child in item.items||[item]" :key="child.id">
-          <SidebarMenuSubButton as="button" class="w-full" :is-active="selected===child.id" :aria-current="selected===child.id?'page':undefined" @click="select(child)">{{child.label}}</SidebarMenuSubButton>
-         </SidebarMenuSubItem>
+         <Collapsible v-if="item.items" as="li" :open="!folded.has(item.id)" @update:open="$event?folded.delete(item.id):folded.add(item.id)">
+          <CollapsibleTrigger as-child>
+           <SidebarMenuSubButton as="button" type="button" class="group/subgroup w-full cursor-pointer font-medium" :is-active="folded.has(item.id)&&activeGroup(item)">
+            <span>{{item.label}}</span>
+            <ChevronRightIcon aria-hidden="true" class="ml-auto size-3.5! opacity-70 motion-safe:transition-transform group-data-[state=open]/subgroup:rotate-90"/>
+           </SidebarMenuSubButton>
+          </CollapsibleTrigger>
+          <CollapsibleContent as="ul" class="mt-1 flex flex-col gap-1 pl-3">
+           <MenuLeaf v-for="child in item.items" :key="child.id" :child="child"/>
+          </CollapsibleContent>
+         </Collapsible>
+         <MenuLeaf v-else :child="item"/>
         </template>
        </SidebarMenuSub></CollapsibleContent>
       </Collapsible>

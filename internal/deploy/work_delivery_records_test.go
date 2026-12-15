@@ -115,6 +115,17 @@ func TestWorkDeliveryRecordsUseFrozenScopeAndPermissions(t *testing.T) {
 	last := insert(plan, "alice", "failed", step)
 	insert(plan, "bob", "failed", step)
 	environments, err := s.workChangeEnvironments(work.ID, current, "alice", false)
+	otherChange := current
+	otherChange.ID++
+	matrix, mErr := s.workEnvironmentMatrix(work.ID, []Change{current, otherChange}, "alice", false)
+	if mErr != nil || len(matrix) != 2 || len(matrix[1].Cells) != len(environments) {
+		t.Fatal("incomplete matrix", mErr)
+	}
+	for i, env := range environments {
+		if matrix[0].Cells[i] != env || matrix[1].Cells[i].Status != "no_receipt" || matrix[1].Cells[i].RunID != 0 {
+			t.Fatal("leaked across change ids", matrix)
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +151,12 @@ func TestWorkChangeEnvironmentEvidenceUsesCurrentContentAndNode(t *testing.T) {
 		}
 	}
 	check("covered")
+	run.Steps[0].ManualRecovery = &DeliveryManualRecovery{}
+	check("manual_evidence")
+	run.Steps[0].ManualRecovery = nil
+	run.Steps[0].Status = "manual_done"
+	check("manual_evidence")
+	run.Steps[0].Status = "success"
 	run.Plan.SkippedNodes = map[string]string{"ship": "不适用"}
 	check("skipped")
 	run.Plan.SkippedNodes = nil
@@ -159,4 +176,32 @@ func TestWorkChangeEnvironmentEvidenceUsesCurrentContentAndNode(t *testing.T) {
 	check("changed")
 	run.Plan.PreparationRequest = &DeliveryRequest{}
 	check("")
+}
+
+func TestDeliveryProjectionAfterManualDisposition(t *testing.T) {
+	run := &DeliveryRun{Owner: "alice", Status: "failed", Steps: []DeliveryStep{
+		{NodeID: "warm", Kind: "manual", Status: "skipped"},
+		{NodeID: "verified", Kind: "manual", Status: "manual_done"},
+		{NodeID: "ship", Kind: "deploy", Name: "发布", Status: "failed", Detail: "实例未启动"},
+	}}
+	task := researchRunSummary(run)
+	if task.NodeID != "ship" || task.Progress != "2 / 3" || task.BlockedReason != "实例未启动" {
+		t.Fatalf("wrong failure: %+v", task)
+	}
+	run.Status, run.Steps[2].Status = "running", "uncertain"
+	task = researchRunSummary(run)
+	if !recordForRun(run, task).ReviewReceipt || task.Kind != "exception" || !strings.Contains(task.NextAction, "不要重试") {
+		t.Fatalf("missing receipt warning: %+v", task)
+	}
+	run.Status, run.Steps[2].Status = "completed_with_exceptions", "manual_done"
+	task = researchRunSummary(run)
+	if task.NodeID != "" || task.Progress != "3 / 3" || len(task.Assignees) > 0 || !strings.Contains(task.NextAction, "处置") {
+		t.Fatalf("exception was not terminal: %+v", task)
+	}
+	run.Status, run.Steps = "success", []DeliveryStep{{Status: "success", ManualRecovery: &DeliveryManualRecovery{}}}
+	run.Plan.PreparationRunID = 1
+	record := recordForRun(run, researchRunSummary(run))
+	if !record.ManualEvidence || !strings.Contains(record.NextAction, "人工确认") || record.Status != "success" {
+		t.Fatalf("lost provenance: %+v", record)
+	}
 }

@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {deliveryFlow,deliveryStateLabel,deliveryHash} from './deliveryFlow.js'
+test('settled preparation nodes and terminal exceptions do not invite replay',()=>{
+ const steps=[{kind:'manual',status:'manual_done'},{kind:'code-prepare',status:'blocked'}]
+ assert.equal(deliveryFlow({preparation:true,status:'blocked',steps}).index,2)
+ assert.equal(deliveryStateLabel({record:{execution_id:42,status:'completed_with_exceptions'}}),'含人工处置')
+ assert.equal(deliveryStateLabel({record:{execution_id:43,status:'success',manual_evidence:true}}),'含人工确认')
+ assert.equal(deliveryStateLabel({record:{execution_id:44,status:'running',review_receipt:true}}),'结果待核对')
+ assert.equal(deliveryFlow({status:'rejected'}).index,3)
+ assert.doesNotMatch(deliveryFlow({status:'failed'}).next,/自动更新/)
+ assert.doesNotMatch(deliveryStateLabel({record:{execution_id:42,status:'new_internal_token'}}),/new_internal_token/)
+})
 test('准备完成只进入预检，不表示发布成功',()=>{
  const run={id:8,status:'success',preparation:true}
  assert.equal(deliveryFlow(run).index,3)
