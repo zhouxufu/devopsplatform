@@ -10,15 +10,16 @@ import (
 // Findings are hints from the developer's private inventory. A batch index
 // binds a hint to a real draft inside the same transaction as the save.
 type sessionFinding struct {
-	Key        string `json:"key"`
-	ScanID     string `json:"scan_id,omitempty"`
-	Kind       string `json:"kind"`
-	Service    string `json:"service,omitempty"`
-	Label      string `json:"label"`
-	State      string `json:"state"`
-	Reason     string `json:"reason,omitempty"`
-	DraftIndex int    `json:"draft_index,omitempty"`
-	ChangeID   int64  `json:"change_id,omitempty"`
+	AllTargetsChecked bool   `json:"all_targets_checked,omitempty"`
+	Key               string `json:"key"`
+	ScanID            string `json:"scan_id,omitempty"`
+	Kind              string `json:"kind"`
+	Service           string `json:"service,omitempty"`
+	Label             string `json:"label"`
+	State             string `json:"state"`
+	Reason            string `json:"reason,omitempty"`
+	DraftIndex        int    `json:"draft_index,omitempty"`
+	ChangeID          int64  `json:"change_id,omitempty"`
 }
 
 type sessionReport struct {
@@ -57,6 +58,9 @@ func (row *developmentSession) mergeFindings(tx *deployTx, actor string, updates
 			return fmt.Errorf("线索标识须唯一，请使用脱敏的简短标题和依据")
 		}
 		seen[f.Key] = true
+		if f.AllTargetsChecked && (f.Kind != "mysql" || f.State != "excluded") {
+			return fmt.Errorf("全部目标已核对仅用于说明 SQL 排除依据")
+		}
 		switch f.Kind {
 		case "code", "mysql", "nacos", "redis", xxlJobKind, "manual", "artifact", "api":
 		default:
@@ -112,6 +116,16 @@ func (row *developmentSession) mergeFindings(tx *deployTx, actor string, updates
 	return nil
 }
 
+// A local schema receipt does not establish coverage in other environments.
+// Reclassify ambiguous historical notes for review only, never generate a write.
+var localSchema = regexp.MustCompile(`(?i)开发库|开发环境|测试库|测试环境|开发发布|测试发布|\b(dev|test)\b`)
+var changedSchema = regexp.MustCompile(`(?i)建表|新增.{0,8}表|已执行.{0,12}(DDL|迁移)|加列|新增.{0,6}(字段|列)|create\s+table|alter\s+table`)
+
+func needsSchemaReview(f sessionFinding) bool {
+	return f.Kind == "mysql" && f.State == "excluded" && localSchema.MatchString(f.Reason) && changedSchema.MatchString(f.Reason) &&
+		!f.AllTargetsChecked
+}
+
 func (v *sessionView) summarize(proofs map[int64]string, original map[string]string) {
 	r := sessionReport{Applications: []string{}, Counts: map[string]int{}}
 	current := map[int64]bool{}
@@ -132,6 +146,10 @@ func (v *sessionView) summarize(proofs map[int64]string, original map[string]str
 	v.Findings = slices.Clone(v.Findings)
 	for i := range v.Findings {
 		f := &v.Findings[i]
+		if needsSchemaReview(*f) && !current[f.ChangeID] {
+			f.State = "review"
+			f.Reason = "请核对其他目标环境是否需要迁移，已执行环境勿重复执行。原说明：" + f.Reason
+		}
 		if f.State == "registered" && (!current[f.ChangeID] || original[f.Key] == "" || original[f.Key] != proofs[f.ChangeID]) {
 			f.State = "review"
 			f.Reason = "原变更已修改或不可用，请核对当前内容"

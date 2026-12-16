@@ -6,9 +6,11 @@ import {associationResult,defaultSelection,pendingDraft,sessionRequest} from '..
 import DevelopmentReport from './DevelopmentReport.vue'
 import WorkItemPicker from '../../deploy/components/WorkItemPicker.vue'
 import ChangeEventList from '../../workbench/ChangeEventList.vue'
+import {toast} from '../../shared/composables/toast.js'
 import {api, openWorkspace, post, stamp} from '../api.js'
 import {changeKinds} from '../workChangeOverview.js'
 const props=defineProps({pending:Boolean,me:Object,workItemId:[Number,String]})
+const ignored=ref(false),updating=ref('')
 const search=ref(''),query=ref('')
 const skipped=computed(()=>notice.value?.skipped||[])
 const emit=defineEmits(['linked'])
@@ -17,7 +19,7 @@ const debugRequest=(path,body)=>body===undefined?api(debugPath+path):post(debugP
 const rows=ref([]),offset=ref(0),total=ref(0),expanded=ref(''),chosen=ref([]),picking=ref(false)
 const error=ref(''),notice=ref(null),loading=ref(false),saving=ref(false),uncertain=ref(false)
 const active=computed(()=>rows.value.find(row=>row.ref===expanded.value))
-const eligible=c=>!props.workItemId&&pendingDraft(c)
+const eligible=c=>!ignored.value&&!props.workItemId&&pendingDraft(c)
 const candidates=computed(()=>new Map(rows.value.map(row=>[row.ref,row.changes.filter(eligible).map(c=>c.id)])))
 const pendingIDs=row=>candidates.value.get(row.ref)||[]
 const disabled=computed(()=>loading.value||saving.value||uncertain.value)
@@ -39,7 +41,7 @@ async function load(start=0,keep=''){
  const current=request=new AbortController()
  loading.value=true;error.value=''
  try{
-  const params=new URLSearchParams({offset:start,pending:props.pending,q:query.value})
+  const params=new URLSearchParams({offset:start,ignored:ignored.value,pending:props.pending,q:query.value})
   if(props.workItemId)params.set('work_item_id',props.workItemId)
   const response=await api('work-loops/sessions?'+params,{signal:current.signal})
   if(current.signal.aborted)return
@@ -49,7 +51,7 @@ async function load(start=0,keep=''){
   total.value=response.total
   offset.value=start
   const previous=active.value?.ref===keep?new Set(chosen.value):null
-  show(rows.value.find(v=>v.ref===keep)||rows.value[0])
+  show(rows.value.find(v=>v.ref===keep)||(!ignored.value&&!keep?rows.value[0]:null))
   if(keep)chosen.value=chosen.value.filter(id=>previous?.has(id)&&!skipped.value.some(s=>s.id===id))
   uncertain.value=false
  }catch(e){if(!current.signal.aborted){error.value=e.message;rows.value=[];total.value=0}}
@@ -72,12 +74,24 @@ async function attach(id){
  finally{saving.value=false}
  await load(offset.value,ref)
 }
+async function changeVisibility(row){
+ if(disabled.value)return
+ const next=!ignored.value
+ saving.value=true;updating.value=row.ref;error.value='';notice.value=null
+ try{
+  const result=await post('work-loops/sessions/visibility',{ref:row.ref,revision:row.revision,ignored:next})
+  if(result.ref!==row.ref||result.revision!==row.revision||result.ignored!==next)throw Error('未收到会话可见性回执')
+  toast(next?'已忽略，可在「已忽略」中恢复。原变更保留。':'已恢复会话','success')
+ }catch(e){uncertain.value=true;error.value=e.message+'。请刷新核对会话状态。';return}
+ finally{saving.value=false;updating.value=''}
+ await load(offset.value,expanded.value||row.ref)
+}
 function filter(){
  if(saving.value)return
  query.value=search.value.trim()
  notice.value=null;rows.value=[];show();load()
 }
-watch([()=>props.pending,()=>props.workItemId],()=>{search.value='';filter()},{immediate:true})
+watch([()=>props.pending,()=>props.workItemId],()=>{ignored.value=false;search.value='';filter()},{immediate:true})
 onDeactivated(()=>{hidden=true;request?.abort()})
 onActivated(()=>{if(hidden){hidden=false;load(offset.value,expanded.value)}})
 onBeforeUnmount(()=>request?.abort())
@@ -87,9 +101,10 @@ onBeforeUnmount(()=>request?.abort())
  <section aria-label="我的开发会话" class="sessions min-w-0 text-sm" :aria-busy="saving||loading">
   <div class="flex flex-wrap items-center gap-x-4 gap-y-2 pb-3">
    <h3 class="mr-auto flex items-center gap-2 font-semibold">
-    {{workItemId?'我参与的开发会话':pending?'待归属会话':'我的开发会话'}}
+    {{ignored?'已忽略会话':workItemId?'我参与的开发会话':pending?'待归属会话':'我的开发会话'}}
     <span class="text-muted-foreground text-xs font-normal tabular-nums">{{total}} 组</span>
    </h3>
+   <Button v-if="!workItemId" type="button" size="sm" :variant="ignored?'secondary':'ghost'" :aria-pressed="ignored" :disabled="saving" @click="ignored=!ignored;filter()">{{ignored?'返回会话':'已忽略'}}</Button>
    <form class="flex min-w-0 items-center gap-2" role="search" @submit.prevent="filter">
     <div class="relative min-w-0">
      <SearchIcon aria-hidden="true" class="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"/>
@@ -121,13 +136,14 @@ onBeforeUnmount(()=>request?.abort())
   </div>
   <Empty v-if="!rows.length&&!error" class="border bg-card"><EmptyHeader>
    <Spinner v-if="loading"/><MessagesSquareIcon v-else class="size-6 text-muted-foreground"/>
-   <EmptyTitle>{{loading?'正在读取会话':query?'没有匹配的会话':workItemId?'此工作项暂无我的开发会话':pending?'暂无待归属的会话草稿':'还没有开发会话'}}</EmptyTitle>
-   <EmptyDescription v-if="!loading&&!query&&!workItemId">Agent 登记时携带会话标识后会显示在这里。历史独立变更仍可在变更中心按关联关系筛选。</EmptyDescription>
+   <EmptyTitle>{{loading?'正在读取会话':query?'没有匹配的会话':ignored?'没有已忽略的会话':workItemId?'此工作项暂无我的开发会话':pending?'暂无待归属的会话草稿':'暂无可见会话'}}</EmptyTitle>
+   <EmptyDescription v-if="!loading&&!query&&!workItemId&&!ignored">新上报的会话会显示在这里。已忽略的会话可从「已忽略」中恢复。</EmptyDescription>
    <Button v-if="!loading&&query" variant="outline" size="sm" @click="search='';filter()">清空搜索</Button>
   </EmptyHeader></Empty>
   <div v-if="rows.length" class="divide-y rounded-xl border bg-card text-card-foreground">
    <article v-for="row in rows" :key="row.ref" class="min-w-0">
-    <button class="session-heading flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50 focus-visible:outline-ring" type="button" :aria-expanded="row.ref===expanded" :disabled="saving" @click="show(row.ref===expanded?null:row)">
+    <div class="flex items-center pr-2">
+    <button class="session-heading flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-left hover:bg-muted/50 focus-visible:outline-ring" type="button" :aria-expanded="row.ref===expanded" :disabled="saving" @click="show(row.ref===expanded?null:row)">
      <ChevronDownIcon class="size-4 shrink-0 text-muted-foreground motion-safe:transition-transform" :class="{'-rotate-90':row.ref!==expanded}"/>
      <span class="min-w-0 flex-1">
       <span class="block font-semibold [overflow-wrap:anywhere]">{{row.summary}}</span>
@@ -141,6 +157,8 @@ onBeforeUnmount(()=>request?.abort())
       <span>{{stamp(row.updated_at,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}}</span>
      </span>
     </button>
+    <Button v-if="!workItemId" size="sm" variant="ghost" class="shrink-0 text-muted-foreground" :disabled="disabled" :title="ignored?'恢复到我的会话':'仅隐藏此会话，保留变更。新上报会自动恢复。'" :aria-label="(ignored?'恢复会话 ':'忽略会话 ')+row.ref" @click="changeVisibility(row)"><Spinner v-if="updating===row.ref"/>{{ignored?'恢复':'忽略'}}</Button>
+    </div>
     <DevelopmentReport v-if="row.ref===expanded" :key="row.ref+'-'+row.revision" :row="row" :work-item-id="workItemId"/>
     <div v-if="row.ref===expanded" class="session-body border-t" :class="{'has-actions':pendingIDs(row).length}">
      <div class="change-list min-w-0">
@@ -159,6 +177,10 @@ onBeforeUnmount(()=>request?.abort())
           <span class="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">#{{c.id}}</span>
           <span class="min-w-0">{{c.title}}</span>
          </Button>
+         <p v-if="c.kind==='code'" class="mt-0.5 flex items-baseline gap-1.5 text-xs text-muted-foreground">
+          <span class="shrink-0">登记分支</span>
+          <code class="min-w-0 [overflow-wrap:anywhere]">{{c.source_branch||'待核对'}}</code>
+         </p>
          <div v-if="eligible(c)&&c.changed" class="flex items-center gap-1 text-xs text-amber-800 dark:text-amber-300">
           <CircleAlertIcon class="size-3.5 shrink-0"/>登记后有修改，请核对后勾选
          </div>
@@ -202,7 +224,7 @@ onBeforeUnmount(()=>request?.abort())
    {{offset/20+1}} / {{Math.ceil(total/20)}}
    <Button size="sm" variant="outline" :disabled="loading||saving||offset+20>=total" @click="load(offset+20)">下一页</Button>
   </div>
-  <ChangeEventList v-if="pending" class="mt-4" :request="debugRequest"/>
+  <ChangeEventList v-if="pending&&!ignored" class="mt-4" :request="debugRequest"/>
   <WorkItemPicker :show="picking" purpose="session" :me="me" @close="picking=false" @confirm="items=>attach(items[0]?.id)"/>
  </section>
 </template>

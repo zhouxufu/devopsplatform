@@ -15,6 +15,18 @@ test('交付矩阵只汇总所选变更，旧成功不覆盖新失败',()=>{
  assert.throws(()=>matrixSlice(data,7))
 })
 
+test('交接显示各应用原登记分支，不把 SQL 引用当成代码来源',()=>{
+ const common={service:'gis',work_item_ids:[],status:'draft'}
+ const text=sessionHandoff({ref:'issue',changes:[
+  {...common,id:1,kind:'code',source_branch:'feature/metro'},
+  {...common,id:2,kind:'mysql',source_branch:'not-code'},
+  {...common,id:3,kind:'code',service:'ai'}
+ ]})
+ assert.match(text,/登记分支 feature\/metro/)
+ assert.match(text,/登记分支 待核对/)
+ assert.doesNotMatch(text,/not-code/)
+})
+
 test('交接只包含摘要与证据编号，不携带原始变更或授权',()=>{
  const row={summary:'备注字段',ref:'demo',revision:3,report:{applications:['orders'],counts:{mysql:1}},changes:[{id:17,title:'备注迁移',service:'orders',kind:'mysql',work_item_ids:[8],sql:'hidden',fingerprint:'hidden'}],findings:[{state:'needed',kind:'nacos',label:'备注长度',reason:'核对默认值',key:'hidden'}]}
  const text=sessionHandoff(row,8)

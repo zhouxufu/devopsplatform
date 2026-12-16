@@ -38,7 +38,40 @@ func verifyOriginalRefRetry(t *testing.T, store *Store, mux *http.ServeMux, requ
 	if failed == nil || !failed.RefReadFailed || run.ID != prepID || task.CodeID != "" {
 		t.Fatal("read failure was not classified before a write", task.State, task.Message)
 	}
+	if origin, retry := store.researchOrigin(run); origin != "mcp" || !retry {
+		t.Fatalf("origin=%q retry=%v", origin, retry)
+	}
 	failed.RefReadFailed = false
+	t.Run("old pre-command failure without child", func(t *testing.T) {
+		original := store.GetService(task.Grant.Spec.Service)
+		sv := *original
+		sv.PreCmd = "export CACHE_READY=yes"
+		sv.Steps = []StepInst{{Step: "git-checkout"}, {Step: "java-build"}}
+		if err := store.UpsertService(sv); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := store.UpsertService(*original); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		candidate := *task
+		candidate.Message = legacyPreCommandFailure(sv.Name)
+		old := failed.Detail
+		failed.Detail = candidate.Message
+		defer func() { failed.Detail = old }()
+		raw, _ := json.Marshal(run.Steps)
+		if _, err := store.db.Exec("UPDATE delivery_runs SET execution=? WHERE id=?", string(raw), run.ID); err != nil {
+			t.Fatal(err)
+		}
+		if restored, _ := store.failedRefPreview(&candidate); restored == nil || restored.ID != prepID {
+			t.Fatal("legacy PRE not recoverable")
+		}
+		candidate.RunID = 123
+		if restored, _ := store.failedRefPreview(&candidate); restored != nil {
+			t.Fatal("replayed a build")
+		}
+	})
 	execution, _ := json.Marshal(run.Steps)
 	if _, err := store.db.Exec(`UPDATE delivery_runs SET execution=? WHERE id=? AND revision=?`, string(execution), run.ID, run.Revision); err != nil {
 		t.Fatal(err)

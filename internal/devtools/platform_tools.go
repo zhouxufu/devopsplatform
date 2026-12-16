@@ -601,7 +601,7 @@ func changeDraftSchema() map[string]any {
 		taskConfig[field] = map[string]any{"type": "integer", "minimum": 0}
 	}
 	return objectSchema(map[string]any{
-		"kind": map[string]any{"type": "string", "enum": []string{"code", "artifact", "mysql", "nacos", "redis", "manual", "xxl_job"}}, "title": str, "service": str, "reference": map[string]any{"type": "string", "description": "代码分支（code）、制品引用或自定义文本记录；代码改动说明放 summary，不伪造已构建的 Commit 证据"}, "summary": str,
+		"kind": map[string]any{"type": "string", "enum": []string{"code", "artifact", "mysql", "nacos", "redis", "manual", "xxl_job"}}, "title": str, "service": str, "reference": map[string]any{"type": "string", "description": "需求独立开发源分支（code，合入公共分支后保留原来源）、制品引用或自定义文本记录；代码改动说明放 summary，不伪造已构建的 Commit 证据"}, "summary": str,
 		"risk_level": map[string]any{"type": "string", "enum": []string{"low", "medium", "high"}}, "rollback_plan": str,
 		"prerequisites": map[string]any{"type": "array", "minItems": 0, "maxItems": 32, "description": "根据本次代码、SQL、配置及兼容性分析，列出必须先完成的已有变更编号和原因。不要猜测或扩大范围。空数组清除依赖。", "items": objectSchema(map[string]any{"change_id": map[string]any{"type": "integer", "minimum": 1}, "reason": str}, "change_id")},
 		"sql":           objectSchema(map[string]any{"resource_alias": str, "content": str, "max_affected_rows": map[string]any{"type": "integer", "minimum": 1}}, "resource_alias", "content", "max_affected_rows"),

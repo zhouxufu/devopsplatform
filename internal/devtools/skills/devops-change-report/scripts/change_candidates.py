@@ -197,6 +197,11 @@ def summary(state):
     return {"ref": state["ref"], "revision": state["revision"], "counts": counts}
 
 
+def current_branch():
+    # Detached HEAD has no branch. Never substitute a remote default or target.
+    return os.fsdecode(git("branch", "--show-current").rstrip(b"\n")) or None
+
+
 def session_command(args, root, head, current):
     import fcntl
     folder = Path.home() / ".cache" / "devops-change-report" / hashlib.sha256(os.fsencode(root)).hexdigest()
@@ -214,7 +219,7 @@ def session_command(args, root, head, current):
                 raise ValueError("会话不属于本工作区")
         elif args.start:
             state = {"ref": args.session, "revision": 0, "observations": {}, "scopes": {},
-                     "base": {"head": head, "root": root, "dirty": current}}
+                     "base": {"head": head, "root": root, "dirty": current, "branch": current_branch()}}
         else:
             raise ValueError("未找到本会话基线，先核对历史差异与原会话")
         if args.reconcile:
@@ -228,6 +233,11 @@ def session_command(args, root, head, current):
             other = scan(state, head, current, args.service, prefix)
             result = summary(state)
             result["other_paths"] = other
+            start, branch = state["base"].get("branch"), current_branch()
+            result["branch_context"] = {
+                "start": start, "current": branch, "head": head,
+                "switched": start != branch if start and branch else None,
+            }
             result["pending"] = [{k: v for k, v in row.items() if k != "version"}
                                  for row in state["observations"].values() if not row.get("receipt")
                                  and row["path"].startswith(prefix) and row["finding"].get("service", "") == args.service]

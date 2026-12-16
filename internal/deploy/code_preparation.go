@@ -272,8 +272,8 @@ func (s *Store) resolveCodePreparation(ctx context.Context, req CodePreparationR
 		if !apps[sv.Name] && len(apps) >= 20 {
 			return nil, fmt.Errorf("代码准备最多 20 个应用")
 		}
-		if sv.PreCmd != "" {
-			return nil, fmt.Errorf("应用 %s 的前置命令可能改变源码，自动准备暂不支持", sv.Name)
+		if err := checkPreparationPreCommand(sv, env); err != nil {
+			return nil, err
 		}
 		policy := req.Policies[sv.Name]
 		if policy == (CodePolicy{}) {
@@ -604,7 +604,7 @@ func (s *Store) performPreparedBuilds(p *CodePreparation, pr *PipelineRunner) {
 				if sv.Name != b.Service || commit != b.Commit {
 					return 0, fmt.Errorf("原构建快照与冻结提交不匹配")
 				}
-				return pr.StartWithOptions(sv, false, PipelineRunOptions{Branch: commit, ReplayDelivery: config, Trigger: buildAttemptTrigger(p, b)}, p.Owner)
+				return pr.StartWithOptions(sv, false, PipelineRunOptions{Branch: commit, ReplayDelivery: config, replayReasonScope: &buildReasonScope{Name: p.Request.Environment, Protected: p.Protected}, Trigger: buildAttemptTrigger(p, b)}, p.Owner)
 			}
 			sv, err := s.preparedBuildService(b)
 			if err != nil {
@@ -643,6 +643,35 @@ func (s *Store) performPreparedBuilds(p *CodePreparation, pr *PipelineRunner) {
 	p.State, p.Message, p.LeaseUntil = "ready", "代码与制品已准备完成，可回到交付预检；尚未部署或执行配置 / SQL。", 0
 	s.saveCodePreparation(p)
 }
+func hasBuildPreCommand(sv *Service) bool {
+	if strings.TrimSpace(sv.PreCmd) != "" {
+		return true
+	}
+	for _, step := range sv.Steps {
+		if step.Step == "java-build" && strings.TrimSpace(step.Params["PRE"]) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func checkPreparationPreCommand(sv *Service, env *Environment) error {
+	if !hasBuildPreCommand(sv) {
+		return nil
+	}
+	if env == nil || env.Protected || (env.Purpose != "development" && env.Purpose != "test") {
+		return fmt.Errorf("应用 %s 的构建前置命令仅支持非保护开发或测试环境自动准备，请改用已核验制品", sv.Name)
+	}
+	steps := sv.Steps
+	if len(steps) == 0 {
+		steps = ExpandTemplate(*sv)
+	}
+	if len(steps) < 2 || steps[0].Step != "git-checkout" || steps[1].Step != "java-build" || sv.GitURL == "" {
+		return fmt.Errorf("应用 %s 的前置命令需要先检出冻结源码再执行标准 Java 构建", sv.Name)
+	}
+	return nil
+}
+
 func (s *Store) preparedBuildService(b *PreparedBuild) (*Service, error) {
 	sv := s.GetService(b.Service)
 	if sv == nil || !fullBuildCommit.MatchString(b.Commit) {

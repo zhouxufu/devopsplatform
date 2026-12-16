@@ -153,6 +153,9 @@ func containerBuildArgs(sv *Service, def *StepDef, env []string, cache, name, im
 	// Only forward the step contract and explicitly configured build variables.
 	// In particular, do not copy host HOME/PATH, cloud credentials or Git login.
 	allowed := map[string]bool{EnvWorkspace: true, EnvService: true, EnvVersion: true, EnvOutputDir: true, EnvOutputsF: true}
+	if def.ID == "java-build" && fullBuildCommit.MatchString(values["LP_FROZEN_COMMIT"]) {
+		allowed["LP_FROZEN_COMMIT"] = true
+	}
 	for _, p := range def.Params {
 		allowed["LP_"+p.Name] = true
 	}

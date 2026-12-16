@@ -80,8 +80,13 @@ func (s *Store) buildReplay(id int64) (*Service, *ServiceDelivery, string, error
 		return nil, nil, "", fmt.Errorf("本地工作目录没有不可变源码快照")
 	}
 	v.Service.Branch = commit
-	if v.Service.PreCmd != "" {
-		return nil, nil, "", fmt.Errorf("前置命令可能改变源码，请确认当前配置后构建")
+	if hasBuildPreCommand(&v.Service) {
+		if v.ReasonScope == nil || v.ReasonScope.Protected {
+			return nil, nil, "", fmt.Errorf("原构建未记录非保护环境，不能自动重试带前置命令的构建")
+		}
+		if err := checkPreparationPreCommand(&v.Service, s.GetEnvironment(v.ReasonScope.Name)); err != nil {
+			return nil, nil, "", err
+		}
 	}
 	return &v.Service, &v.Delivery, commit, nil
 }

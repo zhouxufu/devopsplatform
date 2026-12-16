@@ -264,6 +264,40 @@ func (s *Store) researchSummary(v *DeliveryRun) ResearchTask {
 	return t
 }
 
+// Keep display titles out of the event digests used for historical dispositions.
+func deliverySubject(v *DeliveryRun, t ResearchTask) ResearchTask {
+	if scope := v.Plan.Scope; scope != nil && scope.Type == "changes" && len(scope.Changes) > 0 {
+		t.templateTitle = t.Title
+		first := scope.Changes[0]
+		t.Title = fmt.Sprintf("#%d %s", first.ID, first.Title)
+		if len(scope.Changes) > 1 {
+			t.Title += fmt.Sprintf(" 等 %d 项变更", len(scope.Changes))
+		}
+	}
+	return t
+}
+
+// A review comment is only a lookup key. Require the persisted task and
+// preparation identity before attributing an action to a page or MCP.
+func (s *Store) researchOrigin(v *DeliveryRun) (string, bool) {
+	for _, step := range v.Steps {
+		for _, review := range step.Reviews {
+			id, ok := strings.CutPrefix(review.Comment, "整次发布授权 ")
+			if !ok || !review.Approved || review.Actor != v.Owner {
+				continue
+			}
+			task, err := s.serviceDeployment(id)
+			if err != nil || task.ID != id || task.PreparationID != v.ID || task.Owner != v.Owner ||
+				task.Grant.Spec.Environment != v.Plan.Environment.Name || (task.Authority != "page" && task.Authority != "mcp") {
+				continue
+			}
+			failed, _ := s.failedRefPreview(task)
+			return task.Authority, failed != nil
+		}
+	}
+	return "", false
+}
+
 func (s *Store) researchOwnedDeliveries(actor string) ([]ResearchTask, error) {
 	out := []ResearchTask{}
 	rows, err := s.db.Query(deliveryRunSelect+` WHERE owner=? ORDER BY id DESC`, actor)
@@ -291,7 +325,7 @@ func (s *Store) researchOwnedDeliveries(actor string) ([]ResearchTask, error) {
 		return nil, err
 	}
 	for _, v := range runs {
-		out = append(out, s.researchSummary(v))
+		out = append(out, deliverySubject(v, s.researchSummary(v)))
 	}
 	rows, err = s.db.Query(releaseSelect+` WHERE actor=? ORDER BY id DESC`, actor)
 	if err != nil {
@@ -475,7 +509,11 @@ func (s *Store) unresolvedResearchExceptions(actor string) ([]ResearchTask, erro
 	out := []ResearchTask{}
 	for _, t := range items {
 		if t.Kind == "exception" && t.SourceKind != "operation" {
-			t.ResolutionDigest = digestJSON(t)
+			legacy := t
+			if t.templateTitle != "" {
+				legacy.Title = "处理异常 · " + t.templateTitle
+			}
+			t.ResolutionDigest = digestJSON(legacy)
 			var owner string
 			err = s.db.QueryRow(`SELECT actor FROM research_exception_resolutions WHERE task_id=? AND actor=? AND digest=?`, t.ID, actor, t.ResolutionDigest).Scan(&owner)
 			if err == nil && owner == actor {
@@ -719,7 +757,8 @@ func registerResearchCollaboration(mux *http.ServeMux, s *Store) {
 			deliveryWriteError(w, 403, "交付不属于本人协作范围")
 			return
 		}
-		summary := s.researchSummary(v)
+		summary := deliverySubject(v, s.researchSummary(v))
+		origin, retryable := s.researchOrigin(v)
 		children := []ReleaseOrder{}
 		for _, step := range v.Steps {
 			if step.ReleaseID > 0 {
@@ -737,6 +776,6 @@ func registerResearchCollaboration(mux *http.ServeMux, s *Store) {
 			deliveryWriteError(w, 500, err)
 			return
 		}
-		deliveryJSON(w, map[string]any{"run": v, "summary": summary, "releases": children, "linked_deliveries": linked})
+		deliveryJSON(w, map[string]any{"run": v, "summary": summary, "releases": children, "linked_deliveries": linked, "origin": origin, "can_retry_preview": retryable})
 	})
 }

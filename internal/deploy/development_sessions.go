@@ -27,6 +27,7 @@ type developmentNote struct {
 	Reason           string           `json:"reason,omitempty"`
 }
 type developmentSession struct {
+	Ignored bool `json:"ignored,omitempty"`
 	developmentNote
 	UpdatedAt int64             `json:"updated_at"`
 	Proofs    map[string]string `json:"finding_proofs,omitempty"`
@@ -35,17 +36,19 @@ type developmentSession struct {
 	raw       string
 }
 type sessionChange struct {
-	ID          int64   `json:"id"`
-	Title       string  `json:"title"`
-	Kind        string  `json:"kind"`
-	Service     string  `json:"service"`
-	Status      string  `json:"status"`
-	Linked      []int64 `json:"work_item_ids"`
-	Fingerprint string  `json:"fingerprint,omitempty"`
-	Changed     bool    `json:"changed,omitempty"`
+	SourceBranch string  `json:"source_branch,omitempty"`
+	ID           int64   `json:"id"`
+	Title        string  `json:"title"`
+	Kind         string  `json:"kind"`
+	Service      string  `json:"service"`
+	Status       string  `json:"status"`
+	Linked       []int64 `json:"work_item_ids"`
+	Fingerprint  string  `json:"fingerprint,omitempty"`
+	Changed      bool    `json:"changed,omitempty"`
 }
 type sessionView struct {
-	Report sessionReport `json:"report"`
+	Ignored bool          `json:"ignored,omitempty"`
+	Report  sessionReport `json:"report"`
 	developmentNote
 	UpdatedAt      int64           `json:"updated_at"`
 	Changes        []sessionChange `json:"changes"`
@@ -94,8 +97,13 @@ func loadDevelopmentSession(tx *deployTx, actor, ref string, revision int64) (*d
 	return &row, nil
 }
 func (row *developmentSession) commit(tx *deployTx, actor string) error {
+	row.Ignored = false // Surface new reports and associations, including resumed sessions.
 	row.Revision++
 	row.UpdatedAt = time.Now().Unix()
+	return row.persist(tx, actor)
+}
+
+func (row *developmentSession) persist(tx *deployTx, actor string) error {
 	raw, err := json.Marshal(row)
 	if err != nil {
 		return err
@@ -367,6 +375,9 @@ func (s *Store) sessionView(ctx context.Context, actor string, row developmentSe
 		}
 		if len(v.Changes) == 0 || v.Changes[len(v.Changes)-1].ID != c.ID {
 			item := sessionChange{ID: c.ID, Title: c.Title, Kind: c.Kind, Service: c.Service, Status: c.Status, Linked: []int64{}}
+			if c.Kind == "code" && validPreparationBranch(c.Reference) && !deploymentSecretRE.MatchString(c.Reference) {
+				item.SourceBranch = c.Reference
+			}
 			if doc.Valid {
 				if err = decodeChangePayload(doc.String, &c); err != nil {
 					return v, err
@@ -390,6 +401,7 @@ func (s *Store) sessionView(ctx context.Context, actor string, row developmentSe
 }
 
 type sessionFilter struct {
+	Ignored    bool
 	Ref        string
 	WorkItemID int64
 	Offset     int
@@ -453,6 +465,10 @@ func (s *Store) listSessions(ctx context.Context, actor string, f sessionFilter)
 			rows.Close()
 			return nil, fmt.Errorf("会话读取失败")
 		}
+		// Keep exact Agent readbacks and work item evidence independent of the personal list.
+		if ref == "" && f.WorkItemID == 0 && row.Ignored != f.Ignored {
+			continue
+		}
 		if search != "" && !strings.Contains(strings.ToLower(row.Ref+" "+row.Summary), search) {
 			continue
 		}
@@ -472,7 +488,7 @@ func (s *Store) listSessions(ctx context.Context, actor string, f sessionFilter)
 				}
 			}
 			if len(row.Entries) == 0 && !(f.Pending && slices.ContainsFunc(row.Findings, func(h sessionFinding) bool {
-				return h.ChangeID == 0 && (h.State == "needed" || h.State == "review")
+				return h.ChangeID == 0 && (h.State == "needed" || h.State == "review" || needsSchemaReview(h))
 			})) {
 				continue
 			}
@@ -496,9 +512,33 @@ func (s *Store) listSessions(ctx context.Context, actor string, f sessionFilter)
 		if err != nil {
 			return nil, err
 		}
+		v.Ignored = row.Ignored
 		items = append(items, v)
 	}
 	return map[string]any{"items": items, "total": len(all), "has_more": offset+len(items) < len(all)}, nil
+}
+
+// Only change visibility. The content revision and timestamp belong to the Agent.
+func (s *Store) setSessionIgnored(actor, ref string, revision int64, ignored bool) error {
+	if !developmentRef.MatchString(ref) || revision < 1 {
+		return fmt.Errorf("请指定已有会话和修订号")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	row, err := loadDevelopmentSession(tx, actor, ref, revision)
+	if err != nil {
+		return err
+	}
+	if row.Ignored != ignored {
+		row.Ignored = ignored
+		if err = row.persist(tx, actor); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func registerDevelopmentSessions(mux *http.ServeMux, s *Store) {
@@ -531,7 +571,23 @@ func registerDevelopmentSessions(mux *http.ServeMux, s *Store) {
 				return nil, fmt.Errorf("请选择有效工作项")
 			}
 		}
-		return s.listSessions(r.Context(), actor, sessionFilter{Ref: q.Get("ref"), Offset: int(offset), Pending: q.Get("pending") == "true", WorkItemID: wid, Query: q.Get("q")})
+		return s.listSessions(r.Context(), actor, sessionFilter{Ref: q.Get("ref"), Offset: int(offset), Pending: q.Get("pending") == "true", WorkItemID: wid, Query: q.Get("q"), Ignored: q.Get("ignored") == "true"})
+	})
+	handle("POST /api/work-loops/sessions/visibility", func(r *http.Request, actor string) (any, error) {
+		var req struct {
+			Ref      string `json:"ref"`
+			Revision int64  `json:"revision"`
+			Ignored  *bool  `json:"ignored"`
+		}
+		d := json.NewDecoder(r.Body)
+		d.DisallowUnknownFields()
+		if d.Decode(&req) != nil || req.Ignored == nil {
+			return nil, fmt.Errorf("请明确忽略或恢复会话")
+		}
+		if err := s.setSessionIgnored(actor, req.Ref, req.Revision, *req.Ignored); err != nil {
+			return nil, err
+		}
+		return req, nil
 	})
 	handle("POST /api/work-loops/sessions/attach", func(r *http.Request, actor string) (any, error) {
 		var a sessionAttachment

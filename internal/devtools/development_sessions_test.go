@@ -41,6 +41,7 @@ func TestDevelopmentSessionOfflineReadback(t *testing.T) {
 	}
 	command("", "git", "init", "-q")
 	command("", "git", "-c", "user.name=dev", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base")
+	command("", "git", "checkout", "-qb", "feature/order-note")
 	const ref = "orders-window"
 	run := func(receipt any, args ...string) map[string]any {
 		t.Helper()
@@ -86,10 +87,26 @@ func TestDevelopmentSessionOfflineReadback(t *testing.T) {
 		"content": map[string]any{"changes": changes},
 	})
 	run(nil, "--start")
+	command("", "git", "checkout", "-qb", "dev-common")
+	run(nil, "--start")
+	branch := mapValue(run(nil, "--inventory", "--service", "orders")["branch_context"])
+	if branch["start"] != "feature/order-note" || branch["current"] != "dev-common" || branch["switched"] != true {
+		t.Fatal("integration checkout lost the original branch", branch)
+	}
+	command("", "git", "checkout", "--detach", "-q")
+	detached := mapValue(run(nil, "--inventory", "--service", "orders")["branch_context"])
+	if detached["current"] != nil || detached["switched"] != nil || detached["start"] != "feature/order-note" {
+		t.Fatal("guessed a detached branch", detached)
+	}
 	if len(scan()) != 3 {
 		t.Fatal("lost unresolved observations")
 	}
 	receipt := docCall(t, svc, key, "list_development_sessions", map[string]any{"ref": ref})
+	item := mapValue(mapValue(receipt)["items"].([]any)[0])
+	registered := item["changes"].([]any)
+	if mapValue(registered[0])["source_branch"] != "feature/order-note" || mapValue(registered[1])["source_branch"] != nil {
+		t.Fatal("session reference escaped or replaced", registered)
+	}
 	counts := mapValue(run(receipt, "--reconcile")["counts"])
 	if intArg(counts, "registered", 0) != 3 || len(scan()) != 0 {
 		t.Fatalf("original receipts did not reconcile: %v", counts)

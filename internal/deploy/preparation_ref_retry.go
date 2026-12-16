@@ -56,7 +56,16 @@ func (s *Store) failedRefPreview(task *ServiceDeployment) (*DeliveryRun, *Delive
 		step.Status != "failed" || step.Detail != task.Message || step.LeaseUntil != 0 {
 		return nil, nil
 	}
-	if !step.RefReadFailed && step.Detail != gitDiscoveryError("").Error() && step.Detail != "Git 操作超时或已取消" {
+	// The former blanket PRE check ran before a code task, merge or build.
+	// Match only that exact legacy failure; all lease, child and grant checks still apply.
+	if step.Detail == legacyPreCommandFailure(task.Grant.Spec.Service) {
+		sv := s.GetService(task.Grant.Spec.Service)
+		if step.Kind != "code-prepare" || run.Plan.Environment.Protected || sv == nil ||
+			!hasBuildPreCommand(sv) || checkPreparationPreCommand(sv, s.GetEnvironment(run.Plan.Environment.Name)) != nil ||
+			checkRefRetryChildren(s.db, run.ID) != nil {
+			return nil, nil
+		}
+	} else if !step.RefReadFailed && step.Detail != gitDiscoveryError("").Error() && step.Detail != "Git 操作超时或已取消" {
 		return nil, nil
 	}
 	for _, other := range run.Steps {
@@ -66,6 +75,10 @@ func (s *Store) failedRefPreview(task *ServiceDeployment) (*DeliveryRun, *Delive
 		}
 	}
 	return run, step
+}
+
+func legacyPreCommandFailure(service string) string {
+	return fmt.Sprintf("应用 %s 的前置命令可能改变源码，自动准备暂不支持", service)
 }
 
 func (task *ServiceDeployment) stoppedForBuild() bool {

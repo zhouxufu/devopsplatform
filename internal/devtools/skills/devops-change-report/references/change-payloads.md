@@ -41,7 +41,7 @@
 ```
 
 - 通用字段：kind、title；可选 summary、risk_level（low/medium/high）、rollback_plan。服务器新建状态为 draft，不在参数里指定。
-- code 的 reference 是分支。未提交改动不伪造为已构建 Commit，制品和可信构建证据由构建流程产生。
+- code 的 reference 默认填本需求实际开发的独立源分支。合入公共分支后保留原来源，发布目标按环境策略解析。未提交改动不伪造为已构建 Commit，制品和可信构建证据由构建流程产生。
 - mysql 必须使用声明的资源别名，max_affected_rows 为 1–10000。现有引擎支持受限的建表、ADD COLUMN、索引及单表 DML；不支持的 SQL 明确报告，不改写成可执行 SQL或自行在数据库运行。不得伪造 data_sync 或环境执行快照。
 - nacos 支持 yaml/properties/json；每项 action 是 set 或 delete，delete 可省略 value。默认 Group 必填，Data ID 可来自环境绑定；执行时环境绑定中的 Data ID/Group 优先。保留原值类型的表达方式，不凭空猜 Namespace、密码或生产地址。
 - 关联工作项时顶层增加 work_item_id。默认是待确定交付归属的草稿；不要擅自指定 self/follow。独立草稿不传 delivery_ownership。

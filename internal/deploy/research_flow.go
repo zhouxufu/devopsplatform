@@ -731,6 +731,7 @@ func (s *Store) advanceFrozenResearchFlow(ctx context.Context, v *DeliveryRun, a
 }
 
 type ResearchTask struct {
+	templateTitle           string          // Preserve the legacy resolution key when projecting a change title.
 	Record                  *deliveryRecord `json:"record,omitempty"`
 	WorkLoopID              string          `json:"work_loop_id,omitempty"`
 	AttentionKey            string          `json:"attention_key,omitempty"`

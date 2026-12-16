@@ -245,6 +245,9 @@ func (pr *PipelineRunner) runContext(ctx context.Context, runID int64, sv *Servi
 	pr.emit(runID, fmt.Sprintf("▶ 流水线 %s %s（记录 ID %d）\n", pr.st.PipelineRunLabel(runID, sv.Name), sv.Name, runID))
 
 	steps := pr.pipelineSteps(sv)
+	trigger := triggerOfRun(pr.st.GetRun(runID))
+	pinned := strings.HasPrefix(trigger, "code-preparation:") || strings.HasPrefix(trigger, "code-retry:") ||
+		(trigger == "retry" && hasBuildPreCommand(sv)) || (fullBuildCommit.MatchString(sv.Branch) && hasBuildPreCommand(sv))
 	planned, _ := json.Marshal(pr.plannedStages(sv))
 	pr.st.db.Exec(`UPDATE pipeline_runs SET stages=? WHERE id=?`, string(planned), runID)
 
@@ -371,6 +374,9 @@ func (pr *PipelineRunner) runContext(ctx context.Context, runID int64, sv *Servi
 		for key, value := range sv.RuntimeEnv {
 			env = append(env, key+"="+value)
 		}
+		if pinned && def.ID == "java-build" {
+			env = append(env, "LP_FROZEN_COMMIT="+sv.Branch)
+		}
 		compileStarted := time.Now()
 		code := 0
 		if def.ID == javaBundleStep {
@@ -428,7 +434,7 @@ func (pr *PipelineRunner) runContext(ctx context.Context, runID int64, sv *Servi
 			compiled[def.ID] = compileStarted
 		}
 		// Prepared delivery builds must not silently switch source during a custom step.
-		if run := pr.st.GetRun(runID); strings.HasPrefix(triggerOfRun(run), "code-preparation:") {
+		if pinned {
 			if err := verifyPreparedWorkspace(ctx, workspace, sv.Branch); err != nil {
 				pr.emit(runID, "✗ "+err.Error()+"\n")
 				pr.st.UpdateStage(runID, i, Stage{Name: stageName, Status: "failed"})
