@@ -82,10 +82,11 @@ func (s *Store) saveTrackedDrafts(t *WorkLoop, revision int64, content *WorkDeli
 	if receipt := t.DraftReceipt; receipt != nil && receipt.Revision == revision && receipt.Digest == digest {
 		return nil
 	}
-	if t.Revision != revision || t.Stage != "development" {
+	pausedDelivery := t.Paused && !t.Revoked && !t.Grant.Spec.DraftOnly && content.session != nil
+	if t.Revision != revision || t.Revoked || !pausedDelivery && (t.Stage != "development" || t.Paused) {
 		return ErrRunConflict
 	}
-	if content.MarkReady || len(content.AlsoWorkItemIDs) > 0 {
+	if content.MarkReady || len(content.AlsoWorkItemIDs) > 0 || len(content.ReadyDigests) > 0 {
 		return fmt.Errorf("草稿授权只允许维护当前工作项内的草稿")
 	}
 	raw, err := json.Marshal(content.Changes)

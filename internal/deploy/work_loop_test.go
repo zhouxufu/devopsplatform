@@ -402,3 +402,46 @@ func TestWorkLoopNewChangeBlocksWholeItemWriteback(t *testing.T) {
 		t.Fatal("expanded work item marked resolved")
 	}
 }
+
+func TestPausedDeliveryRecordsDraftWithoutResuming(t *testing.T) {
+	s, h, task, _ := workLoopFixture(t, "requirement")
+	task.Paused = true
+	task.Stage = "delivery"
+	if err := s.saveWorkLoop(task); err != nil {
+		t.Fatal(err)
+	}
+	content, err := s.WorkDelivery(task.Grant.Spec.WorkItemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/work-loops/" + task.ID + "/changes"
+	note := map[string]any{"ref": "paused-test", "summary": "新增草稿"}
+	save := map[string]any{"digest": content.Digest, "changes": []Change{{Kind: "code", Service: "orders", Title: "追加", Reference: "feature/append"}}}
+	req := map[string]any{"revision": task.Revision, "content": save, "session": note}
+	save["mark_ready"] = true
+	if w := loopRequest(h, "POST", path, "alice", req); w.Code == 200 {
+		t.Fatal("paused delivery allowed readiness")
+	}
+	delete(save, "mark_ready")
+	if w := loopRequest(h, "POST", path, "alice", req); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	after, err := s.workLoop(task.ID)
+	if err != nil || !after.Paused || after.Stage != task.Stage || after.Grant.Digest != task.Grant.Digest || len(after.current().ChangeIDs) != 1 || len(after.DraftReceipt.ChangeIDs) != 1 || after.Intent != nil {
+		t.Fatal("delivery altered", err)
+	}
+	current, err := s.WorkDelivery(task.Grant.Spec.WorkItemID)
+	if err != nil || len(current.Changes) != 2 || current.Changes[1].Status != "draft" {
+		t.Fatal("expected only new draft", err)
+	}
+	after.Revoked = true
+	if err := s.saveWorkLoop(after); err != nil {
+		t.Fatal(err)
+	}
+	note["revision"] = 1
+	save["digest"] = current.Digest
+	req["revision"] = after.Revision
+	if w := loopRequest(h, "POST", path, "alice", req); w.Code == 200 {
+		t.Fatal("revoked grant admitted a draft")
+	}
+}

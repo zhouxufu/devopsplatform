@@ -212,7 +212,6 @@ func (s *ToolService) prepareScenarioAction(ctx context.Context, t *AccessToken,
 		if err != nil {
 			return err
 		}
-		a.Baseline = fingerprint(baseline)
 		checked, err := s.platformRequest(ctx, t, "POST", "/api/api-testing/scenario-cases/validate", a.Query, c)
 		if err != nil {
 			return err
@@ -222,6 +221,14 @@ func (s *ToolService) prepareScenarioAction(ctx context.Context, t *AccessToken,
 			return fmt.Errorf("场景校验未返回定义")
 		}
 		a.Body = normalized
+		if a.Method == "POST" {
+			baseline, err = newCaseBaseline(t, a, baseline)
+			if err != nil {
+				return err
+			}
+			before = baseline
+		}
+		a.Baseline = fingerprint(baseline)
 		a.Preview = map[string]any{"scope": "scenario", "services": services, "environment": environment, "before": before, "after": normalized, "sends_requests": false}
 		return nil
 	}

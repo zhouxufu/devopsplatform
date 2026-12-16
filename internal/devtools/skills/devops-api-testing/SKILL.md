@@ -2,7 +2,7 @@
 name: devops-api-testing
 description: 通过研发效能平台 MCP 创建或修改接口测试用例、测试集与画布，编排条件、并行与汇合，执行回归、检索报告和停止指定运行。适用于平台接口测试与回归任务；普通编码或文档维护不自动创建或执行测试。
 metadata:
-  version: "1.5.3"
+  version: "1.6.0"
 ---
 
 # 接口测试与画布
@@ -10,6 +10,14 @@ metadata:
 优先直接调用已列出的工具。精简模式下，未列出的工具先用 `find_platform_tools(name=原工具名)` 获取参数定义。按返回的 `via` 使用 `query_platform_tool` 或 `run_platform_tool`，传 `name` 和原参数对象 `arguments`。沿用原权限、确认和回执，结果不明不换入口重试。只有按需查找后仍不可用或老版本确实缺失，才报告缺项。
 
 使用用户已连接的研发效能平台 MCP。下文工具名为逻辑名称，调用客户端实际暴露的对应工具；地址和凭据沿用客户端配置。先读取 `get_agent_capabilities`，按本次任务需要核对工具、图定义版本和限制。工具缺失时说明平台版本/连接缺项，不绕过 MCP 直连管理端口。
+
+## 复用当前指令
+
+先核对平台冻结预览。仅在用户已明确要求对应操作、目标和实际内容一致、涉及环境时限于非受保护开发或测试环境，并且回执包含 `operation_instruction_scope` 时，直接调用 `confirm_platform_action(confirmation_id, confirm=true, operation_instruction=原值)`，无需再询问。只读、仅预览、歧义或超范围不提交。没有该字段时按原预览明确确认。保存不授权执行，执行测试和构建分别需要明确指令。发布单独使用 `release_instruction`，不能混用。
+
+从未提交的预览过期时重新预览。两次 `operation_review_digest` 非空且一致、原指令仍有效才用新编号和新指令摘要继续。变化只核对差异及共同条件。已提交、超时或结果未知时只读原编号核对，禁止重放。
+
+两个窗口对同一测试申请预览可能返回相同编号。收到 `executing`、`uncertain` 或 `prior_uncertain_id` 时，先按原编号查询 `get_platform_action` 和测试记录。不要换编号、修改说明或切换工具重发。核对后用户另行要求重新执行时才确认新一轮。
 
 ## 确定范围与预期
 
@@ -27,16 +35,16 @@ metadata:
 1. 先用 `list_api_test_cases` 检查已有用例，需要完整定义时用 `get_api_test_case`。支持 `q/limit/before_id`，每页默认20、最多100条。只要 `has_more:true`，保持原应用、环境和筛选条件，使用返回的 `next_before_id` 继续；空页也可能有下一页。新查询清除旧游标，不知道编号时不要猜ID或凭同名覆盖。
 2. 新用例使用 `id:0/revision:0`；修改时保留已读 `id/revision/definition_version`、未涉及的参数组/断言/接口来源以及稳定的 `steps[].id`。图的入口、连线和引用都使用节点ID，不使用画布坐标或步骤序号。结构与示例见 [图与布局契约](references/test-graphs.md)。
 3. 调用 `validate_api_test_case` 静态校验。它会返回规范化 `case`，可继续用于 `save_api_test_case`；静态校验不会保存或发送业务请求。旧顺序用例可升级为图，原历史记录仍引用旧修订。
-4. `save_api_test_case` 返回完整定义的前后预览与 `confirmation_id`。展示应用、环境、原修订、节点/连线/参数/断言的实际变化；在用户看过本次预览并明确同意后，调用 `confirm_platform_action` 保存。保存不等于执行或通过。
+4. `save_api_test_case` 返回完整定义的前后预览与 `confirmation_id`。展示应用、环境、原修订、节点/连线/参数/断言的实际变化；按上文复用明确的保存指令。保存不等于执行或通过。
 5. 确认成功后核对回执中的用例ID和新修订；需要时重新读取。发生修订冲突时保留候选、重读差异再预览，不能只替换修订号覆盖他人修改。
 
-**批量新增（例如迁移 Apifox）**：读取 `get_agent_capabilities.testing.batch_case_save`。先用已有 ID／回执和完整定义核对已保存的用例，从本批排除已确认保存的条目；同名不足以判断重复。将余下的新用例一起通过 `save_api_test_case` 的 `cases` 提交，省略 `case`。每条 `id/revision` 为 0，同批使用同一个应用，或省略 `service` 以保存跨应用场景。最多 50 条、整批 2 MiB。展示整批的应用、环境、用例清单和重要断言变化，说明仅保存。用户确认一次后调用 `confirm_platform_action`，按回执逐项核对用例 ID 和修订。平台在一个事务保存整批。遇到 `executing/uncertain` 时核对原 `confirmation_id` 和列表，禁止重复提交。旧服务若未公开批量能力，说明限制，保留待保存的完整定义。
+**批量新增（例如迁移 Apifox）**：读取 `get_agent_capabilities.testing.batch_case_save`。先用已有 ID／回执和完整定义核对已保存的用例，从本批排除已确认保存的条目；同名不足以判断重复。将余下的新用例一起通过 `save_api_test_case` 的 `cases` 提交，省略 `case`。每条 `id/revision` 为 0，同批使用同一个应用，或省略 `service` 以保存跨应用场景。最多 50 条、整批 2 MiB。展示整批的应用、环境、用例清单和重要断言变化，说明仅保存。按上文复用整批保存指令，按回执逐项核对用例 ID 和修订。平台在一个事务保存整批。遇到 `executing/uncertain` 时核对原 `confirmation_id` 和列表，禁止重复提交。旧服务若未公开批量能力，说明限制，保留待保存的完整定义。
 
 有序步骤、条件和并行都引用同一套请求/断言定义。条件使用上游提取变量或明确的数据/用例输入；并行分支隔离输入，汇合后才可消费各分支输出。控制节点不发送HTTP。按需读取参考文件中的图限制，不推断支持循环、任意脚本、失败恢复分支或自动重试。
 
 ## 测试集与整组回归
 
-单应用测试集通过 `list_api_test_suites/get_api_test_suite` 发现及读取；用 `validate_api_test_suite` 校验顺序、共享范围和跨用例变量映射，再用 `save_api_test_suite` 预览，展示全部成员、顺序、绑定、测试集原修订和 `case_revisions`，明确确认后保存。保存不发送请求。成员改版、删除或撤销共享后重新读取并核对，不能盲目刷新修订绕过冲突。定义与执行入参见 [测试集契约](references/test-suites.md)。
+单应用测试集通过 `list_api_test_suites/get_api_test_suite` 发现及读取；用 `validate_api_test_suite` 校验顺序、共享范围和跨用例变量映射，再用 `save_api_test_suite` 预览，展示全部成员、顺序、绑定、测试集原修订和 `case_revisions`，按上文复用保存指令。保存不发送请求。成员改版、删除或撤销共享后重新读取并核对，不能盲目刷新修订绕过冲突。定义与执行入参见 [测试集契约](references/test-suites.md)。
 
 执行已保存测试集时，`get_api_test_context` 传 `service/environment/suite_id`，再用 `execute_api_test` 传 `suite_id/suite_revision/case_revisions`、入口 key/fingerprint 和目的。测试集、单用例、临时 request 三者互斥。测试集目前属于单应用；跨应用流程使用一个跨应用场景用例，不能将不同应用用例拼成测试集冒充支持。
 
@@ -44,7 +52,7 @@ metadata:
 
 - 从 Bug 发起回归时，在 `execute_api_test` 一并传入原 Bug 的平台工作项编号 `bug_id`。核对预览 `regression_bug` 的编号和标题后确认一次。终态报告自动关联原 Bug。若 `bug_evidence_error` 提示回写失败，在原报告点「重试关联回归结果」补回证据。仅具备测试权限或客户端工具未暴露 `bug_id` 时，指出具体缺项，保留原回归意图。
 - 用户要求执行时，先读 `get_api_test_context` 获取当前入口 `key/fingerprint` 和可用变量名，读取待执行用例或测试集及全部成员的准确修订。入口列表为空、引用变量缺失或认证方案无效时，指出具体配置缺项；不得以猜测地址或直接传明文凭据补齐。HTTP 200 仅为传输状态，业务成功还需明确的字段/状态断言。凭据使用环境已绑定的受保护变量引用，不接收明文密码、Token，也不把文档的 `servers` 当成实际执行目标。
-- 调用 `execute_api_test`，传 `service/environment/target_key/target_fingerprint/case_id/case_revision` 和执行目的。执行已保存用例时不同时传 `request`。先展示此次执行预览；用户在看到具体目标、修订、参数组和影响后明确同意，再确认原 `confirmation_id`。保护环境沿用服务端管理员/目的要求。
+- 调用 `execute_api_test`，传 `service/environment/target_key/target_fingerprint/case_id/case_revision` 和执行目的。执行已保存用例时不同时传 `request`。核对具体目标、修订、参数组和影响后按上文复用明确执行指令；新增写入或影响未明确时仅询问差异。保护环境沿用服务端管理员/目的要求。
 - 跨应用场景调用相同工具但省略顶层 `service`。`get_api_test_context` 必须带 `case_id/environment`，只使用各应用都绑定的同一环境；逐项选择返回的 `applications[].targets`，执行时提交 `targets:{service:{key,fingerprint,variables_digest}}` 和准确 `case_id/case_revision`。预览展示全部应用、入口和保护状态。`{{var.NAME}}` 使用当前节点应用的变量及认证；跨节点业务数据用 `{{step.NAME}}` 传递。Key 必须同时覆盖每个节点应用，不能因场景无归属而扩大授权。旧单应用用例可复制成场景，保留原用例和报告。
 - 受理后使用回执中原运行ID调用 `get_api_test_run`，跟进到终态；`queued/running`和确认成功都不是测试通过。核对每组参数、实际活动节点、断言及条件选择；未选中分支的 `skipped/branch_not_selected` 与失败、取消或待核对分别说明。
 - `executing/uncertain`或确认回执丢失时，用 `get_platform_action` 核对同一个确认ID；已有运行ID时读取原报告。不自动新建执行、不补发请求，也不以停止接收推断业务操作已回滚。单次跟进超时则保留原ID，说明仍运行/待核对，不无限轮询。
@@ -57,7 +65,7 @@ metadata:
 
 ## 画布布局
 
-需要调整布局时读取 `get_api_test_layout`，保留布局自己的 `revision`，使用已有节点ID设置坐标、缩放和平移，再用 `save_api_test_layout` 预览确认。布局按用户、应用、用例和工作区隔离，默认工作区 `standalone`；用户指定某个已打开工作区时使用其明确标识，不猜窗口名称。
+需要调整布局时读取 `get_api_test_layout`，保留布局自己的 `revision`，使用已有节点ID设置坐标、缩放和平移，再用 `save_api_test_layout` 预览，按上文复用布局保存指令。布局按用户、应用、用例和工作区隔离，默认工作区 `standalone`；用户指定某个已打开工作区时使用其明确标识，不猜窗口名称。
 
 布局保存与用例内容保存是独立操作；布局修订不能替代用例修订，移动节点不改变执行顺序或运行快照。布局冲突时保留候选并核对服务器差异，不盲目覆盖。新用例先完成保存、取得真实ID，再维护布局。
 

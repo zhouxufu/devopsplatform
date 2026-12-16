@@ -373,8 +373,11 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 		if !decode(w, r, &req) {
 			return
 		}
+		// Pausing delivery does not pause session registration. A paused
+		// draft-only grant or revoked authority must still block writes.
+		pausedDelivery := t.Paused && !t.Revoked && !t.Grant.Spec.DraftOnly && req.Session != nil
 		if req.Session != nil {
-			if !t.Grant.Spec.DraftOnly {
+			if !t.Grant.Spec.DraftOnly && !pausedDelivery {
 				deliveryWriteError(w, 400, "开发会话仅用于草稿登记")
 				return
 			}
@@ -384,12 +387,17 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 			}
 			req.Content.session = req.Session
 		}
-		if t.Grant.Spec.DraftOnly {
+		if t.Grant.Spec.DraftOnly || pausedDelivery {
 			if t.Authority == "mcp" && r.Header.Get("X-Work-Loop-Authority") == "mcp" && t.AuthorityKeyID != r.Header.Get("X-Work-Loop-Key-ID") {
 				deliveryWriteError(w, 403, "请使用原授权 Key")
 				return
 			}
-			if err := s.validateWorkLoop(r.Context(), t, t.Owner); err != nil {
+			if pausedDelivery {
+				if t.Intent != nil && t.Intent.State == "dispatching" || s.sessionTarget(r.Context(), t.Owner, t.Grant.Spec.WorkItemID) == nil {
+					deliveryWriteError(w, 409, "派发尚未结束或工作项已不可登记")
+					return
+				}
+			} else if err := s.validateWorkLoop(r.Context(), t, t.Owner); err != nil {
 				deliveryWriteError(w, 403, err)
 				return
 			}

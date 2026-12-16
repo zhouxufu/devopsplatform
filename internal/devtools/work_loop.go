@@ -33,10 +33,10 @@ func workLoopTools() []Tool {
 		makeTool("list_work_loops", "读取本人工作项跟进任务和轮次", "workitems:read", map[string]any{"work_item_id": id}, "work_item_id"),
 		makeTool("get_work_loop", "读取原跟进任务、阻塞原因、轮次与操作回执", "workitems:read", map[string]any{"task_id": str}, "task_id"),
 		{Name: "save_work_loop_changes", Title: "增量登记开发变更", Scope: "changes:write",
-			Description: "开发自动登记。session 传稳定 ref、脱敏 summary、上次 revision（首次省略），可附建议需求和依据。findings 增量查漏，key 稳定，有本地 scan_id 原样带回，label 脱敏。registered 传 service 及本批 draft_index（从 1 开始）或原 change_id，其余状态填 reason。无需求只传 session，可带 content.changes 保存独立草稿；有需求加 work_item_id 和 content.digest。修订带原 id，不就绪。独立授权用 task_id 和 revision。超时查 list_development_sessions，不重报。",
+			Description: "开发自动登记。工作项同步传 get_task_context 的 personal_digest，可合并其他成员的无冲突改动。应用受限时仅可凭 ref 维护独立会话，每项指定已授权 service。session 传稳定 ref、脱敏 summary、上次 revision（首次省略），可附建议需求和依据。findings 增量查漏，key 稳定，有本地 scan_id 原样带回，label 脱敏。registered 传 service 及本批 draft_index（从 1 开始）或原 change_id，其余状态填 reason。无需求只传 session，可带 content.changes 保存独立草稿；有需求加 work_item_id 和 content.digest。修订带原 id，不就绪。独立授权用 task_id 和 revision。超时查 list_development_sessions，不重报。",
 			Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true},
-			InputSchema: objectSchema(map[string]any{"work_item_id": id, "task_id": str, "revision": id, "session": session, "content": objectSchema(map[string]any{"digest": str, "changes": map[string]any{"type": "array", "items": change, "minItems": 1, "maxItems": 100}, "mark_ready": map[string]any{"type": "boolean"}}, "changes")})},
-		{Name: "list_development_sessions", Title: "查看本人的开发会话、修订、草稿编号与归属建议", Description: "按 ref、摘要关键词 q、work_item_id 或 pending=true 查本人会话，工作项与待归属互斥。查漏用 ref 回读完整 report 与 findings，筛选视图仅含匹配项。每页 20 组，offset 首次省略。", Scope: "changes:read", Annotations: readonly("查看本人开发会话"), InputSchema: objectSchema(map[string]any{"ref": str, "offset": id, "work_item_id": id, "pending": map[string]any{"type": "boolean"}, "q": str})},
+			InputSchema: objectSchema(map[string]any{"work_item_id": id, "personal_digest": str, "task_id": str, "revision": id, "session": session, "content": objectSchema(map[string]any{"digest": str, "changes": map[string]any{"type": "array", "items": change, "minItems": 1, "maxItems": 100}, "mark_ready": map[string]any{"type": "boolean"}}, "changes")})},
+		{Name: "list_development_sessions", Title: "查看本人的开发会话、修订、草稿编号与归属建议", Description: "应用受限仅传 ref 回读本人同范围独立会话。按 ref、摘要关键词 q、work_item_id 或 pending=true 查本人会话，工作项与待归属互斥。查漏用 ref 回读完整 report 与 findings，筛选视图仅含匹配项。每页 20 组，offset 首次省略。", Scope: "changes:read", Annotations: readonly("查看本人开发会话"), InputSchema: objectSchema(map[string]any{"ref": str, "offset": id, "work_item_id": id, "pending": map[string]any{"type": "boolean"}, "q": str})},
 		{Name: "attach_development_changes", Title: "关联本人会话中的独立草稿", Description: "仅按明确归属关联本人未关联的草稿，传会话 ref、revision、选中的变更编号和工作项。同时传 checks（每项 id、fingerprint）只关联未变化项，逐条核对 skipped。建议不构成授权，不就绪、不发布。", Scope: "changes:write", Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false}, InputSchema: objectSchema(map[string]any{"ref": str, "revision": id, "work_item_id": id, "checks": map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": objectSchema(map[string]any{"id": id, "fingerprint": str}, "id", "fingerprint")}, "change_ids": map[string]any{"type": "array", "items": id, "minItems": 1, "maxItems": 100}}, "ref", "revision", "work_item_id", "change_ids")},
 		makeTool("start_work_loop_delivery", "提交本轮变更及验证说明，启动已授权的开发/测试交付", "delivery:execute", map[string]any{"task_id": str, "revision": id, "change_ids": map[string]any{"type": "array", "items": id, "minItems": 1, "maxItems": 100}, "summary": str}, "task_id", "revision", "change_ids", "summary"),
 		makeTool("advance_work_loop", "按任务授权推进一个阶段或核对原执行，无需重复人工确认；持续调用直至等待人员或终态", "delivery:execute", map[string]any{"task_id": str, "revision": id}, "task_id", "revision"),
@@ -120,6 +120,9 @@ func (s *ToolService) prepareWorkLoop(ctx context.Context, t *AccessToken, args 
 }
 func (s *ToolService) callWorkLoop(ctx context.Context, t *AccessToken, name string, args map[string]any) (any, error) {
 	if name == "list_development_sessions" || name == "attach_development_changes" || name == "save_work_loop_changes" && args["session"] != nil {
+		if requiresSessionRef(t) {
+			return s.scopedSession(ctx, t, name, args)
+		}
 		if err := draftTrackingAccess(t, name != "list_development_sessions"); err != nil {
 			return nil, err
 		}

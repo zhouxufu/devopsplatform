@@ -43,6 +43,7 @@ func TestScenarioMCPRealSaveReadLayoutScopeAndRevocation(t *testing.T) {
 	args := map[string]any{"environment": "test", "case": map[string]any{"id": 0, "revision": 0, "name": "跨应用业务场景", "steps": []any{map[string]any{"id": "a", "service": "orders", "name": "查询订单", "request": map[string]any{"path": "/orders/7"}}, map[string]any{"id": "b", "service": "payments", "name": "核对付款", "request": map[string]any{"path": "/payments/7"}}}}}
 	checked := mapValue(docCall(t, svc, token, "validate_api_test_case", args))
 	args["case"] = checked["case"]
+	unrelated, sameName := previewParallelCases(t, svc, token, args)
 	preview := docCall(t, svc, token, "save_api_test_case", args)
 	if saves.Load() != 0 {
 		t.Fatal("preview saved")
@@ -73,6 +74,11 @@ func TestScenarioMCPRealSaveReadLayoutScopeAndRevocation(t *testing.T) {
 	list := mapValue(docCall(t, svc, token, "list_api_test_cases", map[string]any{"environment": "test"}))
 	if len(list["cases"].([]any)) != 0 {
 		t.Fatal("unauthorized summary leaked")
+	}
+	token.Applications = []string{"orders", "payments"}
+	verifyParallelCases(t, svc, token, unrelated, sameName)
+	if saves.Load() != 2 {
+		t.Fatal("unexpected number of distinct scenarios")
 	}
 }
 
@@ -117,7 +123,11 @@ func TestScenarioMCPExecutionFreezesEveryTargetDriftAndUncertainty(t *testing.T)
 		fmt.Fprint(w, "invalid-json")
 	}))
 	defer up.Close()
-	store, _ := OpenTokenStore(t.TempDir())
+	dir := t.TempDir()
+	store, err := OpenTokenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	svc := NewToolService(Upstreams{Deploy: up.URL})
 	svc.actions = store
 	token := workflowToken(t, store)
@@ -155,5 +165,38 @@ func TestScenarioMCPExecutionFreezesEveryTargetDriftAndUncertainty(t *testing.T)
 	status := mapValue(docCall(t, svc, token, "get_platform_action", map[string]any{"confirmation_id": preview["confirmation_id"]}))
 	if status["state"] != "uncertain" {
 		t.Fatal(status)
+	}
+	recheck := mapValue(docCall(t, svc, token, "execute_api_test", args))
+	if recheck["state"] != "uncertain" || recheck["confirmation_id"] != preview["confirmation_id"] || writes.Load() != 1 {
+		t.Fatal("a fresh preview must return the unresolved execution receipt")
+	}
+	store.mu.Lock()
+	for i := range store.data.Actions {
+		store.data.Actions[i].ExpiresAt = 1
+	}
+	store.mu.Unlock()
+	// Expire and prune the original while a different sample is previewed.
+	orders["parameters"] = map[string]any{"orderId": "other"}
+	other := mapValue(docCall(t, svc, token, "execute_api_test", args))
+	if other["operation_instruction_scope"] == nil || other["prior_uncertain_id"] != nil {
+		t.Fatal("blocked a distinct sample")
+	}
+	svc.actions, err = OpenTokenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders["parameters"] = map[string]any{"orderId": "fixture-order"}
+	renewed := mapValue(docCall(t, svc, token, "execute_api_test", args))
+	if renewed["prior_uncertain_id"] != preview["confirmation_id"] || renewed["operation_instruction_scope"] != nil {
+		t.Fatal("lost uncertain execution guard on restart")
+	}
+	receipt := mapValue(docCall(t, svc, token, "get_platform_action", map[string]any{"confirmation_id": renewed["prior_uncertain_id"]}))
+	if receipt["state"] != "uncertain" || writes.Load() != 1 {
+		t.Fatal("lost original status or replayed test")
+	}
+	for _, action := range svc.actions.data.Actions {
+		if action.ID == preview["confirmation_id"] && (action.Body != nil || action.Preview != nil) {
+			t.Fatal("expired receipt retained test inputs")
+		}
 	}
 }

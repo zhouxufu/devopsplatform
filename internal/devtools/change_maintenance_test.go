@@ -154,7 +154,7 @@ func TestMaintainChangeMCPRealHandlersPreviewConfirmAndCAS(t *testing.T) {
 	if writes.Load() != 0 || st.GetChange(change.ID).Reference != "feature/old" {
 		t.Fatal("preview saved")
 	}
-	docConfirm(t, svc, token, preview)
+	confirmMatchingInstruction(t, svc, token, preview)
 	docConfirm(t, svc, token, preview)
 	if writes.Load() != 1 || st.GetChange(change.ID).Reference != "master-house-claim" || st.GetChange(change.ID).Title != "old" {
 		t.Fatal("not atomic or repeated")
@@ -165,6 +165,9 @@ func TestMaintainChangeMCPRealHandlersPreviewConfirmAndCAS(t *testing.T) {
 	state = mapValue(docCall(t, svc, token, "get_change_maintenance", map[string]any{"service": "orders", "change_id": change.ID}))
 	args = map[string]any{"service": "orders", "change_id": change.ID, "digest": state["digest"], "action": "archive", "reason": "withdrawn"}
 	preview = docCall(t, svc, token, "maintain_change", args)
+	if mapValue(preview)["operation_instruction_scope"] != nil {
+		t.Fatal("archive should require confirmation")
+	}
 	docConfirm(t, svc, token, preview)
 	if st.GetChange(change.ID).Status != "archived" || writes.Load() != 2 {
 		t.Fatal("not archived")

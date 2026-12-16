@@ -87,6 +87,18 @@ func TestTestingMCPBugRegressionFreezesOriginAndRechecksAccess(t *testing.T) {
 	multi := map[string]any{"environment": "test", "case_id": 1, "case_revision": 1, "targets": map[string]any{"orders": map[string]any{"key": "entry", "fingerprint": "fp", "variables_digest": "vars"}}, "bug_id": 7}
 	for index, args := range []map[string]any{single, multi} {
 		preview := mapValue(docCall(t, svc, token, "execute_api_test", args))
+		second := mapValue(docCall(t, svc, token, "execute_api_test", args))
+		if second["confirmation_id"] != preview["confirmation_id"] {
+			t.Fatal("simultaneous windows received distinct execution IDs")
+		}
+		store.mu.Lock()
+		store.data.Actions[len(store.data.Actions)-1].ExpiresAt = 1
+		store.mu.Unlock()
+		renewed := mapValue(docCall(t, svc, token, "execute_api_test", args))
+		if preview["operation_review_digest"] == nil || preview["operation_review_digest"] != renewed["operation_review_digest"] || preview["operation_instruction_scope"] == renewed["operation_instruction_scope"] {
+			t.Fatal("re-preview should preserve the execution identity but use a fresh confirmation", index)
+		}
+		preview = renewed
 		bug := mapValue(mapValue(preview["preview"])["regression_bug"])
 		if intArg(bug, "id", 0) != 7 || bug["title"] != "订单回归" || writes.Load() != int32(index) {
 			t.Fatal("预览未冻结 Bug 或提前执行", bug)

@@ -66,7 +66,7 @@
 
 ## 布局与执行入参
 
-`get_api_test_layout` 传应用、环境、真实case_id和明确workspace，返回 `revision/positions/zoom/pan`。`save_api_test_layout` 再提交这些字段；positions键是该用例的节点ID，坐标有界，zoom为0.4–1.6。不要在布局中夹带用例内容、参数或执行目标。内容和布局各自预览、各自确认。
+`get_api_test_layout` 传应用、环境、真实case_id和明确workspace，返回 `revision/positions/zoom/pan`。`save_api_test_layout` 再提交这些字段；positions键是该用例的节点ID，坐标有界，zoom为0.4–1.6。不要在布局中夹带用例内容、参数或执行目标。内容和布局各自预览，明确要求同时保存时按主文档复用指令。
 
 下例仅示意布局结构；将case_id、workspace及布局revision替换为实际读取值，positions保留需要的其他节点位置。它不是新用例创建参数。
 

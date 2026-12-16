@@ -18,12 +18,13 @@ import (
 // Sessions are a private index over real changes. They never hold scripts,
 // credentials, chat transcripts, or a second copy of delivery content.
 type developmentNote struct {
-	Findings    []sessionFinding `json:"findings,omitempty"`
-	Ref         string           `json:"ref"`
-	Revision    int64            `json:"revision"`
-	Summary     string           `json:"summary"`
-	SuggestedID int64            `json:"suggested_work_item_id,omitempty"`
-	Reason      string           `json:"reason,omitempty"`
+	ApplicationScope string           `json:"application_scope,omitempty"`
+	Findings         []sessionFinding `json:"findings,omitempty"`
+	Ref              string           `json:"ref"`
+	Revision         int64            `json:"revision"`
+	Summary          string           `json:"summary"`
+	SuggestedID      int64            `json:"suggested_work_item_id,omitempty"`
+	Reason           string           `json:"reason,omitempty"`
 }
 type developmentSession struct {
 	developmentNote
@@ -156,6 +157,9 @@ func (row *developmentSession) pendingDrafts(tx *deployTx, actor string, ids []i
 }
 
 func (row *developmentSession) record(tx *deployTx, actor string, n developmentNote, changes []Change) error {
+	if n.ApplicationScope != "" && row.raw != "" && row.ApplicationScope != n.ApplicationScope {
+		return fmt.Errorf("会话应用范围发生变化，请核对原记录")
+	}
 	if err := row.mergeFindings(tx, actor, n.Findings, changes); err != nil {
 		return err
 	}

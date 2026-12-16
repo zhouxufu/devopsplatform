@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -88,8 +89,31 @@ func (s *ToolService) attachDevelopmentReference(ctx context.Context, t *AccessT
 	return row, nil
 }
 
-// Reuse the personal follow and its transactional draft save. Never refresh a
-// stale content digest here: only the caller can reconcile its local edits.
+// Changes by another developer do not invalidate this contributor's draft.
+// Hash every personal entry, including newly inserted or removed IDs. The
+// final save still compares the freshly read global digest under lock.
+func personalDigest(workID int64, owner string, content map[string]any) string {
+	rows, ok := content["changes"].([]any)
+	if !ok && content["changes"] != nil {
+		return ""
+	}
+	digests := mapValue(content["change_digests"])
+	own := map[string]string{}
+	for _, raw := range rows {
+		row := mapValue(raw)
+		if row["owner"] != owner {
+			continue
+		}
+		id := strconv.FormatInt(intArg(row, "id", 0), 10)
+		d := stringArg(digests, id)
+		if d == "" || id == "0" {
+			return ""
+		}
+		own[id] = d
+	}
+	return fingerprint([]any{workID, owner, own})
+}
+
 func (s *ToolService) syncDevelopmentChanges(ctx context.Context, t *AccessToken, args map[string]any) (any, error) {
 	if err := draftTrackingAccess(t, true); err != nil {
 		return nil, err
@@ -111,7 +135,8 @@ func (s *ToolService) syncDevelopmentChanges(ctx context.Context, t *AccessToken
 		return nil, err
 	}
 	digest := stringArg(mapValue(content), "digest")
-	if digest == "" || digest != stringArg(input, "digest") {
+	merged := digest != stringArg(input, "digest")
+	if digest == "" || merged && (stringArg(args, "personal_digest") == "" || stringArg(args, "personal_digest") != personalDigest(intArg(args, "work_item_id", 0), t.Owner, mapValue(content))) {
 		return nil, fmt.Errorf("交付内容已被其他操作修改，先回读 get_task_context 和原登记回执，按编号核对差异")
 	}
 	existing := map[int64]map[string]any{}
@@ -123,12 +148,26 @@ func (s *ToolService) syncDevelopmentChanges(ctx context.Context, t *AccessToken
 	delta, _ := input["changes"].([]any)
 	for _, row := range delta {
 		c := mapValue(row)
+		if merged && (c["prerequisites"] != nil || existing[intArg(c, "id", 0)]["prerequisites"] != nil) {
+			return nil, fmt.Errorf("清单已变化，请核对前置依赖")
+		}
 		if c["delivery_ownership"] != nil {
 			return nil, fmt.Errorf("自动登记不修改交付归属")
 		}
 		app := stringArg(c, "service")
 		if strings.TrimSpace(app) == "" || strings.TrimSpace(stringArg(c, "title")) == "" {
 			return nil, fmt.Errorf("请核对本次改动的应用及标题")
+		}
+		if merged {
+			for _, other := range existing {
+				if other["owner"] == t.Owner || other["service"] != app || other["kind"] != c["kind"] {
+					continue
+				}
+				// Do not merge overlapping scripts or configuration by title alone.
+				if other["title"] == c["title"] || c["kind"] != "code" || stringArg(other, "reference") == stringArg(c, "reference") {
+					return nil, fmt.Errorf("变更 #%d 可能涉及同一目标，请回读差异后核对", intArg(other, "id", 0))
+				}
+			}
 		}
 		if cid := intArg(c, "id", 0); cid > 0 {
 			old := existing[cid]
@@ -153,6 +192,7 @@ func (s *ToolService) syncDevelopmentChanges(ctx context.Context, t *AccessToken
 	if !ok {
 		return nil, fmt.Errorf("无法核对原任务，未新建开发记录")
 	}
+	var paused map[string]any
 	active := 0
 	for _, raw := range tasks {
 		task := mapValue(raw)
@@ -163,17 +203,25 @@ func (s *ToolService) syncDevelopmentChanges(ctx context.Context, t *AccessToken
 		if active > 1 {
 			return nil, fmt.Errorf("已有多个跟进任务，请核对原任务编号")
 		}
+		spec := mapValue(mapValue(task["grant"])["spec"])
+		if task["paused"] == true && task["revoked"] != true && task["owner"] == t.Owner && spec["draft_only"] != true && stringArg(spec, "environment") != "" && intArg(spec, "work_item_id", 0) == intArg(args, "work_item_id", 0) && args["session"] != nil {
+			paused = task
+			continue
+		}
 		if !personalDraftTask(task, t.Owner, intArg(args, "work_item_id", 0)) {
 			return nil, fmt.Errorf("原任务已暂停、撤销或有独立授权，请用 list_work_loops 核对原任务，不另建")
 		}
 	}
-	v, err := s.callWorkLoop(ctx, t, "follow_work_item", map[string]any{"work_item_id": args["work_item_id"], "applications": apps})
-	if err != nil {
-		return nil, err
-	}
-	task := mapValue(v)
-	if !personalDraftTask(task, t.Owner, intArg(args, "work_item_id", 0)) {
-		return nil, fmt.Errorf("当前任务不允许自动登记，请核对原任务")
+	task := paused
+	if task == nil {
+		v, err := s.callWorkLoop(ctx, t, "follow_work_item", map[string]any{"work_item_id": args["work_item_id"], "applications": apps})
+		if err != nil {
+			return nil, err
+		}
+		task = mapValue(v)
+		if !personalDraftTask(task, t.Owner, intArg(args, "work_item_id", 0)) {
+			return nil, fmt.Errorf("当前任务不允许自动登记，请核对原任务")
+		}
 	}
 	taskID := stringArg(task, "id")
 	request := map[string]any{
@@ -183,7 +231,16 @@ func (s *ToolService) syncDevelopmentChanges(ctx context.Context, t *AccessToken
 	if note := args["session"]; note != nil {
 		request["session"] = note
 	}
-	saved, err := s.callWorkLoop(ctx, t, "save_work_loop_changes", request)
+	var saved any
+	if paused != nil {
+		if !regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$").MatchString(taskID) {
+			return nil, fmt.Errorf("原任务编号无效")
+		}
+		delete(request, "task_id")
+		saved, err = s.platformRequest(ctx, t, "POST", "/api/work-loops/"+taskID+"/changes", nil, request)
+	} else {
+		saved, err = s.callWorkLoop(ctx, t, "save_work_loop_changes", request)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("任务 %s 登记未确认，请回读 get_work_loop 和清单，勿直接重报：%w", taskID, err)
 	}
@@ -194,6 +251,12 @@ func (s *ToolService) syncDevelopmentChanges(ctx context.Context, t *AccessToken
 	}
 	result := map[string]any{"id": taskID, "work_item_id": args["work_item_id"], "revision": mapValue(saved)["revision"],
 		"state": mapValue(saved)["state"], "draft_receipt": receipt}
+	if paused != nil {
+		result["delivery_paused"] = true
+	}
+	if merged {
+		result["merged_unrelated_changes"] = true
+	}
 	if note := mapValue(args["session"]); note != nil {
 		result["session_revision"] = intArg(note, "revision", 0) + 1
 	}

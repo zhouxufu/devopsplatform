@@ -10,6 +10,33 @@ import (
 	"strings"
 )
 
+// A new case has no revision. Retain competing same-name rows from the
+// visible list without binding the write to every other contributor's work.
+// Updates still use the complete case and its revision.
+func newCaseBaseline(t *AccessToken, a *PlatformAction, value any) (map[string]any, error) {
+	list := mapValue(value)
+	rows, ok := list["cases"].([]any)
+	name := strings.TrimSpace(stringArg(a.Body, "name"))
+	if !ok || name == "" || !a.TestingScenario && stringArg(list, "service") != a.Query.Get("service") {
+		return nil, fmt.Errorf("无法核对新用例的应用及同名记录")
+	}
+	matches := []any{}
+	for _, row := range rows {
+		c := mapValue(row)
+		if !strings.EqualFold(strings.TrimSpace(stringArg(c, "name")), name) {
+			continue
+		}
+		if a.TestingScenario {
+			services, err := scenarioCaseServices(c)
+			if err != nil || scenarioAccess(t, a.Query.Get("environment"), services) != nil {
+				continue
+			}
+		}
+		matches = append(matches, row)
+	}
+	return map[string]any{"service": a.Query.Get("service"), "name": name, "cases": matches}, nil
+}
+
 func testingTools() []Tool {
 	str := func(description string) any { return map[string]any{"type": "string", "description": description} }
 	scenarioTarget := objectSchema(map[string]any{
@@ -35,7 +62,7 @@ func testingTools() []Tool {
 			}
 			keys = append(keys, key)
 		}
-		return Tool{Name: name, Title: title, Description: title + "。复用应用环境配置及受保护变量；不接收账号密码或 Token 明文。登录验证和执行须预览后明确确认；结果未知不能重放。", Scope: scope, InputSchema: objectSchema(props, keys...), Annotations: readonly(title)}
+		return Tool{Name: name, Title: title, Description: title + "。复用应用环境配置及受保护变量；不接收账号密码或 Token 明文。登录验证须预览后明确确认；普通保存或测试执行可按预览的 operation_instruction_scope 复用匹配指令，仅保存不执行；结果未知不能重放。", Scope: scope, InputSchema: objectSchema(props, keys...), Annotations: readonly(title)}
 	}
 	tools := []Tool{
 		makeTool("list_api_test_suites", "分页搜索当前应用可见测试集", "apitests:read", testingPageSchema()),
@@ -51,10 +78,10 @@ func testingTools() []Tool {
 		makeTool("get_api_test_run", "查询本人接口测试记录及脱敏身份和实际地址", "apitests:read", map[string]any{"run_id": map[string]any{"type": "integer", "minimum": 1}}, "run_id"),
 	}
 	for _, tool := range []Tool{
-		makeTool("save_api_test_suite", "预览新增或修改测试集，冻结全部用例修订；明确确认后保存，不执行", "apitests:write", map[string]any{"suite": map[string]any{"type": "object", "description": "完整测试集id/revision/name/visibility/case_ids/bindings；保留读取的修订"}}, "suite"),
+		makeTool("save_api_test_suite", "预览新增或修改测试集，冻结全部用例修订；核对指令后保存，不执行", "apitests:write", map[string]any{"suite": map[string]any{"type": "object", "description": "完整测试集id/revision/name/visibility/case_ids/bindings；保留读取的修订"}}, "suite"),
 		makeTool("stop_api_test_run", "预览停止本人指定测试运行；确认后取消后续调度及在途接收，不代表业务回滚，继续读取原报告", "apitests:execute", map[string]any{"run_id": map[string]any{"type": "integer", "minimum": 1}}, "run_id"),
 		makeTool("save_api_test_layout", "预览保存本人画布布局，不修改用例执行修订", "apitests:write", map[string]any{"case_id": map[string]any{"type": "integer", "minimum": 1}, "workspace": str("工作区标识，默认standalone"), "layout": map[string]any{"type": "object", "description": "get_api_test_layout返回的revision、positions{node_id:{x,y}}、zoom、pan{x,y}。仅允许布局字段。"}}, "case_id", "layout"),
-		makeTool("save_api_test_case", "预览保存单条或批量新增用例。case 与 cases 二选一，整批只确认一次，保存不执行测试", "apitests:write", map[string]any{"case": map[string]any{"type": "object", "description": "get_api_test_case返回的case，保留步骤id；图模式增加graph{entry,concurrency,edges:[{from,to,branch}]}；步骤kind支持http/dubbo/condition/parallel/join；condition配置variable(step.NAME/data.NAME/case.NAME)、operator(equals/not_equals/greater/less/exists)、expected{type,value}；条件连线branch=true/false；新用例id/revision为0。与页面共用步骤定义和CAS。"}, "cases": map[string]any{"type": "array", "minItems": 1, "maxItems": 50, "items": map[string]any{"type": "object"}, "description": "同一应用或跨应用场景的完整新增用例数组；每条 id/revision 为 0，整批 JSON 最多 2 MiB。用于 Apifox 等批量导入，一次预览和确认，全部保存或全部不保存。"}}),
+		makeTool("save_api_test_case", "预览保存单条或批量新增用例。case 与 cases 二选一，整批共享一次保存指令，保存不执行测试", "apitests:write", map[string]any{"case": map[string]any{"type": "object", "description": "get_api_test_case返回的case，保留步骤id；图模式增加graph{entry,concurrency,edges:[{from,to,branch}]}；步骤kind支持http/dubbo/condition/parallel/join；condition配置variable(step.NAME/data.NAME/case.NAME)、operator(equals/not_equals/greater/less/exists)、expected{type,value}；条件连线branch=true/false；新用例id/revision为0。与页面共用步骤定义和CAS。"}, "cases": map[string]any{"type": "array", "minItems": 1, "maxItems": 50, "items": map[string]any{"type": "object"}, "description": "同一应用或跨应用场景的完整新增用例数组；每条 id/revision 为 0，整批 JSON 最多 2 MiB。用于 Apifox 等批量导入，一次预览和确认，全部保存或全部不保存。"}}),
 		makeTool("configure_api_testing", "预览保存测试入口与认证配置（管理员）；凭据只引用 {{var.NAME}}", "apitests:write", map[string]any{"profile": map[string]any{"type": "object", "description": "get_api_test_profile 返回的 profile，携带 revision；base_url/auth 为默认入口；entries 数组各项 key、label、kind(direct/gateway)、base_url、path_prefix、auth。auth 支持 mode(none/bearer/login)、base_url(独立登录地址)、path、body_type(json/form)、body、headers、token_pointer、token_variable、injection(header/query/cookie)、header/name、prefix、identity_pointer、expires_in_seconds、refresh_mode(per_request)。"}}, "profile"),
 		makeTool("verify_api_authentication", "预览仅验证登录和 Token 提取，不发送业务请求；身份只以配置的登录响应字段为证据", "apitests:execute", map[string]any{"target_key": str("get_api_test_context 返回的入口 key"), "target_fingerprint": str("当前目标 fingerprint"), "reason": str("验证目的；受保护环境必填")}, "target_key", "target_fingerprint"),
 		makeTool("execute_api_test", "预览执行 HTTP/SSE/Dubbo 调试请求、已保存用例或测试集（不自动重试）", "apitests:execute", map[string]any{"suite_id": map[string]any{"type": "integer", "minimum": 1, "description": "执行单应用测试集，与case_id和request互斥"}, "suite_revision": map[string]any{"type": "integer", "minimum": 1}, "case_revisions": map[string]any{"type": "object", "description": "get_api_test_context返回的case_revisions；测试集中每个用例ID映射准确修订"}, "targets": map[string]any{"type": "object", "description": "跨应用场景必填：按service映射get_api_test_context中的key/fingerprint/variables_digest；省略service，提供case_id/case_revision，不传request"}, "target_key": str("当前目标 key"), "target_fingerprint": str("当前目标 fingerprint"), "name": str("测试名称"), "request": map[string]any{"type": "object", "description": "Dubbo 使用 mode=dubbo、rpc{interface,method,group,version,parameter_types}、body=有序JSON数组、headers=Attachments；Dubbo 断言 rpc_success/exception/json/duration，目标选已配置 Dubbo 入口。HTTP/SSE Request：method、path(相对路径)、headers、body_type、body、form、mode、timeout_seconds、max_events、assertions；凭据使用受保护变量引用"}, "case_id": map[string]any{"type": "integer", "minimum": 1}, "case_revision": map[string]any{"type": "integer", "minimum": 1}, "reason": str("执行目的；受保护环境必填")}, "target_key", "target_fingerprint"),
@@ -259,13 +286,18 @@ func (s *ToolService) prepareTestingAction(ctx context.Context, t *AccessToken, 
 		if normalized == nil {
 			return fmt.Errorf("未返回已校验用例")
 		}
-		a.Baseline = fingerprint(previous)
 		a.Body = normalized
 		a.Path = "/api/api-testing/cases"
 		if id := a.BaselineQuery.Get("case_id"); id != "" {
 			a.Path += "/" + id
 			a.Method = "PUT"
+		} else {
+			previous, err = newCaseBaseline(t, a, previous)
+			if err != nil {
+				return err
+			}
 		}
+		a.Baseline = fingerprint(previous)
 		a.Preview = map[string]any{"service": service, "environment": env, "before": previous, "after": normalized, "sends_requests": false}
 		return nil
 	}

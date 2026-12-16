@@ -160,7 +160,7 @@ func TestMCPCompactRoutingGuards(t *testing.T) {
 	if err != nil || stringArg(mapValue(preview), "confirmation_id") == "" || writes.Load() != 0 {
 		t.Fatal("must only preview", err)
 	}
-	docConfirm(t, svc, token, preview)
+	confirmMatchingInstruction(t, svc, token, preview)
 	docConfirm(t, svc, token, preview)
 	if writes.Load() != 1 {
 		t.Fatal("incorrect confirmation count")

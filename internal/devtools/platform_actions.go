@@ -14,29 +14,31 @@ import (
 // Persist before sending any write. An interrupted/uncertain request is never
 // automatically replayed, even across a process restart or concurrent calls.
 type PlatformAction struct {
-	ConsentSource      string         `json:"consent_source,omitempty"`
-	TestingScenario    bool           `json:"testing_scenario,omitempty"`
-	TestingServices    []string       `json:"testing_services,omitempty"`
-	Preview            map[string]any `json:"preview,omitempty"`
-	ConfirmationReason string         `json:"confirmation_reason,omitempty"`
-	ID                 string         `json:"confirmation_id"`
-	TokenID            string         `json:"token_id"`
-	Owner              string         `json:"owner"`
-	Tool               string         `json:"tool"`
-	Scope              string         `json:"scope"`
-	State              string         `json:"state"`
-	ExpiresAt          int64          `json:"expires_at"`
-	Method             string         `json:"method"`
-	Path               string         `json:"path"`
-	Query              url.Values     `json:"query,omitempty"`
-	Body               map[string]any `json:"body"`
-	BaselinePath       string         `json:"baseline_path"`
-	BaselineQuery      url.Values     `json:"baseline_query,omitempty"`
-	BaselineService    string         `json:"baseline_service,omitempty"`
-	BaselineField      string         `json:"baseline_field,omitempty"`
-	Baseline           string         `json:"baseline"`
-	Result             any            `json:"result,omitempty"`
-	Error              string         `json:"error,omitempty"`
+	UncertainTestDigest string         `json:"uncertain_test_digest,omitempty"`
+	PriorUncertainID    string         `json:"prior_uncertain_id,omitempty"`
+	ConsentSource       string         `json:"consent_source,omitempty"`
+	TestingScenario     bool           `json:"testing_scenario,omitempty"`
+	TestingServices     []string       `json:"testing_services,omitempty"`
+	Preview             map[string]any `json:"preview,omitempty"`
+	ConfirmationReason  string         `json:"confirmation_reason,omitempty"`
+	ID                  string         `json:"confirmation_id"`
+	TokenID             string         `json:"token_id"`
+	Owner               string         `json:"owner"`
+	Tool                string         `json:"tool"`
+	Scope               string         `json:"scope"`
+	State               string         `json:"state"`
+	ExpiresAt           int64          `json:"expires_at"`
+	Method              string         `json:"method"`
+	Path                string         `json:"path"`
+	Query               url.Values     `json:"query,omitempty"`
+	Body                map[string]any `json:"body"`
+	BaselinePath        string         `json:"baseline_path"`
+	BaselineQuery       url.Values     `json:"baseline_query,omitempty"`
+	BaselineService     string         `json:"baseline_service,omitempty"`
+	BaselineField       string         `json:"baseline_field,omitempty"`
+	Baseline            string         `json:"baseline"`
+	Result              any            `json:"result,omitempty"`
+	Error               string         `json:"error,omitempty"`
 }
 
 func validBugAction(a string) bool {
@@ -82,6 +84,12 @@ func (s *ToolService) actionBaseline(ctx context.Context, t *AccessToken, a *Pla
 	v, e := s.platformRequest(ctx, t, "GET", a.BaselinePath, a.BaselineQuery, nil)
 	if e != nil {
 		return "", e
+	}
+	if a.Tool == "save_api_test_case" && a.Method == "POST" && (a.Path == "/api/api-testing/cases" || a.Path == "/api/api-testing/scenario-cases") {
+		v, e = newCaseBaseline(t, a, v)
+		if e != nil {
+			return "", e
+		}
 	}
 	if a.BaselineService != "" {
 		rows, _ := v.([]any)
@@ -207,10 +215,12 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 		if err != nil {
 			return nil, err
 		}
+		doc := mapValue(preview)
+		a.Preview = map[string]any{"maintainer_changes": doc["maintainer_changes"], "summary": doc["summary"], "truncated": doc["truncated"]}
 		if err = s.actions.addAction(a); err != nil {
 			return nil, err
 		}
-		return map[string]any{"confirmation_id": a.ID, "tool": name, "state": "preview", "expires_at": a.ExpiresAt, "actor": a.Owner, "preview": preview, "warning": "尚未入库。展示目标应用、环境、差异和重复状态，明确同意后调用 confirm_platform_action；重复内容复用已有快照，不改变最新版本。"}, nil
+		return describeInstruction(a, map[string]any{"confirmation_id": a.ID, "tool": name, "state": "preview", "expires_at": a.ExpiresAt, "actor": a.Owner, "preview": preview, "warning": "尚未入库。展示目标应用、环境、差异和重复状态，明确同意后调用 confirm_platform_action；重复内容复用已有快照，不改变最新版本。"}), nil
 	case "attach_source_work_item":
 		if e := globalWorkScope(t); e != nil {
 			return nil, e
@@ -431,7 +441,7 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 		result["release_instruction_scope"] = scope
 		result["warning"] = "核对此预览与用户明确的本次发布指令。范围、环境、资源写入与顺序均获授权时，携带匹配的 release_instruction 调用 confirm_platform_action，无需再询问。仅登记、预览或有差异时不得沿用。"
 	}
-	return result, nil
+	return describeInstruction(a, result), nil
 }
 func (s *TokenStore) addAction(a PlatformAction) error {
 	_, err := s.storeAction(a)
@@ -442,8 +452,35 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows := []PlatformAction{}
+	// A test request carries the confirmation ID as the upstream request ID.
+	// Share it between concurrent previews so a second window cannot turn a
+	// missing response into a second invocation. A completed run may be
+	// intentionally rerun with a new preview.
+	runDigest := ""
+	if a.Tool == "execute_api_test" {
+		runDigest = operationReviewDigest(a)
+	}
+	now := time.Now().Unix()
+	active := 0
 	for _, old := range s.data.Actions {
-		if old.ExpiresAt > time.Now().Unix() || old.State == "executing" {
+		if old.ExpiresAt <= now && old.Tool == "execute_api_test" && old.State == "uncertain" {
+			// Expiring the preview must not discard an unresolved write.
+			// Keep only the identifying receipt, never the input samples.
+			digest := old.UncertainTestDigest
+			if digest == "" {
+				digest = operationReviewDigest(old)
+			}
+			if runDigest != "" && runDigest == digest && old.TokenID == a.TokenID && old.Owner == a.Owner {
+				a.PriorUncertainID = old.ID
+			}
+			rows = append(rows, PlatformAction{ID: old.ID, TokenID: old.TokenID, Owner: old.Owner, Tool: old.Tool, State: old.State, ExpiresAt: old.ExpiresAt, UncertainTestDigest: digest})
+			continue
+		}
+		if old.ExpiresAt > now || old.State == "executing" {
+			if runDigest != "" && old.Tool == a.Tool && old.TokenID == a.TokenID && old.Owner == a.Owner &&
+				(old.State == "preview" || old.State == "executing" || old.State == "uncertain") && operationReviewDigest(old) == runDigest {
+				return old, nil
+			}
 			if a.Tool == "advance_service_deployment" && old.Tool == a.Tool && old.State != "superseded" && old.State != "stale" && old.Owner == a.Owner && old.TokenID == a.TokenID && old.Path == a.Path && old.Baseline == a.Baseline {
 				return old, nil
 			}
@@ -451,9 +488,10 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 				return old, nil
 			}
 			rows = append(rows, old)
+			active++
 		}
 	}
-	if len(rows) >= 100 {
+	if active >= 100 {
 		return a, fmt.Errorf("待确认操作过多，请先处理已有操作")
 	}
 	original := s.data.Actions
@@ -511,6 +549,12 @@ func (s *TokenStore) claimAction(t *AccessToken, id string, reason ...string) (P
 }
 
 func (s *TokenStore) claimAuthorizedAction(t *AccessToken, id string, instruction any, reason ...string) (PlatformAction, bool, error) {
+	return s.claimWithInstruction(t, id, instruction, nil, reason...)
+}
+func (s *TokenStore) claimWithInstruction(t *AccessToken, id string, instruction, operation any, reason ...string) (PlatformAction, bool, error) {
+	if instruction != nil && operation != nil {
+		return PlatformAction{}, false, fmt.Errorf("发布和普通操作的授权不可混用")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.data.Actions {
@@ -532,6 +576,12 @@ func (s *TokenStore) claimAuthorizedAction(t *AccessToken, id string, instructio
 				return *a, false, err
 			}
 			a.ConsentSource = "explicit_release_instruction"
+		}
+		if operation != nil {
+			if err := validateOperationInstruction(*a, operation); err != nil {
+				return *a, false, err
+			}
+			a.ConsentSource = "explicit_operation_instruction"
 		}
 		a.State = "executing"
 		if len(reason) > 0 {
@@ -557,6 +607,16 @@ func (s *TokenStore) finishAction(id, state string, result any, err error) error
 			if err != nil {
 				a.Error = truncate(scrubString(err.Error()), 500)
 			}
+			if a.Tool == "execute_api_test" && a.PriorUncertainID != "" && (state == "success" || state == "uncertain") {
+				// A separately confirmed run supersedes the old automatic-replay
+				// guard. A stale preview does not resolve the previous uncertainty.
+				for j, old := range s.data.Actions {
+					if old.ID == a.PriorUncertainID && old.Owner == a.Owner && old.TokenID == a.TokenID && old.UncertainTestDigest != "" {
+						s.data.Actions = append(s.data.Actions[:j], s.data.Actions[j+1:]...)
+						break
+					}
+				}
+			}
 			return s.saveLocked()
 		}
 	}
@@ -572,7 +632,7 @@ func (s *ToolService) checkConfirmationEnvironment(ctx context.Context, t *Acces
 		row := mapValue(v)
 		if stringArg(row, "name") == env && row["protected"] == false {
 			if releaseInstruction && row["purpose"] != "development" && row["purpose"] != "test" {
-				return fmt.Errorf("原发布指令仅适用于明确的非受保护开发/测试环境")
+				return fmt.Errorf("原指令仅适用于明确的非受保护开发/测试环境")
 			}
 			return nil
 		}
@@ -587,8 +647,8 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 		return nil, fmt.Errorf("请明确确认这份操作预览")
 	}
 	id := stringArg(args, "confirmation_id")
-	instruction := args["release_instruction"]
-	if stringArg(args, "reason") == "" || instruction != nil {
+	instruction, operation := args["release_instruction"], args["operation_instruction"]
+	if stringArg(args, "reason") == "" || instruction != nil || operation != nil {
 		env, protected, err := s.actions.confirmationEnvironment(t, id)
 		if err != nil {
 			return nil, err
@@ -597,12 +657,12 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 			return nil, fmt.Errorf("受保护环境须填写操作原因")
 		}
 		if env != "" {
-			if err := s.checkConfirmationEnvironment(ctx, t, env, instruction != nil); err != nil {
+			if err := s.checkConfirmationEnvironment(ctx, t, env, instruction != nil || operation != nil); err != nil {
 				return nil, err
 			}
 		}
 	}
-	a, claimed, e := s.actions.claimAuthorizedAction(t, id, args["release_instruction"], stringArg(args, "reason"))
+	a, claimed, e := s.actions.claimWithInstruction(t, id, instruction, operation, stringArg(args, "reason"))
 	if e != nil {
 		return nil, e
 	}
