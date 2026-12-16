@@ -2,10 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {hasInlineLogContext, updateWorkspaceContext} from './workspaceContext.js'
 
-test('only log search owns inline context, including query links', () => {
+test('log search owns inline context, including query links', () => {
   for (const hash of ['#/', '#/search', '#/search?trace_id=abc']) assert.equal(hasInlineLogContext({plugin:{name:'logs'},hash}),true)
-  for (const hash of ['#/live', '#/status', '#/subs']) assert.equal(hasInlineLogContext({plugin:{name:'logs'},hash}),false)
-  assert.equal(hasInlineLogContext({plugin:{name:'monitor'},hash:'#/search'}),false)
+})
+
+test('live log filters stay in the page on direct entry and restored links', () => {
+  for (const hash of ['#/live', '#/live?ws=2', '#/live/?service=orders']) {
+    assert.equal(hasInlineLogContext({plugin:{name:'logs'},hash}),true,hash)
+  }
+})
+
+test('other log routes and plugins keep their own header behavior', () => {
+  for (const hash of ['#/status', '#/subs', '#/live-other']) assert.equal(hasInlineLogContext({plugin:{name:'logs'},hash}),false)
+  for (const hash of ['#/search', '#/live']) assert.equal(hasInlineLogContext({plugin:{name:'monitor'},hash}),false)
 })
 
 test('context updates preserve window isolation and copy the chosen range', () => {

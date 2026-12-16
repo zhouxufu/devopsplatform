@@ -76,7 +76,7 @@ func (s *ToolService) agentCapabilities(t *AccessToken) any {
 		discovery = compactInstructions
 	}
 	permissions := map[string]any{}
-	for _, scope := range []string{"apitests:read", "apitests:write", "apitests:execute", "delivery:read", "delivery:write", "delivery:prepare", "delivery:execute", "changes:read", "changes:write", "resources:read"} {
+	for _, scope := range []string{"workitems:read", "workitems:write", "apitests:read", "apitests:write", "apitests:execute", "delivery:read", "delivery:write", "delivery:prepare", "delivery:execute", "changes:read", "changes:write", "resources:read"} {
 		permissions[scope] = t.HasScope(scope)
 	}
 	for _, tool := range visible {
@@ -91,7 +91,7 @@ func (s *ToolService) agentCapabilities(t *AccessToken) any {
 		"tool_profile":         profile,
 		"discovery":            discovery,
 		"version":              "agent-collaboration/v2",
-		"draft_tracking":       map[string]any{"context": "get_task_context", "incremental": "save_work_loop_changes(work_item_id, content)", "follow": "follow_work_item", "create": "create_change_tracking", "save": "save_work_loop_changes", "control": "control_change_tracking", "receipt": "draft_receipt.change_ids", "scope": "work item, owner and selected applications; draft metadata only"},
+		"draft_tracking":       map[string]any{"context": "get_task_context", "can_attach_source": t.HasScope("workitems:write") && draftTrackingAccess(t, true) == nil, "development_source": "list_work_items → 未关联且明确开发时 attach_source_work_item(purpose=development, connection, kind, external_id, source_url) → get_task_context", "incremental": "save_work_loop_changes(work_item_id, content)", "follow": "follow_work_item", "create": "create_change_tracking", "create_policy": "仅用于单独授权，不是开发登记的前置条件", "save": "save_work_loop_changes", "control": "control_change_tracking", "receipt": "draft_receipt.change_ids", "scope": "work item, owner and selected applications; draft metadata only"},
 		"change_publication":   map[string]any{"tool": "publish_delivery", "phase": "from selected changes through build and release, or use existing artifacts", "order": "prerequisites on change records; inspect plan.checklist", "confirmation": "match the explicit release instruction to release_instruction_scope; confirm the frozen preview once and review only changed items", "environment": "unprotected development/test"},
 		"service_deployments":  map[string]any{"preferred_tool": "deploy_service", "authorization": "a matching explicit release instruction covers the frozen preview; get_service_deployment tracks the original task; use retry_preparation_digest when retrying a failed Git read on that task", "modes": []string{"build", "artifact", "change"}, "scope": "single application, non-protected development/test; linked change IDs supported; publish_delivery takes per-service direct/merge modes", "no_repeat_confirmation": true},
 		"work_loops":           map[string]any{"authorization": "create_work_loop preview + confirm_platform_action once; reauthorize_work_loop previews scope differences; task-scoped actions do not repeat confirmation", "types": []string{"manual requirement", "manual bug", "zentao bug", "zentao requirement with native developed stage"}, "coordinator": "platform background with fresh enabled-user and originating Key checks; page/MCP can also advance", "required_scopes": workLoopScopes, "source_gate": "current delivery artifact + frozen regression evidence; humans close or accept", "resource_writes": "separate risk approval; not automatically dispatched"},

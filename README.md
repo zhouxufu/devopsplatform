@@ -166,7 +166,11 @@ codex mcp list
 
 查询权限包含 `logs:read / metrics:read / traces:read / builds:read / releases:read / workitems:read / changes:read / delivery:read`。可查实时 Bug、自定义工作项（connection=manual）、本人待办、交付变更、Git 分支、构建日志、制品、资源绑定、数据同步任务定义、版本、编排模板及执行进度。应用与环境使用服务端真实记录校验，不能只传入一个授权应用名就读取其他应用的数据。工作项、交付内容和版本跨应用，当前要求显式授权应用 `*`；来源数据仍受绑定账号在来源平台上的权限约束。
 
-写权限 `workitems:write / changes:write / builds:trigger` 独立选择。操作路径：读取来源和目标 → 必要时 `attach_source_work_item` 关联来源 Bug 引用 → `change_work_item_state` / `add_work_item_changes` / `trigger_build` 生成预览 → 向用户展示完整目标与内容 → 用户同意后 `confirm_platform_action`。确认有效期 10 分钟，绑定令牌、账号、目标摘要与冻结参数；状态或配置变化后须重新预览。并发/重复确认、进程重启和不确定结果不会自动重放写入，使用 `get_platform_action` 查询确认状态。
+明确指派开发、修复或补录后，使用 `list_work_item_sources` 和 `list_work_items(connection, kind, q)` 按来源、类型和编号精确核对。已有平台 ID 直接复用。唯一匹配但尚未关联时，使用 `attach_source_work_item`，传 `purpose=development`、连接名 `connection`、类型 `kind`、字符串编号 `external_id` 和查询结果原始 `url` 作为 `source_url`。服务端重新核对来源、产品和链接，只建立或复用本地引用。仅读取、只提供编号或明确要求不登记时不写。存在歧义只核对有歧义的目标。回执未知时只读原来源，未核实前保留本地候选。
+
+用平台工作项 ID 读取 `get_task_context(compact=true)`，随开发使用 `save_work_loop_changes(work_item_id, content, session)` 维护本人草稿。未指定工作项时按会话登记独立草稿。开发登记使用本人已验证的 Key、应用范围 `*`、`workitems:read` 和 `changes:read/write`，首次建立来源引用另需 `workitems:write`。同一工作项允许多人独立跟进。无需重复预览或授权。
+
+手动关联（不传 `purpose`）、单次上报、来源回写和独立构建保留原预览确认规则。确认有效期 10 分钟，绑定令牌、账号、目标摘要与冻结参数。状态或配置变化后重新预览，结果未知时用 `get_platform_action` 核对原确认 ID，不重放。
 
 开发变更统一使用已有 `changes:read / changes:write` 权限，不为 SQL、代码或 Nacos 再增加一套协议：
 
@@ -207,7 +211,7 @@ codex mcp list
 - `$devops-api-docs 比较当前应用测试环境的接口文档`：按应用、环境查询、比较或预览文档；只读使用 apidocs:read，上报需管理员本人及 apidocs:write。
 - `$devops-api-testing 根据当前应用接口创建带条件和并行路径的测试画布，先校验并预览保存，不执行`：创建/修改用例、编排图、核对执行报告及维护个人布局。查询/校验需 apitests:read，保存需 apitests:write，执行另需 apitests:execute；读取接口文档按需另需 apidocs:read。
 
-Skill 的自动发现不等于自动写入；普通编码不会因此上传。每次保存仍先展示具体 MCP 预览，再取得用户明确确认；不确定回执只核对同一确认 ID，不重放。Skill 不代替交付审批，也不自动运行 Git、SQL、Nacos、构建或发布。分发沿用既有 MCP 工具协议，后续仍可把相同目录打包为客户端插件。
+开发期间的本地引用、个人会话与可编辑草稿沿用明确的开发指令。保存草稿不会发布应用、执行 SQL 或回写来源。仅要求预览时停留在预览，独立写入按各自预览和确认规则处理。
 
 ## 环境与发布模型
 

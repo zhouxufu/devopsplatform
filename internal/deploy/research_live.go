@@ -325,7 +325,7 @@ func (s *Store) liveLocalReference(name, id string) (*WorkItem, error) {
 		return nil, err
 	}
 	local := s.GetWorkItem(localID)
-	if local == nil || local.Source != "zentao:"+name || local.ExternalID != id {
+	if local == nil || local.Kind != "bug" || local.Source != "zentao:"+name || local.ExternalID != id {
 		return nil, fmt.Errorf("来源交付关联异常，请核对历史登记")
 	}
 	local.ReleaseRequired = nil
@@ -697,39 +697,67 @@ func (s *Store) liveLocalReferences(ctx context.Context, name string, ids []stri
 	return out, rows.Err()
 }
 
-// Explicitly selected Bug only. Register a stable platform reference and a
-// delivery snapshot; page reads never import/update all upstream Bug records.
+// Explicitly selected references only. Page reads never import upstream items.
 func (s *Store) AttachResearchBug(ctx context.Context, actor, name, id string) (*WorkItem, error) {
+	return s.attachResearchItem(ctx, actor, name, "bug", id, "")
+}
+
+// An expected URL pins the source selected for automatic development registration.
+// Only the configured connection is contacted. Never fetch a caller-supplied URL.
+func (s *Store) attachResearchItem(ctx context.Context, actor, name, kind, id, expectedURL string) (*WorkItem, error) {
 	number, err := strconv.ParseInt(id, 10, 64)
-	if err != nil || number <= 0 {
-		return nil, fmt.Errorf("来源 Bug 编号无效")
+	if err != nil || number <= 0 || strconv.FormatInt(number, 10) != id || (kind != "bug" && kind != "requirement") {
+		return nil, fmt.Errorf("来源类型或编号无效")
 	}
 	z, c, _, err := s.liveReadClient(ctx, name, actor, false)
 	if err != nil {
 		return nil, err
 	}
-	remote, err := z.researchRead(ctx, id, "view")
+	remote, err := z.researchReadItem(ctx, &WorkItem{Kind: kind, ExternalID: id}, "view")
 	if err != nil {
 		return nil, err
 	}
-	product, _ := strconv.Atoi(researchValue(remote.Bug, "product"))
+	row := remote.Bug
+	if kind == "requirement" {
+		row = remote.Story
+	}
+	product, _ := strconv.Atoi(researchValue(row, "product"))
 	if !liveProductAllowed(c, product) {
-		return nil, fmt.Errorf("Bug 不在连接允许的产品范围")
+		return nil, fmt.Errorf("工作项不在连接允许的产品范围")
 	}
-	projected, err := s.projectLiveBug(c, z, remote.Bug, time.Now().Unix())
+	var item researchLiveItem
+	description := researchValue(row, "steps")
+	if kind == "requirement" {
+		item, err = s.projectLiveRequirement(c, z, row)
+		description = item.Description
+	} else {
+		item, err = s.projectLiveBug(c, z, row, time.Now().Unix())
+	}
 	if err != nil {
 		return nil, err
 	}
-	projected.PersonLabels = issuePersonLabels(remote.Users, projected.AssignedTo, projected.OpenedBy, projected.ResolvedBy, projected.ClosedBy)
+	if expectedURL != "" {
+		if item.URL != expectedURL || item.Source != "zentao:"+name || item.ExternalID != id || item.Kind != kind {
+			return nil, fmt.Errorf("来源身份已变化，请重新读取工作项")
+		}
+		deleted := researchValue(row, "deleted")
+		if (deleted != "" && deleted != "0" && deleted != "false") || item.ExternalStatus == "closed" || item.ExternalStatus == "" {
+			return nil, fmt.Errorf("来源已关闭、已删除或状态不可核实，不自动关联")
+		}
+	}
+	// Re-opening another developer's reference must never update their snapshot.
+	if item.ID > 0 && (expectedURL != "" || kind == "requirement") {
+		return s.GetWorkItem(item.ID), nil
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	localID := projected.ID
+	localID := item.ID
 	now := time.Now().Unix()
 	if localID == 0 {
-		result, err := tx.Exec(`INSERT INTO work_items(source,external_id,kind,title,url,external_status,description,status,owner,created_at,updated_at,assigned_to,opened_by,resolved_by,closed_by,description_format) VALUES(?,?,'bug',?,?,?,?,?,?,?,?,?,?,?,?,'html')`, projected.Source, id, projected.Title, projected.URL, projected.ExternalStatus, researchValue(remote.Bug, "steps"), projected.Status, actor, now, now, projected.AssignedTo, projected.OpenedBy, projected.ResolvedBy, projected.ClosedBy)
+		result, err := tx.Exec(`INSERT INTO work_items(source,external_id,kind,title,url,external_status,description,status,owner,created_at,updated_at,assigned_to,opened_by,resolved_by,closed_by,description_format) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'html')`, item.Source, id, kind, item.Title, item.URL, item.ExternalStatus, description, item.Status, actor, now, now, item.AssignedTo, item.OpenedBy, item.ResolvedBy, item.ClosedBy)
 		if err != nil {
 			return nil, err
 		}
@@ -737,15 +765,26 @@ func (s *Store) AttachResearchBug(ctx context.Context, actor, name, id string) (
 		if err != nil {
 			return nil, err
 		}
-		if _, err = tx.Exec(`INSERT INTO external_work_items(connection,kind,external_id,work_item_id) VALUES(?,'bug',?,?)`, name, id, localID); err != nil {
-			return nil, fmt.Errorf("交付关联已由另一请求登记，请重新打开；未重复保存")
+		if _, err = tx.Exec(`INSERT INTO external_work_items(connection,kind,external_id,work_item_id) VALUES(?,?,?,?)`, name, kind, id, localID); err != nil {
+			// Another session may have won the unique-key race. Roll back the
+			// tentative item before reading the winner, including on SQLite.
+			if rollbackErr := tx.Rollback(); rollbackErr != nil {
+				return nil, rollbackErr
+			}
+			var winner int64
+			if s.db.QueryRowContext(ctx, `SELECT work_item_id FROM external_work_items WHERE connection=? AND kind=? AND external_id=?`, name, kind, id).Scan(&winner) == nil {
+				if existing := s.GetWorkItem(winner); existing != nil && existing.Kind == kind && existing.Source == item.Source && existing.ExternalID == id && existing.URL == item.URL {
+					return existing, nil
+				}
+			}
+			return nil, fmt.Errorf("未能核实来源关联，请只读核对原工作项")
 		}
 	} else {
-		if _, err = tx.Exec(`UPDATE work_items SET title=?,url=?,external_status=?,description=?,status=?,updated_at=?,assigned_to=?,opened_by=?,resolved_by=?,closed_by=? WHERE id=?`, projected.Title, projected.URL, projected.ExternalStatus, researchValue(remote.Bug, "steps"), projected.Status, now, projected.AssignedTo, projected.OpenedBy, projected.ResolvedBy, projected.ClosedBy, localID); err != nil {
+		if _, err = tx.Exec(`UPDATE work_items SET title=?,url=?,external_status=?,description=?,status=?,updated_at=?,assigned_to=?,opened_by=?,resolved_by=?,closed_by=? WHERE id=?`, item.Title, item.URL, item.ExternalStatus, description, item.Status, now, item.AssignedTo, item.OpenedBy, item.ResolvedBy, item.ClosedBy, localID); err != nil {
 			return nil, err
 		}
 	}
-	if err = saveIssueFields(tx, localID, projected.ResearchIssueFields); err != nil {
+	if err = saveIssueFields(tx, localID, item.ResearchIssueFields); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -793,6 +832,31 @@ func registerResearchLiveRoutes(mux *http.ServeMux, s *Store) {
 			return
 		}
 		deliveryJSON(w, out)
+	})
+	mux.HandleFunc("POST /api/research/work-items/development-reference", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Connection string `json:"connection"`
+			ExternalID string `json:"external_id"`
+			Kind       string `json:"kind"`
+			SourceURL  string `json:"source_url"`
+		}
+		actor := deliveryActor(r)
+		if actor == "" || actor == "local" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&req) != nil || strings.TrimSpace(req.SourceURL) == "" {
+			deliveryWriteError(w, 400, "开发关联需要本人身份和明确的来源引用")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+		defer cancel()
+		item, err := s.attachResearchItem(ctx, actor, req.Connection, req.Kind, req.ExternalID, req.SourceURL)
+		if err != nil {
+			deliveryWriteError(w, 409, err.Error())
+			return
+		}
+		if item == nil || item.ID <= 0 || item.Source != "zentao:"+req.Connection || item.Kind != req.Kind || item.ExternalID != req.ExternalID {
+			deliveryWriteError(w, 409, "关联结果待核对，请只读查询原来源编号")
+			return
+		}
+		deliveryJSON(w, map[string]any{"work_item_id": item.ID, "source": item.Source, "kind": item.Kind, "external_id": item.ExternalID})
 	})
 	mux.HandleFunc("POST /api/research/work-items/attach", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {

@@ -45,52 +45,7 @@ func (s *Store) projectLiveRequirement(c *ResourceConnection, z *zentaoLegacy, r
 	return item, nil
 }
 func (s *Store) AttachResearchRequirement(ctx context.Context, actor, name, id string) (*WorkItem, error) {
-	if n, e := strconv.ParseInt(id, 10, 64); e != nil || n <= 0 {
-		return nil, fmt.Errorf("来源需求编号无效")
-	}
-	z, c, _, e := s.liveReadClient(ctx, name, actor, false)
-	if e != nil {
-		return nil, e
-	}
-	remote, e := z.researchReadItem(ctx, &WorkItem{Kind: "requirement", ExternalID: id}, "view")
-	if e != nil {
-		return nil, e
-	}
-	product, _ := strconv.Atoi(researchValue(remote.Story, "product"))
-	if !liveProductAllowed(c, product) {
-		return nil, fmt.Errorf("需求不在允许产品范围")
-	}
-	item, e := s.projectLiveRequirement(c, z, remote.Story)
-	if e != nil {
-		return nil, e
-	}
-	if item.ID > 0 {
-		return s.GetWorkItem(item.ID), nil
-	}
-	tx, e := s.db.Begin()
-	if e != nil {
-		return nil, e
-	}
-	defer tx.Rollback()
-	now := time.Now().Unix()
-	result, e := tx.Exec(`INSERT INTO work_items(source,external_id,kind,title,url,external_status,description,status,owner,created_at,updated_at,assigned_to,opened_by,resolved_by,closed_by,description_format) VALUES(?,?,'requirement',?,?,?,?,?,?,?,?,?,?,?,?,'html')`, item.Source, id, item.Title, item.URL, item.ExternalStatus, item.Description, item.Status, actor, now, now, item.AssignedTo, item.OpenedBy, item.ResolvedBy, item.ClosedBy)
-	if e != nil {
-		return nil, e
-	}
-	localID, e := result.LastInsertId()
-	if e != nil {
-		return nil, e
-	}
-	if _, e = tx.Exec(`INSERT INTO external_work_items(connection,kind,external_id,work_item_id) VALUES(?,'requirement',?,?)`, name, id, localID); e != nil {
-		return nil, fmt.Errorf("需求已被另一请求关联，请重新读取；未重复新增")
-	}
-	if e = saveIssueFields(tx, localID, item.ResearchIssueFields); e != nil {
-		return nil, e
-	}
-	if e = tx.Commit(); e != nil {
-		return nil, e
-	}
-	return s.GetWorkItem(localID), nil
+	return s.attachResearchItem(ctx, actor, name, "requirement", id, "")
 }
 func (s *Store) researchRequirementPage(ctx context.Context, actor string, f researchLiveFilter) (researchLivePage, error) {
 	out := researchLivePage{Items: []researchLiveItem{}, Products: map[string]string{}, People: map[string]string{}, Page: f.Page, PageSize: f.PageSize, CheckedAt: time.Now().Unix(), QueryMode: "live_sources"}

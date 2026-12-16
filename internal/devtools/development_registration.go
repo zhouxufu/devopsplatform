@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -59,6 +60,32 @@ func registrationHint(name string, out map[string]any) {
 		}
 		out["change_registration"] = hint
 	}
+}
+
+// Only the typed, explicit development operation can create a local source
+// reference directly. Other writes and the legacy attach preview stay separate.
+func (s *ToolService) attachDevelopmentReference(ctx context.Context, t *AccessToken, args map[string]any) (any, error) {
+	if err := draftTrackingAccess(t, true); err != nil {
+		return nil, err
+	}
+	kind, external := stringArg(args, "kind"), stringArg(args, "external_id")
+	connection, sourceURL := stringArg(args, "connection"), stringArg(args, "source_url")
+	n, err := strconv.ParseInt(external, 10, 64)
+	if args["purpose"] != "development" || (kind != "bug" && kind != "requirement") || err != nil || n <= 0 || strconv.FormatInt(n, 10) != external || strings.TrimSpace(sourceURL) == "" || connection == "manual" {
+		return nil, fmt.Errorf("开发关联需要明确的禅道连接、类型、来源编号和 list_work_items 原始 url")
+	}
+	body := map[string]any{"connection": connection, "kind": kind, "external_id": external, "source_url": sourceURL}
+	out, err := s.platformRequest(ctx, t, "POST", "/api/research/work-items/development-reference", nil, body)
+	if err != nil {
+		return nil, fmt.Errorf("请只读 list_work_items 核对来源编号，未核实不重发或改建独立草稿：%w", err)
+	}
+	row := mapValue(out)
+	if intArg(row, "work_item_id", 0) <= 0 || row["source"] != "zentao:"+connection || row["kind"] != kind || row["external_id"] != external {
+		return nil, fmt.Errorf("来源关联回执不匹配，请只读 list_work_items 核对，不重发")
+	}
+	row["next_action"] = "get_task_context"
+	row["compact"] = true
+	return row, nil
 }
 
 // Reuse the personal follow and its transactional draft save. Never refresh a

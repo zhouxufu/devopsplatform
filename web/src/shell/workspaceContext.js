@@ -1,8 +1,8 @@
-// Log search owns its complete filter form; other pages retain the shell bar.
+// Search and live logs both own the application and environment pickers.
 export function hasInlineLogContext(workspace) {
   if (workspace?.plugin?.name !== 'logs') return false
-  const path = String(workspace.hash || '#/').slice(1).split('?')[0]
-  return path === '/' || path === '/search'
+  const path = String(workspace.hash || '#/').slice(1).split(/[?#]/)[0].replace(/\/$/, '') || '/'
+  return ['/', '/search', '/live'].includes(path)
 }
 
 export function updateWorkspaceContext(context, update) {

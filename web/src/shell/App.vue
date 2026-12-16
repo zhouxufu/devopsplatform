@@ -191,7 +191,7 @@ const logSearchPlugin = computed(() => st.plugins.find(plugin => plugin.name ===
 function supportsSearchFilter(field) {
   const workspace = activeWorkspace.value
   const path = workspace?.hash.split('?')[0]
-  if (workspace?.plugin.name === 'logs') return hasInlineLogContext(workspace) || path === '#/live'
+  if (workspace?.plugin.name === 'logs') return hasInlineLogContext(workspace)
   if (workspace?.plugin.name === 'monitor') {
     return ['#/', '#/api', '#/jvm', '#/trace', '#/arthas'].includes(path) ||
       (field === 'environment' && ['#/machines', '#/alerts', '#/rules'].includes(path))
