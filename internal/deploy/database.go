@@ -134,6 +134,17 @@ func migrateMySQLDeploySchema(db *deployDB) error {
 			return fmt.Errorf("migrate deploy mysql schema: %w", err)
 		}
 	}
+	// A session is one atomic JSON value, including findings and proofs from
+	// all earlier batches. Valid sessions can exceed TEXT's 65,535 bytes.
+	var metaType string
+	if err := db.QueryRow(`SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='deploy_meta' AND COLUMN_NAME='value'`).Scan(&metaType); err != nil {
+		return fmt.Errorf("inspect deploy_meta.value: %w", err)
+	}
+	if metaType == "text" || metaType == "tinytext" {
+		if _, err := db.Exec(`ALTER TABLE deploy_meta MODIFY COLUMN value MEDIUMTEXT`); err != nil {
+			return fmt.Errorf("widen deploy_meta.value: %w", err)
+		}
+	}
 	for _, column := range []struct{ name, index string }{{"assigned_to", "idx_work_items_assigned"}, {"opened_by", "idx_work_items_opened"}, {"resolved_by", "idx_work_items_resolved"}, {"closed_by", "idx_work_items_closed"}} {
 		var exists int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='work_items' AND COLUMN_NAME=?`, column.name).Scan(&exists); err != nil {
@@ -237,7 +248,7 @@ var mysqlDeploySchema = []string{
 		sort_order INT NOT NULL DEFAULT 0, PRIMARY KEY(service,environment,host)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 	`CREATE TABLE IF NOT EXISTS deploy_meta (
-		meta_key VARCHAR(255) PRIMARY KEY, value TEXT
+		meta_key VARCHAR(255) PRIMARY KEY, value MEDIUMTEXT
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 	`CREATE TABLE IF NOT EXISTS pipeline_runs (
 		id BIGINT PRIMARY KEY AUTO_INCREMENT, service VARCHAR(255), run_trigger VARCHAR(384) NOT NULL DEFAULT 'manual',
