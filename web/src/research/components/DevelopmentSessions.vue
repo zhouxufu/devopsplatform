@@ -1,7 +1,7 @@
 <script setup>
 import {computed, onActivated, onBeforeUnmount, onDeactivated, ref, watch} from 'vue'
 import {ArrowUpRightIcon, ChevronDownIcon, RefreshCwIcon, SearchIcon, XIcon, CircleCheckIcon, CircleAlertIcon, MessagesSquareIcon, Link2Icon, GitBranchIcon, DatabaseIcon, Settings2Icon, ClockIcon, PackageIcon, ClipboardListIcon} from '@lucide/vue'
-import {Button, Checkbox, Empty, EmptyDescription, EmptyHeader, EmptyTitle, Input, Spinner} from '../../shared/shadcn-ui.js'
+import {Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button, Checkbox, Empty, EmptyDescription, EmptyHeader, EmptyTitle, Input, Spinner} from '../../shared/shadcn-ui.js'
 import {associationResult,defaultSelection,pendingDraft,sessionRequest} from '../sessionAssociation.js'
 import DevelopmentReport from './DevelopmentReport.vue'
 import {codeReview} from '../developmentReport.js'
@@ -184,10 +184,14 @@ onBeforeUnmount(()=>request?.abort())
           <code class="min-w-0 [overflow-wrap:anywhere]">{{c.source_branch||'待核对'}}</code>
           <span v-if="c.branch_issue" class="font-medium text-amber-800 dark:text-amber-300">{{c.branch_issue}}</span>
          </p>
-         <details v-if="reviews.get(c.id)?.length" class="mt-1 text-xs text-amber-800 dark:text-amber-300">
-          <summary class="cursor-pointer">{{c.branch_issue?'需求来源待核对':'代码待核对'}} · {{reviews.get(c.id).length}} 项</summary>
-          <p v-for="reason in reviews.get(c.id)" :key="reason" class="mt-1 leading-relaxed [overflow-wrap:anywhere]">{{reason}}</p>
-         </details>
+         <Accordion v-if="reviews.get(c.id)?.length" type="single" collapsible class="mt-1 text-amber-800 dark:text-amber-300">
+          <AccordionItem value="review">
+           <AccordionTrigger class="max-w-fit gap-1 py-0.5 text-xs">{{c.branch_issue?'需求来源待核对':'代码待核对'}} · {{reviews.get(c.id).length}} 项</AccordionTrigger>
+           <AccordionContent class="pb-1 text-xs">
+            <p v-for="reason in reviews.get(c.id)" :key="reason" class="mt-1 leading-relaxed [overflow-wrap:anywhere]">{{reason}}</p>
+           </AccordionContent>
+          </AccordionItem>
+         </Accordion>
          <div v-if="eligible(c)&&c.changed" class="flex items-center gap-1 text-xs text-amber-800 dark:text-amber-300">
           <CircleAlertIcon class="size-3.5 shrink-0"/>登记后有修改，请核对后勾选
          </div>
