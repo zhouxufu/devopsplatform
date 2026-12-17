@@ -90,16 +90,37 @@ func TestDevelopmentSessionOfflineReadback(t *testing.T) {
 	command("", "git", "checkout", "-qb", "dev-common")
 	run(nil, "--start")
 	branch := mapValue(run(nil, "--inventory", "--service", "orders")["branch_context"])
-	if branch["start"] != "feature/order-note" || branch["current"] != "dev-common" || branch["switched"] != true {
+	if branch["start"] != "feature/order-note" || branch["current"] != "dev-common" || branch["switched"] != true || branch["candidate"] != "feature/order-note" || branch["needs_review"] != true {
 		t.Fatal("integration checkout lost the original branch", branch)
 	}
 	command("", "git", "checkout", "--detach", "-q")
 	detached := mapValue(run(nil, "--inventory", "--service", "orders")["branch_context"])
-	if detached["current"] != nil || detached["switched"] != nil || detached["start"] != "feature/order-note" {
+	if detached["current"] != nil || detached["switched"] != nil || detached["start"] != "feature/order-note" || detached["needs_review"] != true {
 		t.Fatal("guessed a detached branch", detached)
 	}
 	if len(scan()) != 3 {
 		t.Fatal("lost unresolved observations")
+	}
+	command("", "git", "checkout", "-q", "dev-common")
+	other := func(mode string) map[string]any {
+		t.Helper()
+		out := command("", "python3", script, "--session", "other-window", mode, "--service", "orders")
+		var result map[string]any
+		if err := json.Unmarshal([]byte(out), &result); err != nil {
+			t.Fatal(err)
+		}
+		return mapValue(result["branch_context"])
+	}
+	if b := other("--start"); b["candidate"] != nil || b["needs_review"] != true {
+		t.Fatal("started on shared branch", b)
+	}
+	command("", "git", "checkout", "-qb", "bug/123")
+	if b := other("--inventory"); b["candidate"] != "bug/123" || b["needs_review"] != false {
+		t.Fatal("missed independent branch", b)
+	}
+	command("", "git", "checkout", "-qb", "test-release")
+	if b := other("--inventory"); b["candidate"] != "bug/123" || b["needs_review"] != true {
+		t.Fatal("lost original after integration", b)
 	}
 	receipt := docCall(t, svc, key, "list_development_sessions", map[string]any{"ref": ref})
 	item := mapValue(mapValue(receipt)["items"].([]any)[0])

@@ -173,6 +173,8 @@ func (s *Store) SaveWorkDelivery(id int64, req *WorkDeliverySave, actor string, 
 	if len(req.AlsoWorkItemIDs) > 100 {
 		return fmt.Errorf("关联需求过多")
 	}
+	auto := req.session != nil || req.tracking != nil || req.loopReceiptKey != ""
+	var branches developmentBranches
 	for i := range req.Changes {
 		c := &req.Changes[i]
 		switch c.Kind {
@@ -185,6 +187,17 @@ func (s *Store) SaveWorkDelivery(id int64, req *WorkDeliverySave, actor string, 
 		}
 		if c.Kind == "code" && c.Service == "" {
 			return fmt.Errorf("第 %d 项：请选择代码变更的应用", i+1)
+		}
+		if auto && c.Kind == "code" {
+			if branches == nil {
+				var err error
+				if branches, err = s.developmentBranches(); err != nil {
+					return err
+				}
+			}
+			if issue := branches.issue(c.Service, c.Reference); issue != "" {
+				return fmt.Errorf("第 %d 项 %s：%s。自动登记请使用需求独立分支。未保存本批，来源不明的代码请按原 key 记为 review，其他项重新对应 draft_index 后继续登记", i+1, c.Service, issue)
+			}
 		}
 		if c.Kind == "code" && req.MarkReady && c.Reference == "" {
 			return fmt.Errorf("第 %d 项：请补齐关联分支后再就绪", i+1)
@@ -340,6 +353,9 @@ func (s *Store) SaveWorkDelivery(id int64, req *WorkDeliverySave, actor string, 
 				return fmt.Errorf("第 %d 项：变更不属于当前需求或重复提交", i+1)
 			}
 			submitted[c.ID] = true
+			if auto && c.Kind == "code" && old.Reference != "" && old.Reference != c.Reference {
+				return fmt.Errorf("变更 #%d 已有来源分支，不能随检出分支自动改写。请回读原编号，确需更换时用 maintain_change", c.ID)
+			}
 			if req.tracking != nil || req.session != nil {
 				if err := checkTrackedDraftEdit(tx, old, c, id); err != nil {
 					return err

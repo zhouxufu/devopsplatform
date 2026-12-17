@@ -202,6 +202,31 @@ def current_branch():
     return os.fsdecode(git("branch", "--show-current").rstrip(b"\n")) or None
 
 
+def branch_context(state, head):
+    start, current = state["base"].get("branch"), current_branch()
+    shared = {"main", "master", "dev", "develop", "development", "dev-common",
+              "test", "test-release", "staging", "prod", "production"}
+    remote_head = subprocess.run(["git", "symbolic-ref", "-q", "refs/remotes/origin/HEAD"],
+                                 capture_output=True, text=True).stdout.strip()
+    if remote_head.startswith("refs/remotes/origin/"):
+        shared.add(remote_head[len("refs/remotes/origin/"):].lower())
+
+    def eligible(name):
+        return (name and name.lower() not in shared and not name.startswith(("origin/", "refs/"))
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,190}", name))
+
+    source = state.get("source_branch")
+    if not source:
+        source = start if eligible(start) else current
+    if eligible(source):
+        state["source_branch"] = source
+    else:
+        source = None
+    return {"start": start, "current": current, "head": head,
+            "switched": start != current if start and current else None,
+            "candidate": source, "needs_review": not source or source != current}
+
+
 def session_command(args, root, head, current):
     import fcntl
     folder = Path.home() / ".cache" / "devops-change-report" / hashlib.sha256(os.fsencode(root)).hexdigest()
@@ -233,14 +258,11 @@ def session_command(args, root, head, current):
             other = scan(state, head, current, args.service, prefix)
             result = summary(state)
             result["other_paths"] = other
-            start, branch = state["base"].get("branch"), current_branch()
-            result["branch_context"] = {
-                "start": start, "current": branch, "head": head,
-                "switched": start != branch if start and branch else None,
-            }
             result["pending"] = [{k: v for k, v in row.items() if k != "version"}
                                  for row in state["observations"].values() if not row.get("receipt")
                                  and row["path"].startswith(prefix) and row["finding"].get("service", "") == args.service]
+        if args.start or args.inventory:
+            result["branch_context"] = branch_context(state, head)
         if args.finish:
             # Check again under the lock; edits may have arrived during MCP calls.
             for prefix, service in state["scopes"].items():

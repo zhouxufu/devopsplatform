@@ -36,6 +36,7 @@ type developmentSession struct {
 	raw       string
 }
 type sessionChange struct {
+	BranchIssue  string  `json:"branch_issue,omitempty"`
 	SourceBranch string  `json:"source_branch,omitempty"`
 	ID           int64   `json:"id"`
 	Title        string  `json:"title"`
@@ -507,12 +508,25 @@ func (s *Store) listSessions(ctx context.Context, actor string, f sessionFilter)
 		return all[i].UpdatedAt > all[j].UpdatedAt
 	})
 	items := []sessionView{}
+	var branches developmentBranches
 	for _, row := range all[min(offset, len(all)):min(offset+20, len(all))] {
 		v, err := s.sessionView(ctx, actor, row)
 		if err != nil {
 			return nil, err
 		}
 		v.Ignored = row.Ignored
+		for i, c := range v.Changes {
+			if c.Kind != "code" {
+				continue
+			}
+			if branches == nil {
+				branches, err = s.developmentBranches()
+				if err != nil {
+					return nil, err
+				}
+			}
+			v.Changes[i].BranchIssue = branches.issue(c.Service, c.SourceBranch)
+		}
 		items = append(items, v)
 	}
 	return map[string]any{"items": items, "total": len(all), "has_more": offset+len(items) < len(all)}, nil

@@ -4,6 +4,7 @@ import {ArrowUpRightIcon, ChevronDownIcon, RefreshCwIcon, SearchIcon, XIcon, Cir
 import {Button, Checkbox, Empty, EmptyDescription, EmptyHeader, EmptyTitle, Input, Spinner} from '../../shared/shadcn-ui.js'
 import {associationResult,defaultSelection,pendingDraft,sessionRequest} from '../sessionAssociation.js'
 import DevelopmentReport from './DevelopmentReport.vue'
+import {codeReview} from '../developmentReport.js'
 import WorkItemPicker from '../../deploy/components/WorkItemPicker.vue'
 import ChangeEventList from '../../workbench/ChangeEventList.vue'
 import {toast} from '../../shared/composables/toast.js'
@@ -19,6 +20,7 @@ const debugRequest=(path,body)=>body===undefined?api(debugPath+path):post(debugP
 const rows=ref([]),offset=ref(0),total=ref(0),expanded=ref(''),chosen=ref([]),picking=ref(false)
 const error=ref(''),notice=ref(null),loading=ref(false),saving=ref(false),uncertain=ref(false)
 const active=computed(()=>rows.value.find(row=>row.ref===expanded.value))
+const reviews=computed(()=>new Map((active.value?.changes||[]).map(c=>[c.id,codeReview(active.value,c)])))
 const eligible=c=>!ignored.value&&!props.workItemId&&pendingDraft(c)
 const candidates=computed(()=>new Map(rows.value.map(row=>[row.ref,row.changes.filter(eligible).map(c=>c.id)])))
 const pendingIDs=row=>candidates.value.get(row.ref)||[]
@@ -177,10 +179,15 @@ onBeforeUnmount(()=>request?.abort())
           <span class="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">#{{c.id}}</span>
           <span class="min-w-0">{{c.title}}</span>
          </Button>
-         <p v-if="c.kind==='code'" class="mt-0.5 flex items-baseline gap-1.5 text-xs text-muted-foreground">
+         <p v-if="c.kind==='code'" class="mt-0.5 flex flex-wrap items-baseline gap-1.5 text-xs text-muted-foreground">
           <span class="shrink-0">登记分支</span>
           <code class="min-w-0 [overflow-wrap:anywhere]">{{c.source_branch||'待核对'}}</code>
+          <span v-if="c.branch_issue" class="font-medium text-amber-800 dark:text-amber-300">{{c.branch_issue}}</span>
          </p>
+         <details v-if="reviews.get(c.id)?.length" class="mt-1 text-xs text-amber-800 dark:text-amber-300">
+          <summary class="cursor-pointer">{{c.branch_issue?'需求来源待核对':'代码待核对'}} · {{reviews.get(c.id).length}} 项</summary>
+          <p v-for="reason in reviews.get(c.id)" :key="reason" class="mt-1 leading-relaxed [overflow-wrap:anywhere]">{{reason}}</p>
+         </details>
          <div v-if="eligible(c)&&c.changed" class="flex items-center gap-1 text-xs text-amber-800 dark:text-amber-300">
           <CircleAlertIcon class="size-3.5 shrink-0"/>登记后有修改，请核对后勾选
          </div>

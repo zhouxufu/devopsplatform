@@ -2,6 +2,17 @@ import {changeKinds} from './workChangeOverview.js'
 
 export const findingStates={needed:'待补录',review:'待核对',registered:'已登记',excluded:'本次未纳入',withdrawn:'已撤回'}
 export const findingKind=kind=>kind==='api'?'接口文档':changeKinds[kind]||kind
+export function codeReview(row,c){
+ if(c.kind!=='code')return []
+ const notes=new Set()
+ if(c.branch_issue)notes.add(c.branch_issue+'，请核对需求独立分支')
+ else if(!c.source_branch)notes.add('未登记需求独立分支')
+ for(const f of row.findings||[]){
+  if(f.change_id!==c.id||f.kind!=='code'||!['needed','review'].includes(f.state))continue
+  notes.add(f.reason||f.label)
+ }
+ return [...notes].filter(Boolean)
+}
 export function developmentSummary(row){
  const report=row.report||{}
  const counts=Object.entries(report.counts||{}).map(([kind,n])=>findingKind(kind)+' '+n)
@@ -12,6 +23,7 @@ export function sessionHandoff(row,workID){
  if(workID)text.push('仅当前工作项 #'+workID)
  for(const c of row.changes)text.push(['#'+c.id,c.service,findingKind(c.kind),c.title,
   c.kind==='code'?'登记分支 '+(c.source_branch||'待核对'):'',
+  c.kind==='code'&&c.branch_issue?c.branch_issue+'，请核对需求独立分支':'',
   c.work_item_ids.length?'工作项 '+c.work_item_ids.map(id=>'#'+id).join('、'):(c.status==='draft'?'待归属':'')].filter(Boolean).join(' · '))
  if(!row.findings?.length)text.push('当前视图暂无查漏线索')
  for(const f of row.findings||[])text.push([findingStates[f.state],f.service,findingKind(f.kind),f.label,f.change_id?'#'+f.change_id:'',f.reason].filter(Boolean).join(' · '))

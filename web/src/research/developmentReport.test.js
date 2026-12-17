@@ -1,6 +1,16 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {matrixSlice,sessionHandoff,developmentSummary} from './developmentReport.js'
+import {matrixSlice,sessionHandoff,developmentSummary,codeReview} from './developmentReport.js'
+
+test('公共分支与待核对依据按原编号展示，不混入其他应用或重复的文件提示',()=>{
+ const c={id:92,kind:'code',source_branch:'dev-common',branch_issue:'公共分支',work_item_ids:[]}
+ const f={change_id:92,kind:'code',state:'review',reason:'独立分支缺少远端提交'}
+ const row={changes:[c],findings:[f,{...f},{...f,change_id:93,reason:'其他应用'}]}
+ assert.deepEqual(codeReview(row,c),['公共分支，请核对需求独立分支',f.reason])
+ assert.match(sessionHandoff(row),/登记分支 dev-common · 公共分支/)
+ assert.deepEqual(codeReview(row,{...c,kind:'mysql'}),[])
+ assert.deepEqual(codeReview({}, {...c,branch_issue:'',source_branch:'feature/metro'}),[])
+})
 
 test('交付矩阵只汇总所选变更，旧成功不覆盖新失败',()=>{
  const item=(id,status)=>({id,cells:[{environment:'test',label:'测试',status,covered_by:1},{environment:'prod',label:'生产',status:'no_receipt'}]})
