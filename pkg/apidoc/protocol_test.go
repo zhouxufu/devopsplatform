@@ -2,6 +2,7 @@ package apidoc
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -78,6 +79,33 @@ func TestGeneratedPathsAndPlans(t *testing.T) {
 		if ValidatePlan(v) == nil {
 			t.Fatal(task)
 		}
+	}
+}
+
+func TestParseOpenAPIAllowsLargeHistoricalApplicationDocuments(t *testing.T) {
+	paths := make(map[string]map[string]any, 4681)
+	for i := 0; i < 4681; i++ {
+		paths[fmt.Sprintf("/historical/%d", i)] = map[string]any{
+			"get": map[string]any{
+				"summary":   "历史接口",
+				"responses": map[string]any{"200": map[string]any{"description": "ok"}},
+			},
+		}
+	}
+	raw, err := json.Marshal(map[string]any{
+		"openapi": "3.0.3",
+		"info":    map[string]string{"title": "历史接口", "version": "torna"},
+		"paths":   paths,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ops, _, err := Parse(raw)
+	if err != nil {
+		t.Fatalf("large historical document should parse: %v", err)
+	}
+	if len(ops) != 4681 {
+		t.Fatalf("operations = %d, want 4681", len(ops))
 	}
 }
 

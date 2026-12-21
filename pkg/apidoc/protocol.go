@@ -16,6 +16,14 @@ import (
 const Capability = "api.document.generate.v1"
 const MaxDocument = 8 << 20
 
+// Historical OpenAPI imports can contain several thousand paths and shared
+// definitions. Keep the byte cap for request safety while allowing a complete
+// application contract instead of rejecting it at an arbitrary 2,000-item boundary.
+const (
+	MaxOpenAPIPaths      = 10000
+	MaxOpenAPIOperations = 10000
+)
+
 type Source struct {
 	OnBuild  bool            `json:"on_build"`
 	Provider string          `json:"provider"`
@@ -116,7 +124,7 @@ func Parse(raw []byte) (*Document, []Operation, string, error) {
 	if json.Unmarshal(raw, &d) == nil && d.Dubbo != "" {
 		return parseDubbo(raw, &d)
 	}
-	if json.Unmarshal(raw, &d) != nil || !(strings.HasPrefix(d.OpenAPI, "3.0.") || strings.HasPrefix(d.OpenAPI, "3.1.")) || d.Info.Title == "" || d.Info.Version == "" || d.Paths == nil || len(d.Paths) > 2000 {
+	if json.Unmarshal(raw, &d) != nil || !(strings.HasPrefix(d.OpenAPI, "3.0.") || strings.HasPrefix(d.OpenAPI, "3.1.")) || d.Info.Title == "" || d.Info.Version == "" || d.Paths == nil || len(d.Paths) > MaxOpenAPIPaths {
 		return nil, nil, "", fmt.Errorf("请选择有效的 OpenAPI 3.0/3.1 JSON 文档（需包含标题、版本与 paths）")
 	}
 	ops := []Operation{}
@@ -159,8 +167,8 @@ func Parse(raw []byte) (*Document, []Operation, string, error) {
 			ops = append(ops, Operation{ID: method + " " + p, Method: strings.ToUpper(method), Path: p, Summary: v.Summary, Description: v.Description, Maintainer: maintainer, Tags: v.Tags, SSE: stream, Definition: def})
 		}
 	}
-	if len(ops) > 5000 {
-		return nil, nil, "", fmt.Errorf("接口数量超过 5000")
+	if len(ops) > MaxOpenAPIOperations {
+		return nil, nil, "", fmt.Errorf("接口数量超过 %d", MaxOpenAPIOperations)
 	}
 	// Canonical JSON digest ignores insignificant whitespace, but preserves all source fields.
 	var canonical any

@@ -190,8 +190,8 @@ func (x *contractIndex) dependencies(v any) (map[string]any, error) {
 		if _, ok := seen[ref]; ok {
 			continue
 		}
-		if len(seen) >= 2000 {
-			return nil, fmt.Errorf("接口关联定义超过 2000 个，无法完成有界对比")
+		if len(seen) >= MaxOpenAPIOperations {
+			return nil, fmt.Errorf("接口关联定义超过 %d 个，无法完成有界对比", MaxOpenAPIOperations)
 		}
 		value, cached := x.values[ref]
 		if !cached {
