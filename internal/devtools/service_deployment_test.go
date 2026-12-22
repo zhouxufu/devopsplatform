@@ -56,6 +56,7 @@ func TestServiceDeploymentMCPConfirmOnceAndNarrowApplication(t *testing.T) {
 		t.Fatal("发布预览应给出核对原指令所需的分支和环境", scope)
 	}
 	confirmation := map[string]any{"confirmation_id": mapValue(p)["confirmation_id"], "confirm": true, "release_instruction": scope}
+	expirePublicationFixture(t, store, stringArg(mapValue(p), "confirmation_id"))
 	protected.Store(true)
 	if _, _, _, err := svc.Call(context.Background(), tok, "confirm_platform_action", confirmation); err == nil || creates.Load() != 0 {
 		t.Fatal("protected target accepted empty reason")

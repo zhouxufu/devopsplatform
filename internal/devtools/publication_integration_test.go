@@ -62,6 +62,10 @@ func TestPublicationFromMCPConfirmationToBackground(t *testing.T) {
 	if id == "" || len(st.DeliveryRuns()) != 0 {
 		t.Fatal("preview created a run or missing confirmation")
 	}
+	if preview["revalidate_on_confirm"] != true || preview["expires_at"] != nil {
+		t.Fatal("发布未启用重新核对")
+	}
+	expirePublicationFixture(t, store, id)
 	if repeated := call("publish_delivery", map[string]any{"request": req}); stringArg(repeated, "confirmation_id") != id {
 		t.Fatal("同一批待确认预览应复用原编号")
 	}
@@ -87,6 +91,7 @@ func TestPublicationFromMCPConfirmationToBackground(t *testing.T) {
 	if nextID == "" || nextID == id || stringArg(mapValue(again["result"]), "confirmation_id") != nextID {
 		t.Fatal("旧确认应指向同一份差异", again)
 	}
+	expirePublicationFixture(t, store, nextID)
 	confirm["confirmation_id"] = nextID
 	call("confirm_platform_action", confirm)
 	call("confirm_platform_action", confirm)
@@ -116,5 +121,28 @@ func TestPublicationFromMCPConfirmationToBackground(t *testing.T) {
 	control := st.DeliveryControl(runs[0].ID)
 	if w.Code != 200 || control.State != "paused" || st.DeliveryRun(runs[0].ID).Steps[0].StartedAt != 0 {
 		t.Fatal(w.Code, w.Body.String(), control)
+	}
+}
+
+func expirePublicationFixture(t *testing.T, store *TokenStore, id string) {
+	t.Helper()
+	store.mu.Lock()
+	found := false
+	for i := range store.data.Actions {
+		action := &store.data.Actions[i]
+		if action.ID == id {
+			found = true
+			action.ExpiresAt = 1
+			if action.Body["preflight_token"] != nil {
+				action.Body["preflight_token"] = "expired-proof"
+			}
+		}
+	}
+	store.mu.Unlock()
+	if !found {
+		t.Fatal("missing preview")
+	}
+	if err := store.addAction(PlatformAction{ID: "cleanup-" + id, State: "preview", ExpiresAt: 1}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -21,6 +21,16 @@ type publicationReview struct {
 	Items   []publicationReviewItem `json:"items"`
 }
 
+// Only the comparison ignores the release note. The actual preflight signature,
+// approval snapshot and idempotency check still bind the full submitted request.
+func deliveryExecutionReview(req DeliveryRequest, plan *DeliveryPlan, secrets map[string]string) (*publicationReview, string) {
+	req.Reason = ""
+	execution := *plan
+	execution.Reason = ""
+	execution.RequestDigest = deliveryRequestDigest(req)
+	return reviewPublication(&execution, []any{execution.RequestDigest, secrets}), deliveryPreflightHash(req, &execution, secrets)
+}
+
 func reviewPublication(plan *DeliveryPlan, shared any, repositories ...PreparedRepository) *publicationReview {
 	common := *plan
 	common.PreflightToken, common.PreflightExpires = "", 0
@@ -52,11 +62,28 @@ func reviewPublication(plan *DeliveryPlan, shared any, repositories ...PreparedR
 	for _, job := range plan.XXLJobPlans {
 		add(job.ChangeID, job.NodeID, job)
 	}
-	for _, stage := range plan.SQLPlans {
-		stageDigest := digestJSON(stage)
-		for _, id := range stage.ChangeIDs {
-			add(id, stage.NodeID, stageDigest)
+	// Group independent SQL by change, retaining destination, order and schema as
+	// shared conditions. A changed statement must not invalidate its siblings.
+	common.SQLPlans = slices.Clone(plan.SQLPlans)
+	for i, stage := range plan.SQLPlans {
+		base := *stage
+		for _, statement := range stage.Statements {
+			add(statement.ChangeID, stage.NodeID, statement)
 		}
+		for _, selection := range stage.ScriptSelections {
+			add(selection.ChangeID, stage.NodeID, selection)
+		}
+		for _, receipt := range stage.Applied {
+			add(receipt.ChangeID, stage.NodeID, receipt)
+		}
+		base.Statements, base.ScriptSelections, base.Applied = nil, nil, nil
+		if len(stage.ChangeDigests) == len(stage.ChangeIDs) {
+			for n, id := range stage.ChangeIDs {
+				add(id, stage.NodeID, stage.ChangeDigests[n])
+			}
+			base.ChangeDigests = nil
+		}
+		common.SQLPlans[i] = &base
 	}
 	for _, stage := range plan.Checklist {
 		for _, item := range stage.Items {
@@ -64,7 +91,7 @@ func reviewPublication(plan *DeliveryPlan, shared any, repositories ...PreparedR
 		}
 	}
 	common.ResourceTargets, common.NacosPlans, common.RedisPlans = nil, nil, nil
-	common.XXLJobPlans, common.SQLPlans, common.Checklist = nil, nil, nil
+	common.XXLJobPlans, common.Checklist = nil, nil
 	details := make(map[int64][]publicationDifference)
 	if len(repositories) > 0 {
 		targets := slices.Clone(repositories)

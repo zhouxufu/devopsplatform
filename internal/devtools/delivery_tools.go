@@ -335,13 +335,13 @@ func (s *ToolService) prepareDeliveryAction(ctx context.Context, t *AccessToken,
 			}
 			a.Body["preflight_token"] = token
 			a.Path = "/api/delivery/mcp/runs"
+			a.Baseline = stringArg(plan, "execution_digest")
 			if name == "publish_delivery" {
 				envInfo := mapValue(plan["environment"])
 				if envInfo["protected"] == true || (envInfo["purpose"] != "development" && envInfo["purpose"] != "test") {
 					return fmt.Errorf("仅开发/测试环境支持一次确认发布")
 				}
 				a.Path = "/api/delivery/publications"
-				a.Baseline = stringArg(plan, "execution_digest")
 				a.Preview["executes_resources"] = true
 				a.Preview["effect"] = "确认后按冻结清单推进一小时，含 SQL、配置和服务发布，人工节点暂停"
 			}

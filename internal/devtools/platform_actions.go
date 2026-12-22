@@ -441,7 +441,7 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 		result["release_instruction_scope"] = scope
 		result["warning"] = "核对此预览与用户明确的本次发布指令。范围、环境、资源写入与顺序均获授权时，携带匹配的 release_instruction 调用 confirm_platform_action，无需再询问。仅登记、预览或有差异时不得沿用。"
 	}
-	return describeInstruction(a, result), nil
+	return describePublication(a, describeInstruction(a, result)), nil
 }
 func (s *TokenStore) addAction(a PlatformAction) error {
 	_, err := s.storeAction(a)
@@ -462,7 +462,20 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 	}
 	now := time.Now().Unix()
 	active := 0
-	for _, old := range s.data.Actions {
+	// Keep the latest 100 dormant release intents separately from the active
+	// limit. Never evict an unresolved write to make room for a new preview.
+	keepFrom, dormant := 0, 0
+	for i := len(s.data.Actions) - 1; i >= 0; i-- {
+		old := s.data.Actions[i]
+		if old.ExpiresAt <= now && old.renewablePublication() && old.State != "executing" && old.State != "uncertain" {
+			dormant++
+			if dormant > 100 {
+				keepFrom = i + 1
+				break
+			}
+		}
+	}
+	for index, old := range s.data.Actions {
 		if old.ExpiresAt <= now && old.Tool == "execute_api_test" && old.State == "uncertain" {
 			// Expiring the preview must not discard an unresolved write.
 			// Keep only the identifying receipt, never the input samples.
@@ -476,7 +489,8 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 			rows = append(rows, PlatformAction{ID: old.ID, TokenID: old.TokenID, Owner: old.Owner, Tool: old.Tool, State: old.State, ExpiresAt: old.ExpiresAt, UncertainTestDigest: digest})
 			continue
 		}
-		if old.ExpiresAt > now || old.State == "executing" {
+		live := old.ExpiresAt > now || old.State == "executing"
+		if live || old.renewablePublication() && (old.State == "uncertain" || index >= keepFrom) {
 			if runDigest != "" && old.Tool == a.Tool && old.TokenID == a.TokenID && old.Owner == a.Owner &&
 				(old.State == "preview" || old.State == "executing" || old.State == "uncertain") && operationReviewDigest(old) == runDigest {
 				return old, nil
@@ -484,11 +498,13 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 			if a.Tool == "advance_service_deployment" && old.Tool == a.Tool && old.State != "superseded" && old.State != "stale" && old.Owner == a.Owner && old.TokenID == a.TokenID && old.Path == a.Path && old.Baseline == a.Baseline {
 				return old, nil
 			}
-			if (a.Tool == "publish_delivery" || a.Tool == "deploy_service") && (old.State == "preview" || old.State == "executing" || old.State == "uncertain") && old.Tool == a.Tool && old.Path == a.Path && old.TokenID == a.TokenID && old.Owner == a.Owner && old.Baseline == a.Baseline && old.Query.Encode() == a.Query.Encode() && (a.Path == "/api/service-deployments" || publicationSnapshot(a)["execution_digest"] != nil) {
+			if a.renewablePublication() && (old.State == "preview" || old.State == "executing" || old.State == "uncertain") && old.Tool == a.Tool && old.Path == a.Path && old.TokenID == a.TokenID && old.Owner == a.Owner && old.Baseline == a.Baseline && old.Query.Encode() == a.Query.Encode() {
 				return old, nil
 			}
 			rows = append(rows, old)
-			active++
+			if live {
+				active++
+			}
 		}
 	}
 	if active >= 100 {
@@ -526,7 +542,7 @@ func (s *TokenStore) actionStatus(t *AccessToken, id string) (any, error) {
 					}
 				}
 			}
-			return receipt, nil
+			return describePublication(a, receipt), nil
 		}
 	}
 	return nil, fmt.Errorf("本令牌没有此操作")
@@ -568,7 +584,7 @@ func (s *TokenStore) claimWithInstruction(t *AccessToken, id string, instruction
 		if a.State != "preview" {
 			return *a, false, nil
 		}
-		if a.ExpiresAt <= time.Now().Unix() {
+		if a.ExpiresAt <= time.Now().Unix() && !a.renewablePublication() {
 			return *a, false, fmt.Errorf("确认已过期，请重新预览")
 		}
 		if instruction != nil {
@@ -668,6 +684,12 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 	}
 	if !claimed {
 		return s.actions.actionStatus(t, id)
+	}
+	if a.renewablePublication() && a.ExpiresAt <= time.Now().Unix() && instruction == nil {
+		if err := s.checkConfirmationEnvironment(ctx, t, a.Query.Get("environment"), true); err != nil {
+			s.actions.finishAction(id, "stale", nil, err)
+			return nil, err
+		}
 	}
 	if a.Tool == "publish_delivery" {
 		if err := publicationAccess(t, a.Query.Get("environment")); err != nil {
@@ -808,7 +830,7 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 		if handled {
 			return result, e
 		}
-	} else if a.Tool == "deploy_service" || a.Tool == "publish_delivery" && (a.Path == "/api/service-deployments" || publicationSnapshot(a)["execution_digest"] != nil) {
+	} else if a.renewablePublication() || a.Tool == "deploy_service" || a.Tool == "publish_delivery" && (a.Path == "/api/service-deployments" || publicationSnapshot(a)["execution_digest"] != nil) {
 		var result any
 		var handled bool
 		result, handled, e = s.refreshPublication(ctx, t, &a)

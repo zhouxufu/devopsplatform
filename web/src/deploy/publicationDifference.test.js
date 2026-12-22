@@ -17,3 +17,40 @@ test('增减范围和共享策略变化均显示，无法解释的差异要求�
   assert.ok(diff.shared)
   assert.ok(publicationDifference(before,before).shared)
 })
+
+import {publicationInput, recheckPublication} from './publicationDifference.js'
+const preview=(digest,proof,context='test')=>({
+  execution_digest:digest,preflight_token:proof,preflight_expires:1,
+  publication_review:{context,items:[{id:1,title:'代码',digest:'stable'}, {id:2,title:'配置',digest}]}
+})
+
+test('过期预览无变化自动使用新凭证，说明不使确认失效',async()=>{
+  const before=preview('A','expired')
+  const result=await recheckPublication(before,{valid:()=>true,refresh:async()=>preview('A','new')})
+  assert.equal(result.preflight_token,'new')
+  assert.equal(publicationInput({reason:'a',order:1}),publicationInput({reason:'b',order:1}))
+  assert.notEqual(publicationInput({node:{reason:'a'}}),publicationInput({node:{reason:'b'}}))
+})
+
+test('等待确认期间再次变化只展示新差异，最终完整范围使用最后一次凭证',async()=>{
+  const plans=[preview('B','b'),preview('C','c'),preview('C','final')], seen=[]
+  const result=await recheckPublication(preview('A','old'),{valid:()=>true,refresh:async()=>plans.shift(),confirm:async msg=>{seen.push(msg);return true}})
+  assert.equal(result.preflight_token,'final')
+  assert.equal(result.publication_review.items.length,2)
+  assert.equal(seen.length,2)
+  for(const msg of seen){assert.match(msg,/修改 #2/);assert.doesNotMatch(msg,/#1/)}
+})
+
+test('取消、编辑中、阻塞、缺失摘要都不放行',async()=>{
+  const before=preview('A','old')
+  const changed=preview('B','b','another')
+  let count=0
+  assert.equal(await recheckPublication(before,{valid:()=>true,refresh:async()=>changed,confirm:async msg=>{assert.match(msg,/执行条件/);count++;return false}}),undefined)
+  assert.equal(count,1)
+  let valid=true
+  assert.equal(await recheckPublication(before,{valid:()=>valid,refresh:async()=>{valid=false;return before}}),undefined)
+  for(const plan of [{...before,blockers:['资源不可用']},{...before,execution_digest:''},{...before,preflight_token:''}]){
+    assert.equal(await recheckPublication(before,{valid:()=>true,refresh:async()=>plan,blocked:()=>count++}),undefined)
+  }
+  assert.equal(count,4)
+})

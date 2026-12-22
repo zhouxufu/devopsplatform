@@ -10,10 +10,34 @@ import (
 )
 
 func publicationSnapshot(a PlatformAction) map[string]any {
-	if a.Path == "/api/delivery/publications" {
+	if a.Path == "/api/delivery/publications" || a.Path == "/api/delivery/mcp/runs" {
 		return mapValue(a.Preview["plan"])
 	}
 	return a.Preview
+}
+
+// An intent is comparable, not an execution credential. Only routes which
+// resolve the target again in refreshPublication may outlive the preview.
+func (a PlatformAction) renewablePublication() bool {
+	if a.Baseline == "" || a.Query.Get("environment") == "" || a.Body["confirm_protected"] == true {
+		return false
+	}
+	switch a.Path {
+	case "/api/service-deployments":
+		return (a.Tool == "deploy_service" || a.Tool == "publish_delivery") && stringArg(a.Preview, "digest") != "" && mapValue(a.Body["spec"]) != nil
+	case "/api/delivery/publications", "/api/delivery/mcp/runs":
+		return ((a.Tool == "publish_delivery" && a.Path == "/api/delivery/publications") || (a.Tool == "create_delivery_run" && a.Path == "/api/delivery/mcp/runs")) && stringArg(publicationSnapshot(a), "execution_digest") == a.Baseline
+	}
+	return false
+}
+
+func describePublication(a PlatformAction, result map[string]any) map[string]any {
+	if a.renewablePublication() {
+		delete(result, "expires_at")
+		result["revalidate_on_confirm"] = true
+		result["renewal"] = "未提交时沿用原编号，确认时自动重新预检。内容一致不重复询问，仅核对差异。已提交或结果未知只查询原回执。"
+	}
+	return result
 }
 
 func publicationActionReview(action PlatformAction) map[string]any {
@@ -90,7 +114,11 @@ func (s *ToolService) refreshPublication(ctx context.Context, t *AccessToken, ol
 	} else {
 		req := mapValue(cloneJSON(old.Body))
 		delete(req, "preflight_token")
-		value, err := s.platformRequest(ctx, t, "POST", "/api/delivery/publications/preview", nil, req)
+		path := "/api/delivery/publications/preview"
+		if old.Tool == "create_delivery_run" {
+			path = "/api/delivery/preview"
+		}
+		value, err := s.platformRequest(ctx, t, "POST", path, nil, req)
 		if err != nil {
 			return nil, false, err
 		}
@@ -98,15 +126,17 @@ func (s *ToolService) refreshPublication(ctx context.Context, t *AccessToken, ol
 		if err = checkPlanApps(t, plan); err != nil {
 			return nil, false, err
 		}
-		if err = publicationReadinessAccess(t, plan); err != nil {
-			return nil, false, err
+		if old.Tool == "publish_delivery" {
+			if err = publicationReadinessAccess(t, plan); err != nil {
+				return nil, false, err
+			}
 		}
 		env := mapValue(plan["environment"])
 		if stringArg(env, "name") != old.Query.Get("environment") || env["protected"] == true || (env["purpose"] != "development" && env["purpose"] != "test") {
 			return nil, false, fmt.Errorf("目标环境或保护策略已变化")
 		}
 		token, digest := stringArg(plan, "preflight_token"), stringArg(plan, "execution_digest")
-		if token == "" || digest == "" {
+		if blockers, _ := plan["blockers"].([]any); len(blockers) > 0 || token == "" || digest == "" {
 			return nil, false, fmt.Errorf("整批预检未通过：%v", plan["blockers"])
 		}
 		req["preflight_token"] = token
@@ -145,7 +175,7 @@ func publicationConfirmation(a PlatformAction) map[string]any {
 	if a.Tool == "advance_service_deployment" {
 		return map[string]any{"confirmation_id": a.ID, "tool": a.Tool, "state": a.State, "expires_at": a.ExpiresAt, "difference": a.Preview["difference"], "warning": "在原准备单继续。核对应用、环境、变更、源提交及目标分支的新旧基线。如果用户已明确同意这份相同差异，直接确认本编号；若有新差异，只询问该差异。"}
 	}
-	return map[string]any{"confirmation_id": a.ID, "state": a.State, "tool": a.Tool, "environment": a.Query.Get("environment"), "expires_at": a.ExpiresAt, "preview": a.Preview, "difference": a.Preview["difference"], "warning": "展示变化项及变化的公共条件。用户同意后确认本编号，按完整范围执行本次操作。"}
+	return describePublication(a, map[string]any{"confirmation_id": a.ID, "state": a.State, "tool": a.Tool, "environment": a.Query.Get("environment"), "expires_at": a.ExpiresAt, "preview": a.Preview, "difference": a.Preview["difference"], "warning": "展示变化项及变化的公共条件。用户同意后确认本编号，按完整范围执行本次操作。"})
 }
 
 func readinessReview(action PlatformAction) map[string]any {

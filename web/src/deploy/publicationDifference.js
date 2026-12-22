@@ -26,3 +26,38 @@ export function differenceLines(delta) {
   lines.push(`${delta.unchanged} 项变更内容沿用上次核对结果。`)
   return lines
 }
+
+// The signed submission still includes the latest reason. Nested reasons (e.g.
+// SQL exclusions) are execution inputs and must never be stripped.
+export function publicationInput({reason, ...execution}) {
+  return JSON.stringify(execution)
+}
+
+export async function recheckPublication(previous, {refresh, valid, confirm, blocked}) {
+  let accepted = previous
+  while (valid()) {
+    const current = await refresh()
+    if (!valid()) return
+    if (!current?.preflight_token || !current.execution_digest || current.blockers?.length) {
+      blocked(current)
+      return
+    }
+    if (current.execution_digest === accepted.execution_digest) return current
+    const delta = publicationDifference(accepted.publication_review, current.publication_review)
+    const lines = differenceLines(delta)
+    if (delta.shared) {
+      const describe = plan => [
+        plan.environment?.name, plan.template?.name, plan.strategy_kind,
+        ...(plan.services || []).map(s => [s.service, s.artifact?.id && '#' + s.artifact.id, s.artifact?.digest, s.destination_digest].filter(Boolean).join(' · ')),
+        ...(plan.nodes || []).map(n => n.name || n.id)
+      ].filter(Boolean).join(' / ')
+      const before = describe(accepted), after = describe(current)
+      if (before !== after) lines.push('上次：' + before, '本次：' + after)
+      else lines.push('请核对最新预检中的策略、资源与目标配置。')
+    }
+    if (!await confirm(lines.join('\n'), current)) return
+    // The dialog may stay open longer than the proof. Compare against just
+    // what was accepted, not the first snapshot, on the next iteration.
+    accepted = current
+  }
+}

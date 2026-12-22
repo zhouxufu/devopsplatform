@@ -2,7 +2,7 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.11.0"
+  version: "2.12.0"
 ---
 
 # 研发变更登记
@@ -151,6 +151,6 @@ metadata:
 
 用户在当前对话明确要求「把这两项发布到开发环境」且能确定是哪两项时，这句话就是本次发布授权。联合发布把所有原编号传给 `publish_delivery.request.source_change_ids`；单服务单条代码用 `deploy_service(mode=change, change_id)`。可就绪的本人草稿随发布校验。Agent 自行比对原指令与预览中的应用、环境、提交或制品、资源写入和先后条件。全部匹配就把 `release_instruction_scope` 作为 `confirm_platform_action.release_instruction`，连同原确认 ID 提交并跟踪回执，无须再问一句「确认发布吗」。用户只同意登记或上报文档时，授权到该操作为止。业务条件如「A 成功后再发 B」须凭 A 的成功回执推进 B。
 
-用户明确要求重试，先用 `get_platform_action`、`get_service_deployment` 找原操作和任务。原任务返回 `retry_preparation_digest` 时，核对原任务、修订及用户要重试的范围，直接执行其 `next_action`，从原准备单恢复只读分支预览。超时或结果未知时只查回执。预览过期须重新预览，比对之前冻结的提交、制品与摘要。出现实质变化时只询问差异及受影响的公共条件；批准后沿原完整批次继续。生产、受保护环境、他人审批和人工验收沿用指定人员的流程。
+用户明确要求重试，先用 `get_platform_action`、`get_service_deployment` 找原操作和任务。原任务返回 `retry_preparation_digest` 时，核对原任务、修订及用户要重试的范围，直接执行其 `next_action`，从原准备单恢复只读分支预览。超时或结果未知时只查回执。发布预览返回 `revalidate_on_confirm` 时，未提交的原编号会在确认时自动重新预检。原发布指令仍有效且内容一致，直接沿用原编号，不因时间流逝再次询问。差异预览沿用返回的新编号，已同意同一差异时不再询问。旧版预览过期且确认从未提交时重新预览，比对之前冻结的提交、制品与摘要。出现实质变化时只询问差异及受影响的公共条件；批准后沿原完整批次继续。生产、受保护环境、他人审批和人工验收沿用指定人员的流程。
 
 只要求就绪时使用 `mark_independent_changes_ready`，只读核对用 `preview_delivery`。校验失败定位具体编号。收到 `difference` 后用新 `confirmation_id` 提交用户批准的差异，未变项保留。只有用户明确选择拆分时才缩小范围。

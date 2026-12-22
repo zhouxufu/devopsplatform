@@ -1738,6 +1738,7 @@ func registerDeliveryRoutes(mux *http.ServeMux, st *Store, manager *ReleaseManag
 			}
 			p.NacosPlans = publicNacosPlans(p.NacosPlans)
 			if err == nil {
+				review, executionDigest := deliveryExecutionReview(req, p, secrets)
 				var dispatch *[]string
 				if p.ExecutionMode == dependencyExecution {
 					ids := initialDeliveryDispatch(p)
@@ -1751,7 +1752,7 @@ func registerDeliveryRoutes(mux *http.ServeMux, st *Store, manager *ReleaseManag
 					ExecutionDigest   string             `json:"execution_digest"`
 					DevelopmentReview *developmentReview `json:"development_review,omitempty"`
 					SQLReview         []sqlReviewHint    `json:"sql_review,omitempty"`
-				}{p, dispatch, requiresDeliveryApproval(p), reviewPublication(p, []any{deliveryRequestDigest(req), secrets}), deliveryPreflightHash(req, p, secrets), st.planDevelopmentReview(r.Context(), deliveryActor(r), p), st.pendingSQLReview(r, req, p.Scope)}, nil)
+				}{p, dispatch, requiresDeliveryApproval(p), review, executionDigest, st.planDevelopmentReview(r.Context(), deliveryActor(r), p), st.pendingSQLReview(r, req, p.Scope)}, nil)
 				return
 			}
 		}
