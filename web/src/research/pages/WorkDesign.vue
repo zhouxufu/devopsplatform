@@ -11,6 +11,12 @@ import {resourceLink,names,kinds,sorted,peers,locate,contextStep,viewKeys,keyOf,
 
 const icons={doc:BookOpen,arch:Layers,flow:Workflow,seq:GitCompare,code:CodeXml,er:Database,impact:Network}
 const route=useRoute(), router=useRouter()
+const fromLibrary=computed(()=>route.query.return==='designs')
+function goBack(){
+ const {q,kind,page}=route.query
+ if(fromLibrary.value)return router.replace({path:'/designs',query:{q,kind,page}})
+ return router.push({path:'/work/'+id.value,query:route.query.return?{return:route.query.return}:{}})
+}
 const id=computed(()=>route.params.id),path=computed(()=>'research/work-items/'+id.value+'/design')
 const work=ref(null),latest=ref(null),history=ref(null),compare=ref(false),view=ref('doc'),selected=ref(''),search=ref(''),busy=ref(false),error=ref(''),info=ref(''),draft=ref(null),note=ref(''),stale=ref(false),conflict=ref(null)
 const doc=computed(()=>history.value||latest.value)
@@ -89,6 +95,7 @@ async function load(preserve=false){
  if(ticket!==seq)return
  work.value=item;latest.value=data;reset()
  if(preserve)pick(items.value.find(x=>x.id===prev))
+ else if(fromLibrary.value&&data.revision===0&&data.can_edit)edit()
  }catch(e){if(ticket===seq)error.value=e.message}finally{if(ticket===seq)busy.value=false}
 }
 watch(id,()=>{draft.value=null;work.value=null;latest.value=null;info.value='';load()},{immediate:true})
@@ -144,10 +151,11 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 <template>
 <div class="design">
 <header class="flex items-center gap-2 flex-wrap">
-<Button variant="ghost" size="icon" title="返回工作项" @click="router.push({path:'/work/'+id,query:route.query.return?{return:route.query.return}:{}})"><ArrowLeft/></Button>
+<Button variant="ghost" size="icon" :title="fromLibrary?'返回设计文档列表':'返回工作项'" @click="goBack"><ArrowLeft/></Button>
 <h1 class="flex-1 min-w-40 truncate text-lg font-semibold" :title="work?.title">设计文档 · {{work?.title||'#'+id}}</h1>
 <span v-if="doc?.revision" class="text-sm text-muted-foreground">v{{doc.revision}} · {{doc.actor}} · {{stamp(doc.created_at)}}</span>
 <template v-if="!draft">
+<Button v-if="fromLibrary" variant="ghost" @click="router.push('/work/'+id)">工作项 #{{id}}</Button>
 <Button variant="ghost" size="icon" :disabled="busy" title="刷新设计" @click="load(true)"><RefreshCw/></Button>
 <Button v-if="history" variant="outline" :disabled="busy" @click="history=null;compare=false;reset()">返回最新版</Button>
 <Button v-else-if="latest?.history?.length>1" variant="outline" :disabled="busy" @click="compareWith(latest.history[1].revision)"><History/>历史版本</Button>

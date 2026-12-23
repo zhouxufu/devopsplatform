@@ -175,6 +175,7 @@ func designAccess(tx *deployTx, id int64, actor string, admin, lock bool) (bool,
 	return n > 0, err
 }
 func registerWorkDesign(mux *http.ServeMux, s *Store) {
+	mux.HandleFunc("GET /api/research/designs", s.listWorkDesigns)
 	for _, method := range []string{"GET", "PATCH"} {
 		mux.HandleFunc(method+" /api/research/work-items/{id}/design", func(w http.ResponseWriter, r *http.Request) {
 			actor := strings.TrimSpace(r.Header.Get("X-User"))

@@ -22,7 +22,7 @@ export function workspaceTarget(plugin,hash){
   }
   return {key:JSON.stringify([plugin,canonical(u)]),detail:false,path:u.pathname,scope}
  }
- return {key:JSON.stringify([plugin,canonical(u)]),detail:!!(q.get('item')||q.get('run')||q.get('case')||q.get('task')||/\/\d+$/.test(u.pathname)),path:u.pathname}
+ return {key:JSON.stringify([plugin,canonical(u)]),detail:!!(plugin==='research'&&/^\/work\/\d+\/design\/?$/.test(u.pathname)||q.get('item')||q.get('run')||q.get('case')||q.get('task')||/\/\d+$/.test(u.pathname)),path:u.pathname}
 }
 
 // Menu entries resume the latest overview without resetting its filters. Linked

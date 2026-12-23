@@ -48,6 +48,16 @@ func TestDesignBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	second := &deploy.WorkItem{Title: "重复提交时认领记录重复", Kind: "bug", Owner: "alice"}
+	if err := st.CreateWorkItem(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateWorkItem(&deploy.WorkItem{Title: "批量导入房源", Kind: "requirement", Owner: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := svc.Call(context.Background(), tok, "save_work_design", map[string]any{"work_item_id": second.ID, "base_revision": 0, "note": "补充重复事件的幂等校验", "upsert": []any{map[string]any{"id": "retry", "kind": "section", "title": "重复提交", "text": "相同请求复用首次认领结果。"}}}); err != nil {
+		t.Fatal(err)
+	}
 	const dir = "../../web/dist"
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -60,7 +70,7 @@ func TestDesignBrowser(t *testing.T) {
 			http.FileServer(http.Dir(dir)).ServeHTTP(w, r)
 		case path == "/api/me":
 			json.NewEncoder(w).Encode(map[string]any{"username": "alice", "role": "member"})
-		case strings.HasPrefix(path, "/api/work-items/") || strings.HasPrefix(path, "/api/research/work-items/"):
+		case path == "/api/research/designs" || strings.HasPrefix(path, "/api/work-items/") || strings.HasPrefix(path, "/api/research/work-items/"):
 			if r.Method != "GET" && !(r.Method == "PATCH" && strings.HasSuffix(path, "/design")) {
 				http.Error(w, "isolated", 403)
 				return

@@ -75,7 +75,7 @@ test('workspace shortcuts and grouped operations expose only installed routes on
  const plugins=['research','deploy','logs','monitor','api-center','devtools','dbms','redis','custom'].map(name=>({name}))
  const sections=sidebarSections(plugins)
  assert.deepEqual(sections[0].items.map(entry=>entry.id),['home','ai-tasks','research-inbox'])
- assert.deepEqual(sections[1].items.map(entry=>entry.id),['work','changes','versions'])
+ assert.deepEqual(sections[1].items.map(entry=>entry.id),['work','designs','changes','versions'])
  assert.deepEqual(sections[2].items.map(entry=>entry.id),['build','delivery','api-center','monitoring','logging','data'])
  const ids=navigationLeaves(sections).map(entry=>entry.id)
  assert.equal(ids.length,new Set(ids).size)
@@ -92,4 +92,11 @@ test('平台管理只展示可访问页面，协作设置在菜单与路径中�
  assert.deepEqual(managementMenu(plugins,false).items.map(item=>item.id),['apps','resources','research-settings'])
  assert.deepEqual(managementMenu([],false).items.map(item=>item.id),['apps','resources'])
  assert.deepEqual(workspaceBreadcrumb({plugin:{name:'research'},hash:'#/settings'}),['平台管理','协作设置'])
+})
+
+test('设计文档与工作项各有入口和对应的面包屑',()=>{
+ for(const hash of ['#/designs?q=test','#/work/2/design?return=designs']){
+  assert.deepEqual(workspaceBreadcrumb({plugin:{name:'research'},hash}),['研发协作','设计文档'])
+ }
+ assert.equal(selectedNavigation('research','#/work/2'),'work')
 })

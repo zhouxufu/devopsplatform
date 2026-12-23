@@ -113,3 +113,10 @@ test('a scenario regression round trip resumes its own list and execution worksp
  assert.equal(chooseWorkspace([single],plugin.name,single.hash.replace('target=entry','target=host')),null)
  assert.equal(chooseWorkspace([single],plugin.name,single.hash.replace('service=orders','service=other')),null)
 })
+
+test('设计文档菜单只复用列表，不覆盖打开的详情',()=>{
+ const detail={id:1,plugin:{name:'research'},hash:'#/work/7/design?return=designs'}
+ const library={id:2,plugin:{name:'research'},hash:'#/designs?kind=bug&page=2'}
+ assert.equal(chooseWorkspace([detail],'research','#/designs',{menu:true}),null)
+ assert.equal(chooseWorkspace([detail,library],'research','#/designs',{menu:true}).workspace,library)
+})

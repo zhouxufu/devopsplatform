@@ -5,7 +5,7 @@ export const navigationGroups=[
   {id:'ai-tasks',label:'AI 任务中心',plugin:'research',hash:'#/ai-tasks',icon:'bot'},
   {id:'research-inbox',label:'我的待办',plugin:'research',hash:'#/?view=todo',icon:'inbox'},
  ]},
- {id:'research',label:'研发协作',icon:'research',items:[{id:'work',icon:'work',label:'需求与 Bug',plugin:'research',hash:'#/work'},{id:'versions',icon:'versions',label:'发布版本',plugin:'research',hash:'#/versions'},{id:'research-settings',label:'协作设置',plugin:'research',hash:'#/settings'}]},
+ {id:'research',label:'研发协作',icon:'research',items:[{id:'work',icon:'work',label:'需求与 Bug',plugin:'research',hash:'#/work'},{id:'designs',icon:'designs',label:'设计文档',plugin:'research',hash:'#/designs'},{id:'versions',icon:'versions',label:'发布版本',plugin:'research',hash:'#/versions'},{id:'research-settings',label:'协作设置',plugin:'research',hash:'#/settings'}]},
  {id:'delivery',label:'应用交付',icon:'deploy',items:[
   {id:'build',icon:'build',label:'应用与构建',plugin:'deploy',hash:'#/'},
   {id:'changes',icon:'changes',label:'变更记录',plugin:'deploy',hash:'#/changes?tab=changes'},
@@ -60,6 +60,7 @@ export function extensionPlugins(plugins){
 export function selectedNavigation(plugin,hash){
  if(plugin==='platform')return platformPageFromHash(hash)?.id||'management'
  const url=new URL((hash||'#/').slice(1),'http://navigation'),path=url.pathname
+ if(plugin==='research'&&/^\/work\/\d+\/design\/?$/.test(path))return 'designs'
  if(plugin==='research'&&path==='/')return 'research-inbox'
  if(plugin==='deploy'&&path==='/changes'&&url.searchParams.get('tab')==='work')return 'work'
  for(const item of navigationLeaves()){if(item.plugin!==plugin)continue;const target=new URL(item.hash.slice(1),'http://navigation');if(target.pathname===path&&[...target.searchParams].every(([key,value])=>url.searchParams.get(key)===value))return item.id}
@@ -120,7 +121,7 @@ export function sidebarSections(plugins){
  const groupEntry=(id,label,icon)=>groupById(id)?{...groupById(id),label,icon}:null
  const delivery=groupEntry('delivery','交付中心','deploy')
  if(delivery)delivery.items=delivery.items.filter(item=>!['build','changes','work'].includes(item.id))
- const collaboration=[leafById('work'),leafById('changes')&&{...leafById('changes'),label:'变更中心'},leafById('versions')].filter(Boolean)
+ const collaboration=[leafById('work'),leafById('designs'),leafById('changes')&&{...leafById('changes'),label:'变更中心'},leafById('versions')].filter(Boolean)
  const operations=[leafById('build'),delivery?.items.length?delivery:null,groupEntry('api-center','质量保障','quality'),groupEntry('monitoring','运行监控','live'),groupEntry('logging','日志查询','logs'),groupById('data')].filter(Boolean)
  const extra=extensionPlugins(plugins).map(plugin=>({id:plugin.name,plugin:plugin.name,hash:'#/',label:plugin.display||plugin.name,icon:'plugins'}))
  return [
