@@ -79,6 +79,7 @@ func platformTools() []Tool {
 		t.Annotations = map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true}
 		tools = append(tools, t)
 	}
+	tools = append(tools, designTools()...)
 	tools = append(tools, serviceDeploymentTools()...)
 	tools = append(tools, debugSQLTools()...)
 	return append(append(append(append(append(tools, documentTools()...), testingTools()...), resourceTools()...), deliveryTools()...), workLoopTools()...)
@@ -223,6 +224,9 @@ func (s *ToolService) callPlatform(ctx context.Context, t *AccessToken, name str
 	personal := strings.Contains(tool.Scope, "workitems:") || isWriteScope(tool.Scope) || name == "get_work_item_changes" || name == "confirm_platform_action" || name == "get_platform_action" || name == "get_code_preparation" || name == "get_code_conflict"
 	if personal && (!t.verified || t.Owner == "" || t.Owner == "local") {
 		return nil, fmt.Errorf("请用本人已登录的平台账号创建并通过平台网关使用令牌；旧令牌不会获得写权限")
+	}
+	if name == "get_work_design" || name == "save_work_design" {
+		return s.callDesign(ctx, t, name, args)
 	}
 	if name == "attach_source_work_item" && (args["purpose"] != nil || args["source_url"] != nil) {
 		return s.attachDevelopmentReference(ctx, t, args)

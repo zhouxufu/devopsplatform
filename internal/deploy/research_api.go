@@ -16,6 +16,7 @@ import (
 )
 
 func registerResearchRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, manager *ReleaseManager) {
+	registerWorkDesign(mux, s)
 	registerDeliveryMCPRoutes(mux, s, manager, pr)
 	registerWorkLoopRoutes(mux, s, pr, manager)
 	registerWorkPersonnel(mux, s)

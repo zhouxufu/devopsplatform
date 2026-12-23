@@ -1,7 +1,7 @@
 interface:
   display_name: "需求与 Bug 自动跟进"
-  short_description: "接续需求或 Bug 的原开发记录，自动登记变更并按授权跟进交付"
-  default_prompt: "使用 $devops-work-loop 接续需求或 Bug 的原任务，在开发中自动维护草稿，交接前核对遗漏。"
+  short_description: "技术设计、需求或 Bug 跟进，自动登记变更并按授权跟进交付"
+  default_prompt: "使用 $devops-work-loop 按需维护技术设计，接续需求或 Bug 的原任务，在开发中自动维护草稿，交接前核对遗漏。"
 policy:
   allow_implicit_invocation: true
 dependencies:

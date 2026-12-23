@@ -507,6 +507,9 @@ func (s *Store) DeleteWorkItem(id int64) error {
 	if refs > 0 {
 		return fmt.Errorf("已有人工上线记录，请关闭保留历史")
 	}
+	if _, err = tx.Exec(`DELETE FROM research_design_revisions WHERE work_item_id=?`, id); err != nil {
+		return err
+	}
 	result, err := tx.Exec(`DELETE FROM work_items WHERE id=?`, id)
 	if err == nil {
 		if n, _ := result.RowsAffected(); n == 0 {
