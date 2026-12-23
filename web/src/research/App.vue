@@ -3,6 +3,8 @@ import PageSurface from '../shared/components/PageSurface.vue'
 import {useRoute as useMenuRoute,useRouter as useMenuRouter} from 'vue-router'
 
 import {provide, watch} from 'vue'
+import {useSidebar} from '@/components/ui/sidebar'
+import {followDesignSidebar} from '../shared/designSidebar.js'
 import WorkspaceSidebar from '../shared/components/WorkspaceSidebar.vue'
 import PlatformNav from '../shared/components/PlatformNav.vue'
 import PlatformPanel from '../shared/components/PlatformPanel.vue'
@@ -13,6 +15,7 @@ import {api} from './api.js'
 provide('api',(path,opt)=>{if(path.startsWith('api/services/')&&path.endsWith('/resources'))return api('/api/resources/'+path.slice(4),opt);return api(path.startsWith('api/')?path.slice(4):path,opt)})
 const panel=ref(''),embedded=window.parent!==window
 const route=useRoute()
+if(!embedded)followDesignSidebar(useSidebar().temporaryOpen,()=> 'research',()=>route.path)
 watch(()=>route.fullPath,()=>{if(embedded)window.parent.postMessage({type:'workspace.label',label:({'/':'任务与交付','/ai-tasks':'AI 任务中心','/work':'需求与 Bug','/work/delivery':'需求与 Bug · 待上线','/versions':'发布版本','/settings':'工作台设置','/flows':'交付流程'})[route.path]||(route.params.id==='new'?'新建工作项':'工作项 #'+route.params.id)},location.origin)},{immediate:true})
 if(embedded)window.parent.postMessage({type:'context.visibility',service:false,environment:false},location.origin)
 const menuRoute=useMenuRoute(),menuRouter=useMenuRouter()

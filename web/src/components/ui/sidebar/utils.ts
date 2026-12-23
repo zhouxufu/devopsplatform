@@ -10,6 +10,7 @@ export const SIDEBAR_KEYBOARD_SHORTCUT = 'b'
 
 export const [useSidebar, provideSidebarContext] = createContext<{
   state: ComputedRef<'expanded' | 'collapsed'>
+  temporaryOpen: Ref<boolean | undefined>
   open: Ref<boolean>
   setOpen: (value: boolean) => void
   isMobile: Ref<boolean>

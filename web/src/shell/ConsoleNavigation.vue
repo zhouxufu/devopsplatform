@@ -4,13 +4,15 @@ import {Sidebar,SidebarHeader,SidebarContent,SidebarFooter,SidebarGroup,SidebarG
 import {Collapsible,CollapsibleContent,CollapsibleTrigger} from '@/components/ui/collapsible'
 import {ChevronRightIcon,BoxIcon} from '@lucide/vue'
 import {Badge,Button,DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuLabel,DropdownMenuTrigger} from '../shared/shadcn-ui.js'
+import {followDesignSidebar} from '../shared/designSidebar.js'
 import ConsoleIcon from './ConsoleIcon.vue'
 import {createReusableTemplate} from '@vueuse/core'
 import {managementMenu,selectedNavigation,navigationLeaves,navigationOpenKeys,sidebarSections,sidebarRows} from './navigation.js'
 
 const props=defineProps({counts:{type:Object,default:()=>({})},plugins:{type:Array,default:()=>[]},workspace:Object,home:Boolean,admin:Boolean})
 const emit=defineEmits(['open','home','platform'])
-const {setOpenMobile,state,isMobile}=useSidebar()
+const {setOpenMobile,state,isMobile,temporaryOpen}=useSidebar()
+followDesignSidebar(temporaryOpen,()=>props.home?'':props.workspace?.plugin?.name,()=>props.workspace?.hash)
 const sections=computed(()=>sidebarSections(props.plugins))
 const selected=computed(()=>props.home?'home':selectedNavigation(props.workspace?.plugin?.name,props.workspace?.hash))
 const compact=computed(()=>state.value==='collapsed'&&!isMobile.value)

@@ -22,14 +22,25 @@ const emits = defineEmits<{
 const isMobile = useMediaQuery('(max-width: 768px)')
 const openMobile = ref(false)
 
-const open = useVModel(props, 'open', emits, {
+const preferredOpen = useVModel(props, 'open', emits, {
   defaultValue: props.defaultOpen ?? false,
   passive: (props.open === undefined) as false,
 }) as Ref<boolean>
 
+// Temporary layouts may be expanded without changing the user's saved preference.
+const temporaryOpen = ref<boolean>()
+const open = computed({
+  get: () => temporaryOpen.value ?? preferredOpen.value,
+  set(value: boolean) {
+    if (temporaryOpen.value === undefined) preferredOpen.value = value
+    else temporaryOpen.value = value
+  },
+})
+
 function setOpen(value: boolean) {
   open.value = value // emits('update:open', value)
 
+  if (temporaryOpen.value !== undefined) return
   // This sets the cookie to keep the sidebar state.
   document.cookie = `${SIDEBAR_COOKIE_NAME}=${open.value}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`
 }
@@ -56,6 +67,7 @@ const state = computed(() => open.value ? 'expanded' : 'collapsed')
 
 provideSidebarContext({
   state,
+  temporaryOpen,
   open,
   setOpen,
   isMobile,

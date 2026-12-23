@@ -1,8 +1,8 @@
 <script setup>
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {useRoute,useRouter,onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
-import {ArrowLeft,BookOpen,Layers,Workflow,GitCompare,CodeXml,Database,Network,History,Plus,SquarePen,ChevronLeft,ChevronRight,RefreshCw} from '@lucide/vue'
-import {Button,Input,Textarea} from '../../shared/shadcn-ui.js'
+import {ListTree,ArrowLeft,BookOpen,Layers,Workflow,GitCompare,CodeXml,Database,Network,History,Plus,SquarePen,ChevronLeft,ChevronRight,RefreshCw} from '@lucide/vue'
+import {Button,Input,Textarea,Popover,PopoverTrigger,PopoverContent} from '../../shared/shadcn-ui.js'
 import {confirmDialog} from '../../shared/shadcnFeedback.js'
 import MarkdownContent from '../../shared/components/MarkdownContent.vue'
 import DesignCanvas from '../components/DesignCanvas.vue'
@@ -19,7 +19,8 @@ const current=computed(()=>items.value.find(x=>x.id===selected.value))
 const target=computed(()=>resourceLink(current.value))
 const tabs=computed(()=>viewKeys(items.value))
 const steps=computed(()=>items.value.filter(x=>x.kind==='step'))
-const stepId=ref('')
+const stepId=ref(''),outlineOpen=ref(false)
+watch(outlineOpen,open=>{if(!open)search.value=''})
 const index=computed(()=>steps.value.findIndex(x=>x.id===stepId.value))
 const changes=computed(()=>changesBetween(history.value?.items||[],latest.value?.items||[]))
 const links=computed(()=>{
@@ -31,7 +32,12 @@ const candidates=computed(()=>{
  const d=diagram(items.value,view.value)
  return [...d.nodes,...d.fields,...d.edges]
 })
-const filtered=computed(()=>candidates.value.filter(x=>[x.title,x.ref,x.id].join(' ').toLowerCase().includes(search.value.toLowerCase().trim())))
+const filtered=computed(()=>{
+ const term=search.value.trim().toLowerCase()
+ const rows=candidates.value.filter(x=>x.kind!=='step')
+ if(!term)return rows
+ return [...steps.value,...rows].filter(x=>[x.title,x.ref,x.id].join(' ').toLowerCase().includes(term))
+})
 function lookup(id){
  const x=items.value.find(row=>row.id===id)
  return x?.table?items.value.find(row=>row.id===x.table)?.title+'.'+x.title:x?.title
@@ -177,15 +183,23 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 </div>
 <div v-else-if="doc&&!items.length" class="empty"><BookOpen/><h2>此工作项还没有设计文档</h2><p>让 Agent 为工作项 #{{id}} 生成技术设计，或从一段说明开始。</p><Button v-if="doc.can_edit" :disabled="busy" @click="edit()">新建设计文档</Button></div>
 <template v-else-if="items.length">
+<div class="design-nav">
+<Popover v-model:open="outlineOpen">
+<PopoverTrigger as-child><Button variant="ghost" size="sm" class="shrink-0" title="搜索目录和流程步骤"><ListTree/>目录</Button></PopoverTrigger>
+<PopoverContent align="start" :side-offset="8" :collision-padding="12" aria-label="设计目录" class="w-80 max-h-[min(65dvh,var(--reka-popover-content-available-height))] p-3">
+<Input v-model="search" aria-label="搜索目录" placeholder="搜索名称或标识"/>
+<div class="outline-pane">
+<template v-if="steps.length&&!search.trim()"><h3>流程导览</h3>
+<button class="row" v-for="(s,i) in steps" :key="s.id" :class="{active:stepId===s.id}" @click="jump(s);outlineOpen=false">{{i+1}}　{{s.title}}</button></template>
+<h3>{{search.trim()?'搜索结果':view==='doc'?'文档目录':'图中内容'}}</h3>
+<button class="row" v-for="x in filtered" :key="x.id" :class="{active:x.id===selected}" @click="x.kind==='step'?jump(x):pick(x);outlineOpen=false"><small>{{kinds[x.kind]}}</small> {{x.title}}</button>
+<p v-if="!filtered.length" class="text-muted-foreground">没有匹配的内容</p>
+</div>
+</PopoverContent>
+</Popover>
 <div class="viewtabs"><button v-for="v in tabs" :key="v" :aria-current="view===v?'page':null" @click="show(v)"><component :is="icons[v]" :size="16"/>{{names[v]}}</button></div>
+</div>
 <div class="panes">
-<aside class="outline-pane">
-<template v-if="steps.length"><h3>流程导览</h3>
-<button class="row" v-for="(s,i) in steps" :key="s.id" :class="{active:stepId===s.id}" @click="jump(s)">{{i+1}}　{{s.title}}</button></template>
-<h3>{{view==='doc'?'文档目录':'图中内容'}}</h3><Input v-model="search" placeholder="搜索名称或标识"/>
-<button class="row" v-for="x in filtered.filter(row=>search||row.kind!=='step')" :key="x.id" :class="{active:x.id===selected}" @click="pick(x)"><small>{{kinds[x.kind]}}</small> {{x.title}}</button>
-<p v-if="!filtered.length">没有匹配的内容</p>
-</aside>
 <main class="surface">
 <div v-if="steps.length" class="guide"><Button size="icon" variant="ghost" :disabled="index<=0" title="上一步" @click="jump(steps[index-1])"><ChevronLeft/></Button>{{index>=0?(index+1)+' / '+steps.length+'　'+steps[index].title:'从第一步开始'}}<Button size="icon" variant="ghost" title="下一步" :disabled="index===steps.length-1" @click="jump(steps[index+1])"><ChevronRight/></Button></div>
 <article v-if="view==='doc'&&current"><small>{{kinds[current.kind]}} · {{current.id}}</small><h2>{{current.title}}</h2>
@@ -210,16 +224,22 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 </template>
 <style scoped>
 .design{--accent-ink:#2852cf;display:flex;flex-direction:column;gap:14px;min-width:0;min-height:0;height:100%;overflow-wrap:anywhere}
-:global(.dark .design){--accent-ink:#a8c0ff}
+.outline-pane{--accent-ink:#2852cf}
+:global(.dark .design),:global(.dark .outline-pane){--accent-ink:#a8c0ff}
 .viewtabs,.viewtabs button,.guide{display:flex;align-items:center;gap:8px}
-.viewtabs{border-bottom:1px solid var(--border);overflow:auto;flex:none;gap:18px}
+.design-nav{display:flex;align-items:center;border-bottom:1px solid var(--border);gap:12px;flex:none}
+.design-nav::before{content:"";order:1;height:18px;width:1px;background:var(--border);flex:none}
+.viewtabs{order:2;overflow:auto;gap:18px}
 .viewtabs button{height:40px;white-space:nowrap;cursor:pointer;border-bottom:2px solid transparent;padding:0 5px;font-size:14px;color:var(--muted-foreground)}
 .viewtabs button[aria-current]{border-color:var(--accent-ink);color:var(--accent-ink)}.viewtabs button:hover{color:var(--accent-ink)}
-.panes{background:var(--card);display:grid;grid-template-columns:clamp(174px,17%,238px) minmax(0,1fr) clamp(206px,21%,320px);min-height:420px;flex:1;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.panes{background:var(--card);display:grid;grid-template-columns:minmax(0,1fr) clamp(220px,20%,288px);min-height:420px;flex:1;border:1px solid var(--border);border-radius:12px;overflow:hidden}
 .surface{min-width:0;min-height:0;display:flex;flex-direction:column}
 .guide{justify-content:center;font-size:13px;padding:6px;border-bottom:1px solid var(--border)}
 aside,article{padding:18px;overflow:auto;font-size:14px;min-width:0}
-.outline-pane{background:color-mix(in srgb,var(--muted) 55%,var(--background));border-right:1px solid var(--border);padding:14px}
+.outline-pane{overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+.outline-pane h3{font-size:12px;color:var(--muted-foreground);margin:6px 7px}
+.outline-pane button+h3{border-top:1px solid var(--border);padding-top:12px}
+.outline-pane .row:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
 .inspector{border-left:1px solid var(--border)}
 article{padding:clamp(18px,3vw,44px)}
 h2,h3{font-weight:600}h2{font-size:18px;margin:6px 0 12px}article h2{font-size:24px}
@@ -231,6 +251,6 @@ small,aside p,article p,.empty p{color:var(--muted-foreground);font-size:13px;ma
 .empty{margin:auto;text-align:center;padding:64px 0}.empty svg{margin:auto;color:var(--accent-ink);margin-bottom:20px}
 .history{grid-template-columns:230px minmax(0,1fr)}
 .diff{margin-top:25px}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;font:13px/1.75 monospace}
-@media(max-width:930px){.panes{grid-template-columns:170px minmax(0,1fr);grid-template-rows:minmax(380px,1fr) auto;overflow:auto}.inspector{grid-column:1/-1;max-height:210px;border-top:1px solid var(--border)}}
-@media(max-width:650px){.design{height:auto}.panes,.writing{display:flex;flex-direction:column}.outline-pane{max-height:180px}.surface{height:480px}.inspector{max-height:none}.viewtabs{gap:8px}.guide{justify-content:space-between}}
+@media(max-width:930px){.panes{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(380px,1fr) auto;overflow:auto}.inspector{grid-column:1/-1;max-height:210px;border-top:1px solid var(--border)}}
+@media(max-width:650px){.design{height:auto}.panes,.writing{display:flex;flex-direction:column}.surface{height:480px}.inspector{max-height:none}.viewtabs{gap:8px}.guide{justify-content:space-between}}
 </style>
