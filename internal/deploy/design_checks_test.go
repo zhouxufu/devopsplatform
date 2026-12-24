@@ -7,7 +7,7 @@ func TestDesignChecks(t *testing.T) {
 	if checkSchema(text, map[string]string{"change:96": "CREATE TABLE demo(id bigint);"}) != "建表语句与登记 SQL 一致" || checkSchema(text, nil) != "未找到关联 SQL" {
 		t.Fatal("wrong SQL proof")
 	}
-	if contractIndex([]byte("invalid")) != nil {
+	if operationExists([]byte("invalid"), "get /demo") {
 		t.Fatal("invalid snapshot")
 	}
 }

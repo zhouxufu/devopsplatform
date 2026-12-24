@@ -9,24 +9,7 @@ import (
 	"strings"
 )
 
-func contractIndex(raw []byte) map[string]string {
-	entities, err := apidoc.DocumentEntities(raw)
-	if err != nil {
-		return nil
-	}
-	byOperation := map[string][]string{}
-	for key, entity := range entities {
-		operation := designOperation(entity.Operation)
-		byOperation[operation] = append(byOperation[operation], key+":"+entity.Digest)
-	}
-	result := map[string]string{}
-	for op, fields := range byOperation {
-		slices.Sort(fields)
-		result[op] = digestJSON(fields)
-	}
-	return result
-}
-func (store *Store) designContract(ref string, query url.Values, cache map[int64]map[string]string) string {
+func (store *Store) designContract(ref string, query url.Values, wanted map[string]bool, cache map[int64]map[string]string) string {
 	parts := strings.SplitN(ref, ":", 5)
 	if len(parts) != 5 || parts[0] != "api" {
 		return "未绑定接口快照"
@@ -57,7 +40,7 @@ func (store *Store) designContract(ref string, query url.Values, cache map[int64
 		if readErr != nil {
 			return "快照不可用"
 		}
-		cache[version] = contractIndex(doc.Document)
+		cache[version] = apidoc.DesignContracts(doc.Document, wanted)
 		if cache[version] == nil && snapshot == latest && operationExists(doc.Document, designOperation(parts[4])) {
 			return fmt.Sprintf("#%d · 当前快照已核实操作", snapshot)
 		}
@@ -105,6 +88,12 @@ func checkSchema(text string, sqlByRef map[string]string) string {
 func (store *Store) checkDesign(doc *workDesign, actor string, admin bool, query url.Values) {
 	links := doc.Links
 	links.Checks = map[string]string{}
+	wanted := map[string]bool{}
+	for _, node := range doc.Items {
+		if parts := strings.SplitN(node.Ref, ":", 5); node.Kind == "api" && len(parts) == 5 {
+			wanted[designOperation(parts[4])] = true
+		}
+	}
 	cache := map[int64]map[string]string{}
 	sqlByRef := map[string]string{}
 	all := query.Get("links") == "true"
@@ -140,7 +129,7 @@ func (store *Store) checkDesign(doc *workDesign, actor string, admin bool, query
 			}
 		case "api":
 			if links.Operations != nil {
-				links.Checks[item.ID] = store.designContract(item.Ref, query, cache)
+				links.Checks[item.ID] = store.designContract(item.Ref, query, wanted, cache)
 			}
 		case "test":
 			if all || query.Get("cases") == "true" {
