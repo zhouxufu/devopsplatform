@@ -2,10 +2,12 @@
 name: devops-api-testing
 description: 通过研发效能平台 MCP 创建或修改接口测试用例、测试集与画布，编排条件、并行与汇合，执行回归、检索报告和停止指定运行。适用于平台接口测试与回归任务；普通编码或文档维护不自动创建或执行测试。
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
 ---
 
 # 接口测试与画布
+
+维护设计时用 config 条目 ref=test-run:真实执行号、related 仅指向对应 test 条目。核实所属应用、场景编号、用例修订与环境；旧版或无权限不算当前通过，不重放。
 
 仅将本人或团队可读的场景用例按 scenario:编号 关联到 test 条目。links.checks 显示用例修订不是通过结果。
 

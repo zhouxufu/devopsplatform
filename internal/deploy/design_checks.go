@@ -58,8 +58,17 @@ func (store *Store) designContract(ref string, query url.Values, cache map[int64
 			return "快照不可用"
 		}
 		cache[version] = contractIndex(doc.Document)
+		if cache[version] == nil && snapshot == latest && operationExists(doc.Document, designOperation(parts[4])) {
+			return fmt.Sprintf("#%d · 当前快照已核实操作", snapshot)
+		}
 	}
 	op := designOperation(parts[4])
+	if snapshot == latest && cache[snapshot] == nil {
+		doc, readErr := store.apiDocumentSnapshot(service.ApplicationID, snapshot)
+		if readErr == nil && operationExists(doc.Document, op) {
+			return fmt.Sprintf("#%d · 当前快照已核实操作", snapshot)
+		}
+	}
 	if cache[snapshot][op] == "" || cache[latest] == nil {
 		return "未核实接口定义"
 	}
@@ -143,7 +152,7 @@ func (store *Store) checkDesign(doc *workDesign, actor string, admin bool, query
 					if parseErr == nil && id > 0 && store.db.QueryRow("SELECT application_id FROM api_test_cases WHERE id=? AND deleted=0", id).Scan(&app) == nil {
 						scenario, caseErr := store.apiTestCase(app, actor, id)
 						if caseErr == nil && scenario.Scope == "scenario" {
-							links.Checks[item.ID] = fmt.Sprintf("场景用例 #%d · 修订 %d", id, scenario.Revision)
+							links.Checks[item.ID] = fmt.Sprintf("场景用例 #%d · 修订 %d", id, scenario.Revision) + store.designRegression(doc.Items, scenario, app, actor, query)
 						}
 					}
 				}

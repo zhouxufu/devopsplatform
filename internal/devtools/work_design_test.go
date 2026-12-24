@@ -77,7 +77,14 @@ func TestDesignMCPRealRoutes(t *testing.T) {
 	tok.Owner = "bob"
 	a["text"] = "new"
 	call(save, map[string]any{"base_revision": 1, "upsert": []any{a}}, "")
-	hist := call(get, map[string]any{"revision": 1, "item": "a"}, "")
+	delta := call(get, map[string]any{"since": 1}, "")
+	if !reflect.DeepEqual(delta["changed"], []any{"a"}) {
+		t.Fatal(delta["changed"])
+	}
+	hist := call(get, map[string]any{"revision": 1, "item": "a", "links": true, "since": 1}, "")
+	if hist["links"] != nil || hist["changed"] != nil {
+		t.Fatal("historical snapshot polluted")
+	}
 	if !reflect.DeepEqual(original["items"], hist["items"]) || len(read()["items"].([]any)) != 2 {
 		t.Fatal("history or preserved entries lost")
 	}

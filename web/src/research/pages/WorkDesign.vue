@@ -302,6 +302,7 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 <DesignTableDetails v-if="selectedTable" :check="doc.links?.checks?.[selectedTable.id]" :key="selectedTable.id" :table="selectedTable" :items="items"
  :selected="selected" @locate="inspectReference"/>
 <aside v-else-if="reading" class="inspector">
+ <p v-if="doc.links?.delivery" class="text-sm font-medium">交接依据 · 设计 v{{doc.revision}} · {{Object.keys(doc.links.delivery).length}} 项环境跟踪</p>
  <DesignGaps :gaps="doc.links?.gaps"/>
  <p v-if="doc.links?.changes" class="text-sm text-muted-foreground">本需求已登记 {{Object.keys(doc.links.changes).length}} 项变更<span v-if="doc.links.operations"> · {{Object.keys(doc.links.operations).length}} 条接口修订</span></p>
 <nav aria-label="章节导航">

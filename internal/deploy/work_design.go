@@ -254,6 +254,10 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 						doc.Warnings = append(doc.Warnings, "当前关联暂不可核对，请稍后刷新")
 					}
 				}
+				if since := query.Get("since"); since != "" && specific == "" {
+					base, _ := strconv.ParseInt(since, 10, 64)
+					doc.Changed = designDelta(tx, &doc, base)
+				}
 				originalItems := doc.Items
 				if r.URL.Query().Get("compact") == "true" {
 					doc.Items = append([]designItem(nil), doc.Items...)
