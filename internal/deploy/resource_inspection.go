@@ -39,6 +39,16 @@ type resourceInspectionRequest struct {
 	Format      string                   `json:"format,omitempty"`
 }
 
+var integerDisplayWidth = regexp.MustCompile(`^(tinyint|smallint|mediumint|int|bigint)\([0-9]+\)( unsigned)?$`)
+
+func sameInspectionType(expected, actual string) bool {
+	normalize := func(value string) string {
+		value = strings.ToLower(strings.TrimSpace(value))
+		return integerDisplayWidth.ReplaceAllString(value, "$1$2")
+	}
+	return normalize(expected) == normalize(actual)
+}
+
 var inspectionNameRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_$-]{0,63}$`)
 
 func (s *Store) inspectionBinding(service, environment, alias, kind string) (ApplicationEnvironmentResource, *ResourceConnection, error) {
@@ -173,7 +183,7 @@ func readInspectionTable(ctx context.Context, db interface {
 			diff = append(diff, "column_missing:"+e.Name)
 			continue
 		}
-		if e.Type != "" && !strings.EqualFold(e.Type, c["type"].(string)) {
+		if e.Type != "" && !sameInspectionType(e.Type, c["type"].(string)) {
 			diff = append(diff, "column_type:"+e.Name)
 		}
 		if e.Nullable != nil && *e.Nullable != c["nullable"] {
