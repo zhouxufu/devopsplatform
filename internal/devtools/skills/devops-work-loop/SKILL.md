@@ -2,7 +2,7 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
 ---
 
 # 需求与 Bug 跟进

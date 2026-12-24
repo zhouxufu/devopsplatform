@@ -5,6 +5,7 @@ import (
 	"logplatform/internal/deploy"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -43,6 +44,10 @@ func TestDesignMCPRealRoutes(t *testing.T) {
 	b := map[string]any{"id": "b", "kind": "table", "title": "房源"}
 	patch := map[string]any{"base_revision": 0, "upsert": []any{a, b}}
 	result := call(save, patch, "")
+	link := "/#/research/work/" + strconv.FormatInt(item.ID, 10) + "/design"
+	if result["link"] != link || read()["link"] != link {
+		t.Fatal("design must open inside the platform workspace", result["link"])
+	}
 	if intArg(result, "revision", 0) != 1 || result["warnings"] == nil || result["items"] != nil {
 		t.Fatal(result)
 	}

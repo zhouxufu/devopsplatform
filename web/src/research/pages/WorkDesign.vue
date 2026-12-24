@@ -2,10 +2,14 @@
 import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {useRoute,useRouter,onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
 import {ListTree,ArrowLeft,BookOpen,Layers,Workflow,GitCompare,CodeXml,Database,Network,History,Plus,SquarePen,ChevronLeft,ChevronRight,RefreshCw} from '@lucide/vue'
-import {Button,Input,Textarea,Popover,PopoverTrigger,PopoverContent} from '../../shared/shadcn-ui.js'
+import {Button,Input,Textarea,Popover,PopoverTrigger,PopoverContent,Collapsible,CollapsibleTrigger,CollapsibleContent} from '../../shared/shadcn-ui.js'
 import {confirmDialog} from '../../shared/shadcnFeedback.js'
 import MarkdownContent from '../../shared/components/MarkdownContent.vue'
 import DesignCanvas from '../components/DesignCanvas.vue'
+import DesignSplit from '../components/DesignSplit.vue'
+import DesignTableDetails from '../components/DesignTableDetails.vue'
+import DesignDecision from '../components/DesignDecision.vue'
+import {decisionFor} from '../designGraph.js'
 import {api,openWorkspace,post,stamp,operationId} from '../api.js'
 import {resourceLink,names,kinds,sorted,peers,locate,contextStep,viewKeys,keyOf,changesBetween,diagram} from '../designGraph.js'
 
@@ -22,12 +26,65 @@ const work=ref(null),latest=ref(null),history=ref(null),compare=ref(false),view=
 const doc=computed(()=>history.value||latest.value)
 const items=computed(()=>sorted(doc.value?.items||[]))
 const current=computed(()=>items.value.find(x=>x.id===selected.value))
+const selectedTable = computed(() => {
+ if (view.value !== 'er') return null
+ const node = current.value
+ const origin = node?.kind === 'edge' ? items.value.find(item => item.id === node.from) : node
+ return origin?.kind === 'table' ? origin : items.value.find(item => item.id === origin?.table)
+})
 const target=computed(()=>resourceLink(current.value))
 const tabs=computed(()=>viewKeys(items.value))
 const steps=computed(()=>items.value.filter(x=>x.kind==='step'))
+const chapters = computed(() => items.value.filter(item => item.kind === 'section'))
+const reading = computed(() => view.value === 'doc' && current.value?.kind === 'section')
+const chapterId = ref('')
+const activeChapter = computed(() => chapters.value.find(item => item.id === chapterId.value) || chapters.value[0])
+const decision = computed(() => reading.value && decisionFor(items.value, current.value))
+const paragraphs = computed(() => {
+ const text = current.value?.text || ''
+ const splitAt = decision.value ? text.search(/\n\n#{2,3} /) : -1
+ return splitAt > 0 ? [text.slice(0,splitAt),text.slice(splitAt)] : [text]
+})
+const references = computed(() => links.value.filter(item => !['section','step'].includes(item.kind) && !item.views?.includes('flow') && !decision.value?.paths.some(path => [path.result.id,path.end?.id].includes(item.id))))
+function openFlow(item){
+ pick(item)
+ show('flow')
+}
 const stepId=ref(''),outlineOpen=ref(false)
 watch(outlineOpen,open=>{if(!open)search.value=''})
-const index=computed(()=>steps.value.findIndex(x=>x.id===stepId.value))
+const chapterSteps = computed(() => steps.value.filter(step => current.value?.related?.includes(step.id)))
+const selectedBranch = ref('')
+const currentStep = computed(() => steps.value.find(step => step.id === stepId.value))
+const businessNotes = computed(() => {
+ const step = currentStep.value
+ const related = new Set([...(current.value?.related || []), ...(step?.related || [])])
+ return items.value.filter(item => item.kind === 'rule' && item.id !== selected.value && item.text && related.has(item.id))
+})
+const stepTables = computed(() => {
+ if(view.value!=='flow')return []
+ const related = new Set([...(current.value?.related || []), ...(currentStep.value?.related || [])])
+ return diagram(items.value,'er').nodes.filter(item=>item.kind==='table' && related.has(item.id))
+})
+const implementation = computed(() => links.value.filter(item => !businessNotes.value.includes(item) && !stepTables.value.includes(item) && item.id !== stepId.value))
+function followStep(step){
+ const destination = relatedDiagram(step)
+ pick(step)
+ if(destination)show(destination)
+}
+function inspectReference(item){
+ if(item.kind==='step')return followStep(item)
+ const diagramView = {table:'er',field:'er',method:'code',api:'code',change:'impact',test:'impact',app:'arch'}[item.kind]
+ pick(item)
+ if(!diagramView || !tabs.value.includes(diagramView))return
+ const graph = diagram(items.value, diagramView)
+ if([...graph.nodes,...graph.fields].some(node => node.id === item.id))show(diagramView)
+}
+function relatedDiagram(step){
+ return ['flow','seq','code','arch','er','impact'].find(viewKey => {
+  const graph = diagram(items.value,viewKey)
+  return [...graph.nodes,...graph.edges,...graph.fields].some(item => keyOf(item) === step.id)
+ })
+}
 const changes=computed(()=>changesBetween(history.value?.items||[],latest.value?.items||[]))
 const links=computed(()=>{
  const a=peers(items.value,selected.value)
@@ -70,11 +127,18 @@ onBeforeRouteLeave(leave)
 onBeforeRouteUpdate((to,from)=>to.params.id===from.params.id||leave())
 function pick(x){
  if(!x)return
+ if(x.kind==='section')chapterId.value=x.id
  selected.value=x.id
  stepId.value=contextStep(items.value,x,stepId.value)
  if(!candidates.value.some(c=>c.id===x.id))view.value='doc'
 }
 function show(v){
+ if(v==='doc' && view.value!=='doc' && activeChapter.value){
+  view.value='doc'
+  pick(activeChapter.value)
+  info.value=''
+  return
+ }
  const target=locate(items.value,v,current.value,stepId.value)
  view.value=v;search.value='';selected.value=target?.id||''
  if(v!=='doc'&&stepId.value&&contextStep(items.value,target,stepId.value)!==stepId.value){
@@ -83,10 +147,10 @@ function show(v){
 }
 function jump(s){
  stepId.value=s.id;selected.value=s.id
- if(view.value!=='doc'&&!candidates.value.some(x=>keyOf(x)===s.id)){show('doc');info.value='当前图未关联此步骤，已打开步骤说明。';return}
+ if(view.value!=='doc'&&!candidates.value.some(x=>keyOf(x)===s.id)){view.value='doc';info.value='当前图未关联此步骤，已打开步骤说明。';return}
  show(view.value)
 }
-function reset(){view.value='doc';search.value='';stepId.value='';selected.value='';pick(items.value.find(x=>x.kind==='section')||items.value[0])}
+function reset(){view.value='doc';search.value='';stepId.value='';selected.value='';selectedBranch.value='';pick(items.value.find(x=>x.kind==='section')||items.value[0])}
 async function load(preserve=false){
  const ticket=++seq,prev=selected.value
  busy.value=true;error.value='';history.value=null;compare.value=false
@@ -200,38 +264,85 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 <template v-if="steps.length&&!search.trim()"><h3>流程导览</h3>
 <button class="row" v-for="(s,i) in steps" :key="s.id" :class="{active:stepId===s.id}" @click="jump(s);outlineOpen=false">{{i+1}}　{{s.title}}</button></template>
 <h3>{{search.trim()?'搜索结果':view==='doc'?'文档目录':'图中内容'}}</h3>
-<button class="row" v-for="x in filtered" :key="x.id" :class="{active:x.id===selected}" @click="x.kind==='step'?jump(x):pick(x);outlineOpen=false"><small>{{kinds[x.kind]}}</small> {{x.title}}</button>
+<button class="row" v-for="x in filtered" :key="x.id" :class="{active:x.id===selected}" @click="x.kind==='step'?jump(x):['field','table'].includes(x.kind)?inspectReference(x):pick(x);outlineOpen=false"><small>{{kinds[x.kind]}}</small> {{lookup(x.id)}}</button>
 <p v-if="!filtered.length" class="text-muted-foreground">没有匹配的内容</p>
 </div>
 </PopoverContent>
 </Popover>
 <div class="viewtabs"><button v-for="v in tabs" :key="v" :aria-current="view===v?'page':null" @click="show(v)"><component :is="icons[v]" :size="16"/>{{names[v]}}</button></div>
 </div>
-<div class="panes">
+<DesignSplit :view="view" :class="{reading}">
 <main class="surface">
-<div v-if="steps.length" class="guide"><Button size="icon" variant="ghost" :disabled="index<=0" title="上一步" @click="jump(steps[index-1])"><ChevronLeft/></Button>{{index>=0?(index+1)+' / '+steps.length+'　'+steps[index].title:'从第一步开始'}}<Button size="icon" variant="ghost" title="下一步" :disabled="index===steps.length-1" @click="jump(steps[index+1])"><ChevronRight/></Button></div>
-<article v-if="view==='doc'&&current"><small>{{kinds[current.kind]}} · {{current.id}}</small><h2>{{current.title}}</h2>
-<p v-if="current.ref">{{current.ref}}</p><MarkdownContent v-if="current.text" :content="current.text" label="设计正文"/>
+<nav v-if="steps.length && !reading" class="guide" aria-label="流程导览">
+ <button v-for="step in steps" :key="step.id" :aria-current="stepId===step.id?'step':null" @click="jump(step)">{{step.title}}</button>
+</nav>
+<article v-if="view==='doc'&&current" :key="current.id">
+<button v-if="!reading && activeChapter" class="back" @click="pick(activeChapter)"><ChevronLeft :size="16"/>{{activeChapter.title}}</button>
+<h2>{{current.title}}</h2>
+<p v-if="current.ref">{{current.ref}}</p>
+<MarkdownContent v-if="paragraphs[0]" :content="paragraphs[0]" label="设计正文"/>
+<DesignDecision v-if="decision" v-model="selectedBranch" :decision="decision" @inspect="pick" @open-flow="openFlow"/>
+<nav v-else-if="reading && chapterSteps.length > 1" class="journey" aria-label="按业务步骤查看">
+ <button v-for="step in chapterSteps" :key="step.id" @click="followStep(step)">
+  <strong>{{step.title}}</strong>
+  <span>{{step.text}}</span>
+  <ChevronRight :size="16"/>
+ </button>
+</nav>
+<MarkdownContent v-if="paragraphs[1]" :content="paragraphs[1]" label="设计说明"/>
 <p v-if="current.kind==='edge'">{{lookup(current.from)}} → {{lookup(current.to)}}</p>
 <div class="flex gap-2 flex-wrap mt-5"><Button v-for="v in relatedViews" :key="v" variant="outline" @click="show(v)">{{names[v]}} <ChevronRight/></Button></div>
 </article>
-<DesignCanvas v-else-if="view!=='doc'" :items="items" :view="view" :selected="selected" @select="key=>pick(items.find(x=>x.id===key))"/>
+<DesignCanvas v-else-if="view!=='doc'" :items="items" :view="view" :selected="selected"
+ @select="key=>pick(items.find(x=>x.id===key))"/>
 </main>
-<aside v-if="current" class="inspector">
-<template v-if="view!=='doc'"><small>{{kinds[current.kind]}} · {{current.id}}</small><h2>{{current.title}}</h2>
-<p>{{current.ref}}</p><p v-if="current.kind==='edge'">{{lookup(current.from)}} → {{lookup(current.to)}}</p>
-<MarkdownContent v-if="current.text" :content="current.text" label="节点说明"/></template>
-<Button v-if="target" variant="outline" size="sm" @click="openWorkspace(...target)">查看{{kinds[current.kind]}}详情<ChevronRight/></Button>
-<h3>关联内容 · {{links.length}}</h3>
-<button v-for="x in links" :key="x.id" class="row" @click="pick(x)"><small>{{kinds[x.kind]}}</small> {{x.title}}</button>
-<p v-if="!links.length">此项暂无关联</p>
+<template #inspector>
+<DesignTableDetails v-if="selectedTable" :key="selectedTable.id" :table="selectedTable" :items="items"
+ :selected="selected" @locate="inspectReference"/>
+<aside v-else-if="reading" class="inspector">
+<nav aria-label="章节导航">
+ <h3>本篇设计</h3>
+ <button v-for="chapter in chapters" :key="chapter.id" class="row" :aria-current="chapter.id===selected?'location':null" @click="pick(chapter)">{{chapter.title}}</button>
+</nav>
+<template v-if="references.length">
+ <h3>实现依据</h3>
+ <button v-for="item in references" :key="item.id" class="row" @click="inspectReference(item)"><small>{{kinds[item.kind]}}</small> {{item.title}}</button>
+</template>
+<template v-if="steps.length && (decision || chapterSteps.length < 2)">
+ <h3>流程导览</h3>
+ <button v-for="step in steps" :key="step.id" class="row" @click="jump(step)">{{step.title}}</button>
+</template>
 </aside>
-</div>
+<aside v-else-if="current" :key="current.id" class="inspector">
+<template v-if="view!=='doc'">
+ <button v-if="currentStep && currentStep.title!==current.title" class="step-link" @click="jump(currentStep)">{{currentStep.title}}<ChevronRight :size="14"/></button>
+ <h2>{{current.title}}</h2>
+ <p v-if="current.kind==='edge'">{{lookup(current.from)}} → {{lookup(current.to)}}</p>
+ <MarkdownContent v-if="current.text || currentStep?.text" :content="current.text || currentStep.text" label="节点说明"/>
+ <nav v-if="stepTables.length" aria-label="当前步骤的数据表" class="step-tables">
+  <button v-for="table in stepTables" :key="table.id" @click="inspectReference(table)">{{table.title}}<ChevronRight :size="14"/></button>
+ </nav>
+</template>
+<section v-for="noteItem in businessNotes" :key="noteItem.id" class="business-note">
+ <button @click="pick(noteItem)">{{noteItem.title}}<ChevronRight :size="15"/></button>
+ <MarkdownContent :content="noteItem.text" :label="noteItem.title"/>
+</section>
+<Collapsible v-if="current.ref || implementation.length" class="evidence" :default-open="!businessNotes.length && !current.text && !currentStep?.text">
+ <CollapsibleTrigger>实现与引用<ChevronRight :size="15"/></CollapsibleTrigger>
+ <CollapsibleContent>
+ <p v-if="current.ref">{{current.ref}}</p>
+ <Button v-if="target" variant="outline" size="sm" @click="openWorkspace(...target)">查看{{kinds[current.kind]}}详情<ChevronRight/></Button>
+ <button v-for="item in implementation" :key="item.id" class="row" @click="inspectReference(item)"><small>{{kinds[item.kind]}}</small> {{item.title}}</button>
+ </CollapsibleContent>
+</Collapsible>
+</aside>
+</template>
+</DesignSplit>
 </template>
 </div>
 </template>
 <style scoped>
-.design{--accent-ink:#2852cf;display:flex;flex-direction:column;gap:14px;min-width:0;min-height:0;height:100%;overflow-wrap:anywhere}
+.design{--accent-ink:#2356b6;display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;height:100%;overflow-wrap:anywhere}
 .outline-pane{--accent-ink:#2852cf}
 :global(.dark .design),:global(.dark .outline-pane){--accent-ink:#a8c0ff}
 .viewtabs,.viewtabs button,.guide{display:flex;align-items:center;gap:8px}
@@ -242,13 +353,37 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 .viewtabs button[aria-current]{border-color:var(--accent-ink);color:var(--accent-ink)}.viewtabs button:hover{color:var(--accent-ink)}
 .panes{background:var(--card);display:grid;grid-template-columns:minmax(0,1fr) clamp(220px,20%,288px);min-height:420px;flex:1;border:1px solid var(--border);border-radius:12px;overflow:hidden}
 .surface{min-width:0;min-height:0;display:flex;flex-direction:column}
-.guide{justify-content:center;font-size:13px;padding:6px;border-bottom:1px solid var(--border)}
+.guide{overflow:auto;flex:none;font-size:13px;padding:7px 12px;border-bottom:1px solid var(--border)}
+.guide button,.back{display:flex;align-items:center;color:var(--muted-foreground);cursor:pointer}
+.guide button{flex:none;padding:6px 10px;border-radius:6px}
+.guide button:hover,.guide [aria-current],.back:hover{color:var(--accent-ink);background:var(--muted)}
+.guide [aria-current]{font-weight:600}
+.back{gap:4px;margin-bottom:15px}
 aside,article{padding:18px;overflow:auto;font-size:14px;min-width:0}
 .outline-pane{overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
 .outline-pane h3{font-size:12px;color:var(--muted-foreground);margin:6px 7px}
 .outline-pane button+h3{border-top:1px solid var(--border);padding-top:12px}
 .outline-pane .row:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
 .inspector{border-left:1px solid var(--border)}
+.panes:not(.reading){grid-template-columns:minmax(0,1fr) clamp(300px,26%,380px)}
+.design-split .surface,.design-split .inspector,.design-split .table-details{height:100%;max-height:none;min-height:0;border:0}
+.business-note,.evidence{border-top:1px solid var(--border);margin-top:16px;padding-top:14px}
+.business-note button,.step-link,.journey button,.evidence>button{cursor:pointer}
+.business-note button,.step-link{display:flex;align-items:center;gap:4px;text-align:left;margin-bottom:6px;font-weight:600}
+.business-note button:hover,.step-link,.evidence>button{color:var(--accent-ink)}
+.business-note svg,.journey svg{flex:none}
+.step-link,.evidence>button{font-size:13px;display:flex;align-items:center;gap:6px}
+.evidence>button[aria-expanded=true]{margin-bottom:10px}
+.evidence>button[aria-expanded=true] svg{transform:rotate(90deg)}
+.step-tables{margin:8px 0 14px;display:grid;gap:4px}
+.step-tables button{display:flex;align-items:center;gap:4px;font:13px/1.7 monospace;cursor:pointer;color:var(--accent-ink);text-align:left}
+.step-tables button:hover{text-decoration:underline}
+.journey{margin:18px 0;border-top:1px solid var(--border)}
+.journey button{display:grid;grid-template-columns:minmax(120px,22%) 1fr 16px;align-items:center;gap:12px;width:100%;text-align:left;padding:15px 8px;border-bottom:1px solid var(--border);line-height:1.75}
+.journey strong,.journey svg{color:var(--accent-ink)}
+.journey button:hover{background:var(--muted)}
+@media(max-width:930px){.panes:not(.reading){grid-template-columns:minmax(0,1fr)}}
+@media(max-width:650px){.journey button{grid-template-columns:minmax(0,1fr) 16px;gap:4px}.journey span{grid-row:2}.journey svg{grid-column:2;grid-row:1/3}}
 article{padding:clamp(18px,3vw,44px)}
 h2,h3{font-weight:600}h2{font-size:18px;margin:6px 0 12px}article h2{font-size:24px}
 h3{font-size:14px;margin-bottom:9px}h3:not(:first-child){margin-top:19px}
@@ -260,5 +395,25 @@ small,aside p,article p,.empty p{color:var(--muted-foreground);font-size:13px;ma
 .history{grid-template-columns:230px minmax(0,1fr)}
 .diff{margin-top:25px}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;font:13px/1.75 monospace}
 @media(max-width:930px){.panes{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(380px,1fr) auto;overflow:auto}.inspector{grid-column:1/-1;max-height:210px;border-top:1px solid var(--border)}}
-@media(max-width:650px){.design{height:auto}.panes,.writing{display:flex;flex-direction:column}.surface{height:480px}.inspector{max-height:none}.viewtabs{gap:8px}.guide{justify-content:space-between}}
+.reading .inspector{background:color-mix(in srgb,var(--muted) 42%,var(--card));padding:22px 14px}
+.reading .inspector h3{margin:0 6px 9px;color:var(--muted-foreground);font-size:13px}
+.reading .inspector>h3{margin-top:16px;padding-top:16px;border-top:1px solid var(--border)}
+.reading .row[aria-current]{background:color-mix(in srgb,var(--accent-ink) 9%,transparent);color:var(--accent-ink);font-weight:600}
+.reading article{padding:clamp(20px,2.4vw,36px) clamp(22px,4.2vw,72px);width:100%;max-width:1020px;margin:0 auto}
+.reading article h2{margin:0 0 12px;font-size:clamp(22px,2vw,30px);letter-spacing:-.03em;line-height:1.35}
+.reading article :deep(.description-body){font-size:15px;line-height:1.85}
+.reading article :deep(h3){margin:24px 0 10px;font-size:18px}
+.reading article :deep(table){width:100%;display:table}
+.reading article :deep(th){text-align:left;background:var(--muted);font-size:13px}
+.reading article :deep(td){font-size:14px;vertical-align:top}
+.reading article :deep(code){font-size:90%;background:var(--muted);padding:2px 4px;border-radius:4px}
+@media(max-width:930px){
+ .panes.reading{display:flex;flex-direction:column-reverse}
+ .reading .surface{flex:1;min-height:300px}
+ .reading .inspector{flex:none;max-height:140px;padding:8px;border:0;border-bottom:1px solid var(--border)}
+ .reading nav{display:flex;overflow:auto}
+ .reading nav .row{width:auto;white-space:nowrap;margin:0}
+ .reading .inspector>button,.reading .inspector h3{display:none}
+}
+@media(max-width:650px){.panes:not(.reading),.writing{display:flex;flex-direction:column}.panes:not(.reading) .surface{height:480px;flex:none}.inspector{max-height:none}.viewtabs{gap:8px}.reading article{padding:16px}.reading article :deep(table){display:block}}
 </style>

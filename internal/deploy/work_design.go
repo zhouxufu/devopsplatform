@@ -218,7 +218,7 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 				deliveryWriteError(w, 403, "仅工作项创建人、负责人、参与人或管理员可维护设计")
 				return
 			}
-			doc := workDesign{Work: id, CanEdit: canEdit, Link: fmt.Sprintf("/api/plugins/research/ui#/work/%d/design", id)}
+			doc := workDesign{Work: id, CanEdit: canEdit, Link: fmt.Sprintf("/#/research/work/%d/design", id)}
 			q := "SELECT revision,actor,created_at,note,document FROM research_design_revisions WHERE work_item_id=?"
 			args := []any{id}
 			specific := r.URL.Query().Get("revision")

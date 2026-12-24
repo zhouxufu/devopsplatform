@@ -11,6 +11,7 @@ import {platformPage,platformWorkspacePlugin} from './platformPages.js'
 import {workspaceCloseTargets,nextWorkspaceAfterClose} from './workspaceActions.js'
 import {chooseWorkspace} from './workspaceTarget.js'
 import {createWorkspaceHistory} from './workspaceHistory.js'
+import {designEntry} from '../shared/designEntry.js'
 
 
 import AppearanceSettings from './AppearanceSettings.vue'
@@ -212,6 +213,16 @@ function handleGlobalSearch({type, value}) {
 }
 
 function openDefault() { openHome() }
+
+function openDesignEntry(){
+  if(!windowsReady.value || st.showLogin)return
+  const hash=designEntry(location.hash)
+  const plugin=st.plugins.find(item=>item.name==='research')
+  if(!hash || !plugin)return
+  history.replaceState(history.state,'',location.pathname+location.search)
+  openTarget(plugin,hash)
+}
+onBeforeUnmount(()=>window.removeEventListener('hashchange',openDesignEntry))
 
 function openPlugin(p, hash = '', source=activeWorkspace.value, restored=null) {
   if(activeWorkspace.value)activeWorkspace.value.context=controlsContext()
@@ -514,6 +525,8 @@ onMounted(async () => {
   if(restored.active>=0)switchWs(st.workspaces[restored.active]?.id||0)
   else openDefault()
   windowsReady.value=true;workspaceHistory.start();rememberWindows()
+  window.addEventListener('hashchange',openDesignEntry)
+  openDesignEntry()
 })
 window.addEventListener('pagehide',rememberWindows)
 const recentClock = setInterval(() => { if (st.rangeMinutes > 0) st.range = recentRange(st.rangeMinutes) }, 30000)
