@@ -68,6 +68,9 @@ func ddlLex(source string) ([]ddlToken, error) {
 			}
 		} else {
 			i++
+			if i < len(source) && (b == '<' && (source[i] == '>' || source[i] == '=') || (b == '>' || b == '!') && source[i] == '=') {
+				i++
+			}
 		}
 		out = append(out, ddlToken{raw: source[start:i], value: source[start:i]})
 	}
@@ -131,7 +134,7 @@ func ddlParts(ts []ddlToken) ([][]ddlToken, error) {
 var ddlNumberRE = regexp.MustCompile(`^[+-]?[0-9]+(?:\.[0-9]+)?$`)
 
 func ddlCollation(value string) bool {
-	return strings.HasPrefix(value, "utf8mb4_") && sqlIdentifierRE.MatchString(value)
+	return strings.HasPrefix(strings.ToLower(value), "utf8mb4_") && sqlIdentifierRE.MatchString(value)
 }
 
 func parseDDLColumn(ts []ddlToken) (string, sqlColumn, bool, error) {
@@ -167,6 +170,7 @@ func parseDDLColumn(ts []ddlToken) (string, sqlColumn, bool, error) {
 	}
 	seen := map[string]bool{}
 	primary := false
+	charset := ""
 	for i < len(ts) {
 		key := strings.ToLower(ts[i].value)
 		if ts[i].quoted {
@@ -256,16 +260,25 @@ func parseDDLColumn(ts []ddlToken) (string, sqlColumn, bool, error) {
 			col.Comment = ts[i].value
 			i++
 		case "collate":
-			if i >= len(ts) || ts[i].literal || !ddlCollation(ts[i].value) {
-				return fail("COLLATE 仅支持 utf8mb4 排序规则")
+			if i >= len(ts) || ts[i].literal || !(ddlCollation(ts[i].value) || strings.EqualFold(ts[i].value, "ascii_bin") || strings.EqualFold(ts[i].value, "ascii_general_ci")) {
+				return fail("请使用对应字符集的 utf8mb4 或 ascii 排序规则")
 			}
-			col.Collation = ts[i].value
+			col.Collation = strings.ToLower(ts[i].value)
 			i++
-		case "character":
-			if i+1 >= len(ts) || !ddlWord(ts[i], "set") || !ddlWord(ts[i+1], "utf8mb4") {
-				return fail("字符集仅支持 utf8mb4")
+		case "character", "charset":
+			if key == "character" {
+				if i >= len(ts) || !ddlWord(ts[i], "set") || seen["charset"] {
+					return fail("字符集选项无效或重复")
+				}
+				i++
+			} else if seen["character"] {
+				return fail("重复字符集")
 			}
-			i += 2
+			if i >= len(ts) || !(ddlWord(ts[i], "utf8mb4") || ddlWord(ts[i], "ascii")) {
+				return fail("列字符集仅支持 utf8mb4 和 ascii")
+			}
+			charset = strings.ToLower(ts[i].value)
+			i++
 		case "primary":
 			if i >= len(ts) || !ddlWord(ts[i], "key") {
 				return fail("PRIMARY 后须为 KEY")
@@ -302,13 +315,19 @@ func parseDDLColumn(ts []ddlToken) (string, sqlColumn, bool, error) {
 	if primary {
 		col.Nullable = false
 	}
-	if (col.Collation != "" || seen["character"]) && !ddlCharacterColumn(col.Type) {
+	if charset != "" && col.Collation != "" && !strings.HasPrefix(col.Collation, charset+"_") {
+		return fail("字符集与排序规则不匹配")
+	}
+	if charset == "ascii" && col.Collation == "" {
+		col.Collation = "ascii_general_ci"
+	}
+	if (col.Collation != "" || charset != "") && !ddlCharacterColumn(col.Type) {
 		return fail("非字符字段不能指定 COLLATE")
 	}
 	return name, col, primary, nil
 }
 func ddlCharacterColumn(t string) bool {
-	return strings.HasPrefix(t, "varchar") || strings.HasPrefix(t, "char") || t == "text" || t == "longtext"
+	return strings.HasPrefix(t, "varchar") || strings.HasPrefix(t, "char") || t == "text" || t == "longtext" || t == "tinytext" || t == "mediumtext"
 }
 func parseDDLIndex(ts []ddlToken) (string, sqlIndex, error) {
 	index := sqlIndex{Columns: []string{}}
@@ -407,6 +426,9 @@ func parseChangeDDL(piece string) (SQLStatement, bool, error) {
 		}
 		def := &sqlTable{Exists: true, Engine: "InnoDB", Columns: map[string]sqlColumn{}, Order: []string{}, Indexes: map[string]sqlIndex{}}
 		for _, part := range parts {
+			if ddlWord(part[0], "check") || ddlWord(part[0], "constraint") {
+				continue
+			}
 			if ddlWord(part[0], "primary") || ddlWord(part[0], "key") || ddlWord(part[0], "index") || ddlWord(part[0], "unique") {
 				name, value, err := parseDDLIndex(part)
 				if err != nil {
@@ -419,7 +441,7 @@ func parseChangeDDL(piece string) (SQLStatement, bool, error) {
 			} else {
 				name, value, primary, err := parseDDLColumn(part)
 				if err != nil {
-					return fail(err)
+					return fail(fmt.Errorf("%s.%s：%w", op.Table, part[0].value, err))
 				}
 				if _, ok := def.Columns[name]; ok {
 					return fail(fmt.Errorf("重复字段 %s", name))
@@ -436,6 +458,9 @@ func parseChangeDDL(piece string) (SQLStatement, bool, error) {
 		}
 		if len(def.Columns) == 0 {
 			return fail(fmt.Errorf("建表语句缺少字段"))
+		}
+		if err := parseTableChecks(parts, def); err != nil {
+			return fail(fmt.Errorf("表 %s：%w", op.Table, err))
 		}
 		for name, column := range def.Columns {
 			if err := validateDDLGenerationRefs(name, column, def); err != nil {
@@ -504,7 +529,7 @@ func parseChangeDDL(piece string) (SQLStatement, bool, error) {
 				if value.literal || !ddlCollation(value.value) {
 					return fail(fmt.Errorf("仅支持 utf8mb4 排序规则"))
 				}
-				def.Collation = value.value
+				def.Collation = strings.ToLower(value.value)
 			case "comment":
 				if !value.literal {
 					return fail(fmt.Errorf("表 COMMENT 须为字符串"))

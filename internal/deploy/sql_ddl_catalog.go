@@ -14,6 +14,9 @@ func canonicalSQLGeneration(source string) (string, error) {
 	return canonicalSQLGenerationRefs(source, nil)
 }
 func canonicalSQLGenerationRefs(source string, refs *[]string) (string, error) {
+	return canonicalDDLExpression(source, refs, false)
+}
+func canonicalDDLExpression(source string, refs *[]string, check bool) (string, error) {
 	ts, err := ddlLex(source)
 	if err != nil {
 		return "", err
@@ -56,6 +59,23 @@ func canonicalSQLGenerationRefs(source string, refs *[]string) (string, error) {
 				*refs = append(*refs, x.Name.String())
 			}
 			return []any{"column", strings.ToLower(x.Name.String())}, nil
+		case *sqlparser.IsExpr:
+			if !check || (x.Operator != "is null" && x.Operator != "is not null") {
+				return nil, fmt.Errorf("不支持的空值条件")
+			}
+			value, err := signature(x.Expr)
+			return []any{x.Operator, value}, err
+		case *sqlparser.FuncExpr:
+			name := strings.ToLower(x.Name.String())
+			if !check || !x.Qualifier.IsEmpty() || x.Distinct || len(x.Exprs) != 1 || (name != "char_length" && name != "trim" && name != "length") {
+				return nil, fmt.Errorf("不支持的约束函数")
+			}
+			argument, valid := x.Exprs[0].(*sqlparser.AliasedExpr)
+			if !valid || !argument.As.IsEmpty() {
+				return nil, fmt.Errorf("约束函数参数无效")
+			}
+			value, err := signature(argument.Expr)
+			return []any{"function", name, value}, err
 		case *sqlparser.NullVal:
 			return []any{"null"}, nil
 		case *sqlparser.SQLVal:
@@ -95,7 +115,14 @@ func canonicalSQLGenerationRefs(source string, refs *[]string) (string, error) {
 			if e != nil {
 				return nil, e
 			}
-			return []any{"compare", x.Operator, a, b}, nil
+			if x.Escape != nil {
+				return nil, fmt.Errorf("不支持 ESCAPE")
+			}
+			operator := x.Operator
+			if check && operator == "<>" {
+				operator = "!="
+			}
+			return []any{"compare", operator, a, b}, nil
 		case *sqlparser.AndExpr:
 			a, e := signature(x.Left)
 			if e != nil {
@@ -150,7 +177,13 @@ func canonicalSQLGenerationRefs(source string, refs *[]string) (string, error) {
 		}
 		root = p.Expr
 	}
-	if _, ok := root.(*sqlparser.CaseExpr); !ok {
+	if check {
+		switch root.(type) {
+		case *sqlparser.ComparisonExpr, *sqlparser.AndExpr, *sqlparser.OrExpr, *sqlparser.IsExpr:
+		default:
+			return "", fmt.Errorf("CHECK 须为字段条件")
+		}
+	} else if _, ok := root.(*sqlparser.CaseExpr); !ok {
 		return "", fmt.Errorf("生成列目前仅支持确定性的 CASE WHEN 表达式")
 	}
 	value, err := signature(root)
@@ -163,7 +196,7 @@ func canonicalSQLGenerationRefs(source string, refs *[]string) (string, error) {
 // V1 remains byte-for-byte compatible with historical reviewed digests and
 // data-sync snapshots. Only newly prepared SQL plans opt into enriched schema.
 func readSQLCatalogVersion(ctx context.Context, db sqlQueryer, database string, version int) (sqlCatalog, error) {
-	if version != 0 && version != 2 {
+	if version != 0 && version != 2 && version != 3 {
 		return nil, fmt.Errorf("不支持 SQL 结构快照版本 %d", version)
 	}
 	catalog, err := readSQLCatalog(ctx, db, database)
@@ -230,6 +263,11 @@ func readSQLCatalogVersion(ctx context.Context, db sqlQueryer, database string, 
 			table.Columns[name] = column
 		}
 	}
+	if version == 3 {
+		if err := readTableChecks(ctx, db, database, catalog); err != nil {
+			return nil, err
+		}
+	}
 	return catalog, nil
 }
 func validateSQLCollations(ctx context.Context, db sqlQueryer, ops []SQLStatement) error {
@@ -250,7 +288,7 @@ func validateSQLCollations(ctx context.Context, db sqlQueryer, ops []SQLStatemen
 		}
 	}
 	for name := range names {
-		rows, err := db.QueryContext(ctx, `SELECT COLLATION_NAME FROM information_schema.COLLATIONS WHERE COLLATION_NAME=? AND CHARACTER_SET_NAME='utf8mb4'`, name)
+		rows, err := db.QueryContext(ctx, `SELECT COLLATION_NAME FROM information_schema.COLLATIONS WHERE COLLATION_NAME=? AND CHARACTER_SET_NAME=?`, name, strings.SplitN(name, "_", 2)[0])
 		if err != nil {
 			return err
 		}

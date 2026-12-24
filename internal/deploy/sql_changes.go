@@ -44,6 +44,7 @@ type sqlIndex struct {
 	Columns []string `json:"columns"`
 }
 type sqlTable struct {
+	Checks    map[string]string    `json:"checks,omitempty"`
 	Comment   string               `json:"comment,omitempty"`
 	Exists    bool                 `json:"exists"`
 	Columns   map[string]sqlColumn `json:"columns"`
@@ -243,7 +244,7 @@ func parseColumn(c *sqlparser.ColumnDefinition) (sqlColumn, error) {
 		return sqlColumn{}, fmt.Errorf("字段仅支持基本类型、NOT NULL、DEFAULT、AUTO_INCREMENT、COMMENT；主键/索引请单独声明")
 	}
 	switch t {
-	case "tinyint", "smallint", "mediumint", "int", "bigint", "varchar", "char", "decimal", "date", "datetime", "timestamp", "text", "longtext", "blob", "longblob":
+	case "tinyint", "smallint", "mediumint", "int", "bigint", "varchar", "char", "decimal", "date", "datetime", "timestamp", "text", "longtext", "blob", "longblob", "binary", "varbinary", "json", "tinytext", "mediumtext", "tinyblob", "mediumblob":
 	default:
 		return sqlColumn{}, fmt.Errorf("暂不支持字段类型 %s", t)
 	}
@@ -347,7 +348,7 @@ func parseChangeSQL(content string) ([]SQLStatement, error) {
 		op := SQLStatement{SQL: piece}
 		parsedDDL, isDDL, ddlError := parseChangeDDL(piece)
 		if ddlError != nil {
-			return nil, ddlError
+			return nil, fmt.Errorf("第 %d 条 SQL：%w", len(out)+1, ddlError)
 		}
 		if isDDL {
 			op = parsedDDL
@@ -862,6 +863,9 @@ func (s *Store) prepareSQLStageChanges(ctx context.Context, nodeID string, ids [
 		return nil, err
 	}
 	defer db.Close()
+	if err := selectSQLCatalogVersion(ctx, db, p); err != nil {
+		return nil, err
+	}
 	catalog, err := readSQLCatalogVersion(ctx, db, p.Database, p.SchemaVersion)
 	if err != nil {
 		return nil, err

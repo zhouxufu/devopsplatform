@@ -150,6 +150,22 @@ func TestSQLMySQLDDLReportedCorpus(t *testing.T) {
 			if e != nil || got.Steps[0].Status != "success" {
 				t.Fatalf("reported #%d: %v %+v", row.ID, e, got.Steps)
 			}
+			catalog, err := readSQLCatalogVersion(context.Background(), db, "delivery_qa", 3)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, script := range scripts {
+				parsed, err := parseChangeSQL(script)
+				if err != nil || len(parsed) != 1 {
+					t.Fatal(err)
+				}
+				if parsed[0].Action == "create-table" && len(scripts) > 1 && strings.Contains(strings.ToLower(strings.Join(scripts, ";")), "alter table") {
+					continue
+				}
+				if err := applySQLSchema(catalog, &parsed[0]); err != nil || !parsed[0].Skip {
+					t.Fatalf("second preview %s: %v", parsed[0].Table, err)
+				}
+			}
 		})
 	}
 }
