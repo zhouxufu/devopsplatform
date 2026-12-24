@@ -245,7 +245,7 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 			}
 			if !write {
 				query := r.URL.Query()
-				if specific == "" && (query.Get("links") == "true" || query.Get("changes") == "true" || len(query["api_env"]) > 0) {
+				if specific == "" && (query.Get("links") == "true" || query.Get("changes") == "true" || len(query["api_env"]) > 0 || query.Get("cases") == "true") {
 					doc.Links, err = designLinks(tx, id, query)
 					if err == nil {
 						doc.Links.Gaps = designGaps(id, doc.Items, doc.Links.Changes, nil)
@@ -254,7 +254,9 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 						doc.Warnings = append(doc.Warnings, "当前关联暂不可核对，请稍后刷新")
 					}
 				}
+				originalItems := doc.Items
 				if r.URL.Query().Get("compact") == "true" {
+					doc.Items = append([]designItem(nil), doc.Items...)
 					for i := range doc.Items {
 						doc.Items[i].Text = ""
 					}
@@ -291,6 +293,12 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 						fail()
 						return
 					}
+				}
+				if doc.Links != nil {
+					tx.Rollback()
+					snapshot := doc
+					snapshot.Items = originalItems
+					s.checkDesign(&snapshot, actor, r.Header.Get("X-Role") == "admin", query)
 				}
 				deliveryJSON(w, doc)
 				return

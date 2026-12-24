@@ -46,6 +46,14 @@ func (s *ToolService) callDesign(ctx context.Context, t *AccessToken, name strin
 			if t.HasScope("changes:read") {
 				q.Set("changes", "true")
 			}
+			if t.HasScope("apitests:read") {
+				q.Set("cases", "true")
+			}
+			if t.HasScope("delivery:read") && t.HasScope("changes:read") {
+				for _, env := range t.Environments {
+					q.Add("delivery_env", env)
+				}
+			}
 			if t.HasScope("apidocs:read") {
 				for _, env := range t.Environments {
 					q.Add("api_env", env)

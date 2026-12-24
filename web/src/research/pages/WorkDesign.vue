@@ -299,7 +299,7 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
  @select="key=>pick(items.find(x=>x.id===key))"/>
 </main>
 <template #inspector>
-<DesignTableDetails v-if="selectedTable" :key="selectedTable.id" :table="selectedTable" :items="items"
+<DesignTableDetails v-if="selectedTable" :check="doc.links?.checks?.[selectedTable.id]" :key="selectedTable.id" :table="selectedTable" :items="items"
  :selected="selected" @locate="inspectReference"/>
 <aside v-else-if="reading" class="inspector">
  <DesignGaps :gaps="doc.links?.gaps"/>
@@ -318,6 +318,8 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 </template>
 </aside>
 <aside v-else-if="current" :key="current.id" class="inspector">
+ <p v-if="doc.links?.checks?.[current.id]" class="text-sm font-medium">{{doc.links.checks[current.id]}}</p>
+ <p v-for="cell in doc.links?.delivery?.[current.ref]" :key="cell.environment" class="text-sm">{{cell.label || cell.environment}} · {{({no_receipt:'无交付回执',success:'执行成功',failed:'执行失败',pending:'待执行',changed:'内容已变化'})[cell.status] || cell.status}} <span v-if="cell.run_id">#{{cell.run_id}}</span></p>
  <p v-if="evidenceLabel(current,doc.links)" class="text-sm font-medium">{{evidenceLabel(current,doc.links)}}</p>
 <template v-if="view!=='doc'">
  <button v-if="currentStep && currentStep.title!==current.title" class="step-link" @click="jump(currentStep)">{{currentStep.title}}<ChevronRight :size="14"/></button>

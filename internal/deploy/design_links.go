@@ -9,9 +9,11 @@ import (
 )
 
 type designEvidence struct {
-	Gaps       []designGap       `json:"gaps,omitempty"`
-	Changes    map[string]string `json:"changes"`
-	Operations map[string]int64  `json:"operations"`
+	Checks     map[string]string                  `json:"checks,omitempty"`
+	Delivery   map[string][]workChangeEnvironment `json:"delivery,omitempty"`
+	Gaps       []designGap                        `json:"gaps,omitempty"`
+	Changes    map[string]string                  `json:"changes"`
+	Operations map[string]int64                   `json:"operations"`
 }
 
 func designLinks(tx *deployTx, work int64, query url.Values) (*designEvidence, error) {

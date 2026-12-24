@@ -5,7 +5,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger, Input, Table, Tabl
 import MarkdownContent from '../../shared/components/MarkdownContent.vue'
 import { columnDisplay, tableStructure } from '../designGraph.js'
 
-const props = defineProps({ table: Object, items: Array, selected: String })
+const props = defineProps({ check: String, table: Object, items: Array, selected: String })
 const emit = defineEmits(['locate'])
 const filter = ref('')
 const panel = ref(null)
@@ -41,6 +41,7 @@ watch(focus, async item => {
       <h2>{{ table.title }}</h2>
       <MarkdownContent v-if="schema.purpose" :content="schema.purpose" label="表用途"/>
       <p v-if="schema.source">{{ schema.source }}</p>
+      <p v-if="check" class="font-medium">{{check}}</p>
       <p v-if="!schema.complete">{{schema.ddl ? '未能解析此表，请核对建表 SQL。' : '此版本未收录完整表结构。'}}</p>
     </header>
     <div v-if="focus?.kind==='field' || focus?.kind==='edge'" class="focus-note">
