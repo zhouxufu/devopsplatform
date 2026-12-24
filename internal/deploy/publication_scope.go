@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 )
 
 type publicationApp struct {
@@ -218,6 +217,7 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 	if err := s.previewPublicationDrafts(&req, deliveryActor(r)); err != nil {
 		return nil, err
 	}
+	var issues planIssues
 	draft, e := s.DraftDelivery(req)
 	if e != nil {
 		return nil, e
@@ -226,7 +226,9 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 		return nil, fmt.Errorf("请选择本次变更")
 	}
 	if len(draft.Blockers) > 0 {
-		return nil, fmt.Errorf("%s", strings.Join(draft.Blockers, "；"))
+		for _, message := range draft.Blockers {
+			issues.add("plan", "DRAFT_BLOCKED", 0, message)
+		}
 	}
 	if e = validatePublicationOrder(draft, req.Nodes); e != nil {
 		return nil, e
@@ -291,14 +293,16 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 			target, err := m.ValidateTarget(app, req.Environment, req.Reason)
 			a.PendingTarget = req.ExecutionMode == dependencyExecution && errors.Is(err, errMissingDeliveryTarget)
 			if err != nil && !a.PendingTarget {
-				return nil, err
+				issues.add("target", "TARGET_INVALID", 0, app+"："+err.Error())
+				continue
 			}
 			if target != nil {
 				a.Targets = target.ExecutionTargets()
 			}
 			cfg, dest, _, err := s.deploymentTerms(ServiceDeploymentSpec{Service: app, Environment: req.Environment, Reason: req.Reason}, a.PendingTarget)
 			if err != nil {
-				return nil, err
+				issues.add("target", "TARGET_INVALID", 0, app+"："+err.Error())
+				continue
 			}
 			a.Config, a.Destination = cfg, dest
 			a.Mode = req.CodeModes[app]
@@ -309,7 +313,8 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 				a.Mode = "artifact"
 				artifact := s.GetArtifact(req.Artifacts[app])
 				if artifact == nil || artifact.Service != app || artifact.Digest == "" {
-					return nil, fmt.Errorf("请为 %s 选择有效制品", app)
+					issues.add("target", "ARTIFACT_INVALID", 0, fmt.Sprintf("请为 %s 选择有效制品", app))
+					continue
 				}
 				a.ArtifactID, a.ArtifactDigest, a.ArtifactSource, a.ArtifactSourceID = artifact.ID, artifact.Digest, artifact.Source, artifact.SourceID
 			}
@@ -329,7 +334,9 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 		return nil, e
 	}
 	if len(prep.Blockers) > 0 {
-		return nil, fmt.Errorf("%s", strings.Join(prep.Blockers, "；"))
+		for _, message := range prep.Blockers {
+			issues.add("prepare", "PREPARATION_BLOCKED", 0, message)
+		}
 	}
 	var candidate *CodePreparation
 	if spec.PreparationID == 0 {
@@ -367,34 +374,42 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 		if candidate == nil {
 			candidate, e = s.resolveCodePreparation(r.Context(), CodePreparationRequest{Delivery: req, Policies: n.Policies, BuildConcurrency: n.BuildConcurrency, VerifyOnly: n.Kind == "code-verify"}, actor)
 			if e != nil {
-				return nil, e
+				issues.add("source", "SOURCE_UNAVAILABLE", 0, e.Error())
 			}
 		}
 	}
-	if count != 1 || candidate == nil {
+	if count != 1 {
+		issues.add("prepare", "PREPARATION_COUNT", 0, "发布需要一个代码准备节点")
+	}
+	if candidate == nil && len(issues) == 0 {
 		return nil, fmt.Errorf("发布需要一个代码准备节点")
 	}
-	if candidate.VerifyOnly {
+	if candidate != nil && candidate.VerifyOnly {
 		for i := range batch.Applications {
 			app := &batch.Applications[i]
 			if app.Mode == "merge" {
 				if req.CodeModes[app.Service] == "merge" {
-					return nil, fmt.Errorf("应用 %s 的模板只允许核对已合入代码", app.Service)
+					issues.add("source", "VERIFY_ONLY", 0, fmt.Sprintf("应用 %s 的模板只允许核对已合入代码", app.Service))
 				}
 				app.Mode = "verify"
 			}
 		}
 	}
+	plan, _, planErr := s.resolveDelivery(req, m, true)
+	if planErr != nil {
+		issues.add("preview", "RESOLUTION_FAILED", 0, planErr.Error())
+	} else {
+		for _, message := range plan.Blockers {
+			issues.add("preview", "PREFLIGHT_BLOCKED", 0, message)
+		}
+	}
+	if len(issues) > 0 {
+		issues = append(issues, planIssue{Phase: "build", Code: "BUILD_RESULT", Message: "解除阻塞并获授权构建后验证", State: "deferred"})
+		return nil, issues
+	}
 	batch.CandidateDigest = candidateDigest(candidate)
 	batch.Repositories = candidate.Repositories
 	batch.Builds = candidate.Builds
-	plan, _, e := s.resolveDelivery(req, m, true)
-	if e != nil {
-		return nil, e
-	}
-	if len(plan.Blockers) > 0 {
-		return nil, fmt.Errorf("%s", strings.Join(plan.Blockers, "；"))
-	}
 	if plan.ExecutionMode == dependencyExecution {
 		ids := initialDeliveryDispatch(plan)
 		batch.InitialDispatch = &ids

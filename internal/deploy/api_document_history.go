@@ -444,7 +444,21 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 			ops[i].MaintainerName = names.Name(ops[i].Maintainer)
 		}
 		sort.Slice(ops, func(i, j int) bool { return ops[i].ID < ops[j].ID })
-		added, changeContext, err := st.snapshotFieldAdditions(v)
+		operation := r.URL.Query().Get("field_operation")
+		if operation != "" {
+			found := false
+			for _, entry := range ops {
+				if entry.ID == operation {
+					found = true
+					break
+				}
+			}
+			if !found {
+				fail(w, 404, "接口不属于该快照")
+				return
+			}
+		}
+		added, changeContext, err := st.operationFieldAdditions(v, operation)
 		fieldWarning := ""
 		if err != nil {
 			fieldWarning = err.Error()
@@ -457,7 +471,7 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 		if lineageErr != nil {
 			lineageWarning = lineageErr.Error()
 		}
-		wj(w, map[string]any{"update_info": st.documentUpdateInfo(v), "id": v.ID, "info": d.Info, "operations": ops, "document": raw, "digest": v.Digest, "environment": v.Environment, "baseline_id": v.BaselineID, "snapshot": v, "field_additions": added, "change_context": changeContext, "field_additions_error": fieldWarning, "lineage": lineage, "lineage_error": lineageWarning})
+		wj(w, map[string]any{"update_info": st.documentUpdateInfo(v), "id": v.ID, "info": d.Info, "operations": ops, "document": raw, "digest": v.Digest, "environment": v.Environment, "baseline_id": v.BaselineID, "snapshot": v, "field_scope": operation, "field_additions": added, "change_context": changeContext, "field_additions_error": fieldWarning, "lineage": lineage, "lineage_error": lineageWarning})
 	})
 	mux.HandleFunc("GET /api/api-documents/{id}/comparison", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := find(w, r)

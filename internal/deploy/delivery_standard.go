@@ -294,19 +294,8 @@ func validateManualRecordOverrides(expected, actual []DeliveryNode) error {
 	}
 	return nil
 }
-func (s *Store) DraftDelivery(req DeliveryRequest) (*DeliveryDraftPlan, error) {
-	tpl, err := s.deliveryStrategyTemplate(req)
-	if err != nil {
-		return nil, err
-	}
-	env := s.GetEnvironment(req.Environment)
-	if env == nil {
-		return nil, fmt.Errorf("请选择有效目标环境")
-	}
-	scope, version, err := s.resolveDeliveryScope(req, tpl)
-	if err != nil {
-		return nil, err
-	}
+func compileDeliveryNodes(req DeliveryRequest, tpl *DeliveryTemplate, scope *DeliveryScope) ([]DeliveryNode, error) {
+	var err error
 	nodes := append([]DeliveryNode{}, tpl.Nodes...)
 	if req.StrategyKind == "standard" {
 		nodes, err = standardDeliveryNodes(scope)
@@ -328,6 +317,27 @@ func (s *Store) DraftDelivery(req DeliveryRequest) (*DeliveryDraftPlan, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+
+	return nodes, nil
+}
+
+func (s *Store) DraftDelivery(req DeliveryRequest) (*DeliveryDraftPlan, error) {
+	tpl, err := s.deliveryStrategyTemplate(req)
+	if err != nil {
+		return nil, err
+	}
+	env := s.GetEnvironment(req.Environment)
+	if env == nil {
+		return nil, fmt.Errorf("请选择有效目标环境")
+	}
+	scope, version, err := s.resolveDeliveryScope(req, tpl)
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := compileDeliveryNodes(req, tpl, scope)
+	if err != nil {
+		return nil, err
 	}
 	policy, err := s.deliveryPolicy(env.Name)
 	if err != nil {
@@ -386,6 +396,22 @@ func (s *Store) DraftDelivery(req DeliveryRequest) (*DeliveryDraftPlan, error) {
 				out.Blockers = append(out.Blockers, fmt.Sprintf("环境 %s 未配置审核人员，请在环境审核设置中配置", env.DisplayName))
 			} else {
 				out.Blockers = append(out.Blockers, err.Error())
+			}
+		}
+	}
+	if scope != nil && tpl.Workbench == "" {
+		for _, change := range scope.Changes {
+			if change.Kind != "manual" && change.Kind != xxlJobKind {
+				continue
+			}
+			count := 0
+			for _, node := range nodes {
+				if changeNodeMatches(node, change) {
+					count++
+				}
+			}
+			if count != 1 {
+				out.Blockers = append(out.Blockers, fmt.Sprintf("变更 #%d 必须且只能匹配一个执行步骤，当前 %d 个", change.ID, count))
 			}
 		}
 	}

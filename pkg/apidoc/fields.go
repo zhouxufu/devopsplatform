@@ -23,11 +23,14 @@ func (f DocumentField) Key() string {
 	return f.Operation + "\x00" + f.In + "\x00" + f.Status + "\x00" + f.Media + "\x00" + f.FieldPath
 }
 func AddedDocumentFields(before, after []byte) ([]DocumentField, error) {
-	previous, err := DocumentFields(before)
+	return AddedOperationFields(before, after, "")
+}
+func AddedOperationFields(before, after []byte, operation string) ([]DocumentField, error) {
+	previous, err := operationFields(before, operation)
 	if err != nil {
 		return nil, err
 	}
-	current, err := DocumentFields(after)
+	current, err := operationFields(after, operation)
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +47,9 @@ func AddedDocumentFields(before, after []byte) ([]DocumentField, error) {
 	return added, nil
 }
 func DocumentFields(raw []byte) ([]DocumentField, error) {
+	return operationFields(raw, "")
+}
+func operationFields(raw []byte, operation string) ([]DocumentField, error) {
 	if len(raw) == 0 {
 		return []DocumentField{}, nil
 	}
@@ -52,19 +58,23 @@ func DocumentFields(raw []byte) ([]DocumentField, error) {
 		return nil, err
 	}
 	out := []DocumentField{}
+	var cost, steps int
+	var first int
 	seenFields := map[string]bool{}
 	add := func(f DocumentField) error {
 		if seenFields[f.Key()] {
 			return nil
 		}
-		if len(out) >= 20000 {
-			return fmt.Errorf("文档字段超过 20000 个，无法完成有界字段对比")
+		cost += 192 + len(f.Operation) + len(f.Pointer) + len(f.Name) + len(f.FieldPath) + len(f.Media) + len(f.Status)
+		if len(out)-first >= 20000 || cost > 24<<20 {
+			return fmt.Errorf("字段分析超出单接口或快照预算，请按接口查看：%s", f.Operation)
 		}
 		seenFields[f.Key()] = true
 		out = append(out, f)
 		return nil
 	}
 	object := func(v any) map[string]any { m, _ := v.(map[string]any); return m }
+	resolved := map[string]map[string]any{}
 	resolve := func(v any, pointer string) (map[string]any, string) {
 		m := object(v)
 		seen := map[string]bool{}
@@ -74,12 +84,20 @@ func DocumentFields(raw []byte) ([]DocumentField, error) {
 				break
 			}
 			seen[ref] = true
-			value, ok := localPointer(root, ref)
+			value, ok := resolved[ref]
+			if !ok {
+				rawValue, exists := localPointer(root, ref)
+				value = object(rawValue)
+				ok = exists
+				if exists {
+					resolved[ref] = value
+				}
+			}
 			if !ok {
 				break
 			}
 			merged := map[string]any{}
-			for k, v := range object(value) {
+			for k, v := range value {
 				merged[k] = v
 			}
 			for k, v := range m {
@@ -94,8 +112,9 @@ func DocumentFields(raw []byte) ([]DocumentField, error) {
 	}
 	var walk func(any, string, string, DocumentField, map[string]bool, int) error
 	walk = func(schema any, pointer, prefix string, base DocumentField, refs map[string]bool, depth int) error {
-		if depth > 32 {
-			return nil
+		steps++
+		if depth > 32 || steps > 250000 {
+			return fmt.Errorf("接口 %s 引用深度或展开工作量超限", base.Operation)
 		}
 		original := object(schema)
 		ref, _ := original["$ref"].(string)
@@ -141,6 +160,11 @@ func DocumentFields(raw []byte) ([]DocumentField, error) {
 	}
 	paths := object(root["paths"])
 	for opIndex, op := range ops {
+		if operation != "" && op.ID != operation {
+			continue
+		}
+		first = len(out)
+		clear(seenFields)
 		if op.Protocol == "dubbo" {
 			methods, _ := root["methods"].([]any)
 			if opIndex >= len(methods) {

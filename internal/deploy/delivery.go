@@ -1665,6 +1665,10 @@ func registerDeliveryRoutes(mux *http.ServeMux, st *Store, manager *ReleaseManag
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
 			w.WriteHeader(http.StatusConflict)
+			if issues, ok := err.(planIssues); ok {
+				json.NewEncoder(w).Encode(issues.response())
+				return
+			}
 			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 			return
 		}

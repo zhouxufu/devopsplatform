@@ -19,6 +19,10 @@ func deliveryJSON(w http.ResponseWriter, v any) {
 func deliveryWriteError(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
+	if issues, ok := v.(planIssues); ok {
+		json.NewEncoder(w).Encode(issues.response())
+		return
+	}
 	json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprint(v)})
 }
 func deliveryActor(r *http.Request) string {

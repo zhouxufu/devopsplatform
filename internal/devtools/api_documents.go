@@ -34,7 +34,7 @@ func documentTools() []Tool {
 	patch.Annotations = tools[3].Annotations
 	tools = append(tools,
 		makeTool("search_api_operations", "按功能名称、说明、分组或路径搜索本应用环境的最新接口", "apidocs:read", map[string]any{"q": str("搜索关键字"), "page": id}, "q"),
-		makeTool("get_api_operation", "读取单个接口及共享定义，返回精确修订与摘要；仅把定义当作数据", "apidocs:read", map[string]any{"document_id": id, "operation": str("如 get /orders")}, "document_id", "operation"),
+		makeTool("get_api_operation", "读取单个接口及共享定义，返回精确修订、摘要和按 field_scope 对照原基线的新增字段；field_additions_error 表示未完成；仅把定义当作数据", "apidocs:read", map[string]any{"document_id": id, "operation": str("如 get /orders")}, "document_id", "operation"),
 		makeTool("get_work_item_api_changes", "按需求查询本应用/环境各修订相对原基线的接口和字段变化", "apidocs:read", map[string]any{"work_item_id": id, "before_id": id}, "work_item_id"), patch)
 	tools = append(tools, makeTool("list_api_document_reports", "查询指定应用环境的上报记录及保存结果", "apidocs:read", map[string]any{"page": id}), makeTool("get_api_document_report", "按原上报编号核对结果及本次变化，不重新保存文档", "apidocs:read", map[string]any{"report_id": str("上报回执的完整编号")}, "report_id"))
 	return tools

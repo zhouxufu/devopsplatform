@@ -48,7 +48,7 @@ func deliveryTools() []Tool {
 	return []Tool{
 		makeTool("preview_delivery", "只读核对交付准备范围或环境预检。用户要发布时用 publish_delivery，可以携带本人独立草稿和已就绪项的全部编号直接生成发布预览", "delivery:read", map[string]any{"phase": phase, "request": request}, "phase", "request"),
 		makeTool("create_delivery_run", "仅用户明确要求单独建单时使用。要完成发布请用 publish_delivery 或 deploy_service", "delivery:write", map[string]any{"phase": phase, "request": request}, "phase", "request"),
-		makeTool("publish_delivery", "联合发布到非受保护开发/测试环境。需求/Bug 用 work_item_ids 和 selected_change_ids，全批原编号含本人草稿；只有独立变更才用 source_change_ids。本人草稿随发布原子校验就绪，失败排查原阻塞，勿另调就绪工具。按应用选 direct/merge。核对冻结预览、资源写入和顺序与用户发布指令匹配后，携带 release_instruction 直接 confirm_platform_action，无需再询问。差异只询问受影响项；按原批准顺序推进，人工节点暂停，未知结果核对原编号。", "delivery:execute", map[string]any{"request": request}, "request"),
+		makeTool("publish_delivery", "联合发布到非受保护开发/测试环境。blocked 时按 checks 一次报告所有独立阻塞和待验证项，不改范围、不转为确认请求。需求/Bug 用 work_item_ids 和 selected_change_ids，全批原编号含本人草稿；只有独立变更才用 source_change_ids。本人草稿随发布原子校验就绪，失败排查原阻塞，勿另调就绪工具。按应用选 direct/merge。核对冻结预览、资源写入和顺序与用户发布指令匹配后，携带 release_instruction 直接 confirm_platform_action，无需再询问。差异只询问受影响项；按原批准顺序推进，人工节点暂停，未知结果核对原编号。", "delivery:execute", map[string]any{"request": request}, "request"),
 		makeTool("advance_delivery", "仅用于人工逐步维护原执行单。普通发布由 publish_delivery 后台推进", "delivery:execute", map[string]any{"run_id": id, "environment": str("执行单实际环境")}, "run_id", "environment"),
 		makeTool("resume_code_preparation", "按解决提交预览原任务恢复。确认后校验远端并构建，已授权的整次发布继续执行", "delivery:prepare", map[string]any{"preparation_id": str("原代码准备任务ID"), "environment": str("任务实际环境"), "publication_task_id": str("如来自整次发布，填等待冲突处理的原发布任务ID"), "expected_revision": id, "scope_digest": str("读取冲突上下文返回的冻结范围摘要"), "target_commits": map[string]any{"type": "array", "items": str("按repository_index顺序，解决后远端目标分支完整SHA"), "minItems": 1, "maxItems": 100}}, "preparation_id", "environment", "expected_revision", "scope_digest", "target_commits"),
 		makeTool("start_code_preparation", "预览开始已冻结的统一流程代码任务；确认后可能合并、推送和构建，不执行部署", "delivery:prepare", map[string]any{"preparation_id": str("由统一交付代码节点生成的原任务ID"), "environment": str("代码任务实际环境")}, "preparation_id", "environment"),
@@ -322,7 +322,7 @@ func (s *ToolService) prepareDeliveryAction(ctx context.Context, t *AccessToken,
 		a.BaselinePath = "/api/environments/" + url.PathEscape(env) + "/delivery-policy"
 		if phase == "preparation" {
 			if blockers, _ := mapValue(mapValue(v)["plan"])["blockers"].([]any); len(blockers) > 0 {
-				return fmt.Errorf("准备预检阻塞：%v", blockers)
+				return previewBlockers("preparation", blockers)
 			}
 			digest := stringArg(mapValue(v), "digest")
 			if digest == "" {
@@ -334,7 +334,7 @@ func (s *ToolService) prepareDeliveryAction(ctx context.Context, t *AccessToken,
 		} else {
 			plan := mapValue(v)
 			if blockers, _ := plan["blockers"].([]any); len(blockers) > 0 {
-				return fmt.Errorf("预检阻塞：%v", blockers)
+				return previewBlockers("release", blockers)
 			}
 			token := stringArg(plan, "preflight_token")
 			if token == "" {

@@ -134,24 +134,36 @@ func orderChangeNodes(nodes []DeliveryNode, scope *DeliveryScope, suggest bool) 
 		nodes = split
 	}
 	positions := map[int64]int{}
+	ids := make([]int64, 0, len(relevant))
 	for id := range relevant {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	var issues planIssues
+	for _, id := range ids {
 		c, ok := changes[id]
 		if !ok {
-			return nil, fmt.Errorf("前置变更 #%d 未选入本次范围，且缺少可复用的目标环境发布回执，请核对前置变更", id)
+			issues.add("plan", "PREREQUISITE_MISSING", id, fmt.Sprintf("前置变更 #%d 未选入本次范围，且缺少可复用的目标环境发布回执，请核对前置变更", id))
+			continue
 		}
 		pos := -1
 		for i, node := range nodes {
 			if changeNodeMatches(node, c) {
 				if pos >= 0 {
-					return nil, fmt.Errorf("变更 #%d 匹配多个发布步骤，请明确拆分范围", id)
+					issues.add("plan", "NODE_AMBIGUOUS", id, fmt.Sprintf("变更 #%d 匹配多个发布步骤，请明确拆分范围", id))
+					break
 				}
 				pos = i
 			}
 		}
 		if pos < 0 {
-			return nil, fmt.Errorf("变更 #%d 没有对应的执行步骤", id)
+			issues.add("plan", "NODE_MISSING", id, fmt.Sprintf("变更 #%d 没有对应的执行步骤", id))
+			continue
 		}
 		positions[id] = pos
+	}
+	if len(issues) > 0 {
+		return nil, issues
 	}
 	edges := make([]map[int]bool, len(nodes))
 	for i := range nodes {

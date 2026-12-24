@@ -160,7 +160,11 @@ func (h *MCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		value, actual, service, environment, callErr := h.tools.callMCP(r.Context(), token, params.Name, params.Arguments)
 		h.tokens.Audit(token, actual, service, environment, started, callErr)
 		if callErr != nil {
-			result = toolErrorResult(callErr.Error())
+			if report, ok := callErr.(previewProblems); ok {
+				result = report.result()
+			} else {
+				result = toolErrorResult(callErr.Error())
+			}
 		} else {
 			result = mcpSuccessResult(value)
 		}

@@ -2,10 +2,12 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.16.0"
+  version: "1.17.0"
 ---
 
 # 需求与 Bug 跟进
+
+联合预检返回 checks 时按 phase 与 change_id 汇总所有 blocked，deferred 仅列待验证。can_submit=false 不提交；原范围保留全部编号，不手工补定时任务节点，不逐项追问或创建新单。创建任务保持停用，不能推断授权启用。
 
 当前设计 links.auto 按已绑定工作项和唯一应用引用实时归属，不修改历史或发布范围。核对实际表结构时 get_work_design(links=true,schema_service=应用,schema_env=明确的开发或测试环境,schema_alias=该应用 SQL 资源别名)，单表加 item=表节点ID。仅管理员资源只读；查 links.live.differences 和 unverified，缺表可能是不可见，无法核实不宣称一致。仅核对列类型、可空性、默认值、索引等支持项，不执行 DDL、不跨库猜测。
 

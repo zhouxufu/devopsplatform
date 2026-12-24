@@ -83,12 +83,19 @@ func (s *Store) applyPublicationReadiness(tx *deployTx, drafts publicationDrafts
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	var issues planIssues
 	for _, id := range ids {
 		draft := drafts[id]
 		_, err := s.maintainChangeTx(tx, id, changeMaintenanceRequest{publicationWorkID: draft.WorkItemID, Service: draft.Service, Digest: draft.Digest, Action: "ready", Reason: reason}, actor, save)
 		if err != nil {
-			return fmt.Errorf("变更 #%d（%s）：%w", id, draft.Service, err)
+			if save {
+				return fmt.Errorf("变更 #%d（%s）：%w", id, draft.Service, err)
+			}
+			issues.add("scope", "DRAFT_INVALID", id, fmt.Sprintf("变更 #%d（%s）：%v", id, draft.Service, err))
 		}
+	}
+	if len(issues) > 0 {
+		return issues
 	}
 	return nil
 }

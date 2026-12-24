@@ -2,10 +2,12 @@
 name: devops-api-docs
 description: 通过研发效能平台 MCP 按应用和环境查询、整理、比较或上报 OpenAPI 接口文档，检查业务分组与接口标题，处理重复快照及确认回执。适用于接口文档同步、版本差异和文档上报请求；普通接口编码或接口测试不自动上传。
 metadata:
-  version: "1.5.0"
+  version: "1.6.0"
 ---
 
 # 接口文档维护
+
+大文档查单接口用 get_api_operation(document_id, operation)，核对 field_scope 与原快照。field_additions 是该操作相对原基线的新增项，不是全量；field_additions_error 或 lineage.analysis_error 分别报告，不能推断无变化、改写历史或移除需求关联后重报。
 
 核对 links.checks 中接口的快照对比，契约变化要回读具体字段。不要将其他接口或环境的更新归到当前需求。
 

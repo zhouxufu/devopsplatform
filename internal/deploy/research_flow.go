@@ -332,7 +332,7 @@ func (s *Store) ResearchFlowPlan(req DeliveryRequest, accounts map[string]string
 		}
 	}
 	p := &DeliveryPlan{Template: *t, Scope: scope, Version: v, Environment: *env, Nodes: nodes, Reason: req.Reason, Blockers: []string{}, Warnings: []string{}, RequestDigest: researchScopeDigest(scope), StrategyKind: "research"}
-	if _, err := orderChangeNodes(includeManualRecords(append([]DeliveryNode(nil), original.Nodes...), scope), scope, true); err != nil {
+	if _, err := compileDeliveryNodes(req, original, scope); err != nil {
 		p.Blockers = append(p.Blockers, err.Error())
 	}
 	var pendingDraft bool

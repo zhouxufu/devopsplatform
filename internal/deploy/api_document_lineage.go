@@ -214,9 +214,14 @@ func registerDocumentTraceRoutes(mux *http.ServeMux, st *Store, wj func(http.Res
 					}
 				}
 				lineage.Events = events
+				added, _, analysisErr := st.operationFieldAdditions(v, op.ID)
+				warning := ""
+				if analysisErr != nil {
+					warning = analysisErr.Error()
+				}
 				var root map[string]json.RawMessage
 				_ = json.Unmarshal(v.Document, &root)
-				wj(w, map[string]any{"id": id, "service": sv.Name, "environment": v.Environment, "digest": v.Digest, "operation": op, "components": d.Components, "path_parameters": d.Paths[op.Path]["parameters"], "servers": root["servers"], "security": root["security"], "lineage": lineage})
+				wj(w, map[string]any{"id": id, "service": sv.Name, "environment": v.Environment, "digest": v.Digest, "operation": op, "field_additions": added, "field_additions_error": warning, "field_scope": op.ID, "components": d.Components, "path_parameters": d.Paths[op.Path]["parameters"], "servers": root["servers"], "security": root["security"], "lineage": lineage})
 				return
 			}
 		}

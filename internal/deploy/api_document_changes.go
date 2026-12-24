@@ -100,6 +100,9 @@ func (s *Store) resolveDocumentChanges(context *DocumentChangeContext, raw []byt
 		}
 		resolved.WorkItem = &v
 	}
+	if len(context.Fields) == 0 {
+		return resolved, nil
+	}
 	fields, e := apidoc.DocumentFields(raw)
 	if e != nil {
 		return nil, e
@@ -136,7 +139,10 @@ func (s *Store) documentChangeContext(id int64) (*DocumentChangeContext, error) 
 	return &v, nil
 }
 func documentFieldAdditions(before, after []byte, context *DocumentChangeContext) ([]DocumentFieldAddition, error) {
-	fields, e := apidoc.AddedDocumentFields(before, after)
+	return scopedFieldAdditions(before, after, context, "")
+}
+func scopedFieldAdditions(before, after []byte, context *DocumentChangeContext, operation string) ([]DocumentFieldAddition, error) {
+	fields, e := apidoc.AddedOperationFields(before, after, operation)
 	if e != nil {
 		return nil, e
 	}
@@ -154,7 +160,7 @@ func documentFieldAdditions(before, after []byte, context *DocumentChangeContext
 		}
 		out = append(out, v)
 	}
-	if context != nil {
+	if context != nil && operation == "" {
 		for pointer := range context.Fields {
 			if !pointers[pointer] {
 				return nil, fmt.Errorf("字段 %s 不是本次新增字段，不能改写其需求来源", pointer)
@@ -165,6 +171,9 @@ func documentFieldAdditions(before, after []byte, context *DocumentChangeContext
 	return out, nil
 }
 func (s *Store) snapshotFieldAdditions(v APIDocumentSnapshot) ([]DocumentFieldAddition, *DocumentChangeContext, error) {
+	return s.operationFieldAdditions(v, "")
+}
+func (s *Store) operationFieldAdditions(v APIDocumentSnapshot, operation string) ([]DocumentFieldAddition, *DocumentChangeContext, error) {
 	var before []byte
 	if v.BaselineID > 0 {
 		base, e := s.apiDocumentSnapshot(v.ApplicationID, v.BaselineID)
@@ -180,6 +189,6 @@ func (s *Store) snapshotFieldAdditions(v APIDocumentSnapshot) ([]DocumentFieldAd
 	if e != nil {
 		return nil, nil, e
 	}
-	added, e := documentFieldAdditions(before, v.Document, context)
+	added, e := scopedFieldAdditions(before, v.Document, context, operation)
 	return added, context, e
 }

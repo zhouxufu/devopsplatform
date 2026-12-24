@@ -190,6 +190,21 @@ func (s *ToolService) platformRequest(ctx context.Context, t *AccessToken, metho
 		return nil, fmt.Errorf("上游响应过大")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusConflict && (path == "/api/service-deployments/preview" || path == "/api/delivery/publications/preview" || path == "/api/delivery/draft-plan" || path == deliveryPreviewPath("release") || path == deliveryPreviewPath("preparation")) {
+			var report struct {
+				Checks previewProblems `json:"checks"`
+			}
+			if json.Unmarshal(raw, &report) == nil && len(report.Checks) > 0 {
+				for index := range report.Checks {
+					item := &report.Checks[index]
+					item.Message = scrubString(item.Message)
+					item.Code = scrubString(item.Code)
+					item.Phase = scrubString(item.Phase)
+					item.State = scrubString(item.State)
+				}
+				return nil, report.Checks
+			}
+		}
 		if resp.StatusCode == http.StatusConflict && (path == deliveryPreviewPath("release") || path == deliveryPreviewPath("preparation")) {
 			var detail struct {
 				Error string `json:"error"`
