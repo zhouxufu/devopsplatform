@@ -23,6 +23,7 @@ function goBack(){
 }
 const id=computed(()=>route.params.id),path=computed(()=>'research/work-items/'+id.value+'/design')
 const work=ref(null),latest=ref(null),history=ref(null),compare=ref(false),view=ref('doc'),selected=ref(''),search=ref(''),busy=ref(false),error=ref(''),info=ref(''),draft=ref(null),note=ref(''),stale=ref(false),conflict=ref(null)
+import DesignGaps from '../components/DesignGaps.vue'
 import { evidenceLabel } from '../designEvidence.js'
 const doc=computed(()=>history.value||latest.value)
 const items=computed(()=>sorted(doc.value?.items||[]))
@@ -301,6 +302,7 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 <DesignTableDetails v-if="selectedTable" :key="selectedTable.id" :table="selectedTable" :items="items"
  :selected="selected" @locate="inspectReference"/>
 <aside v-else-if="reading" class="inspector">
+ <DesignGaps :gaps="doc.links?.gaps"/>
  <p v-if="doc.links?.changes" class="text-sm text-muted-foreground">本需求已登记 {{Object.keys(doc.links.changes).length}} 项变更<span v-if="doc.links.operations"> · {{Object.keys(doc.links.operations).length}} 条接口修订</span></p>
 <nav aria-label="章节导航">
  <h3>本篇设计</h3>

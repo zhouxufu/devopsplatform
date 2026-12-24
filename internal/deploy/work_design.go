@@ -247,6 +247,9 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 				query := r.URL.Query()
 				if specific == "" && (query.Get("links") == "true" || query.Get("changes") == "true" || len(query["api_env"]) > 0) {
 					doc.Links, err = designLinks(tx, id, query)
+					if err == nil {
+						doc.Links.Gaps = designGaps(id, doc.Items, doc.Links.Changes, nil)
+					}
 					if err != nil {
 						doc.Warnings = append(doc.Warnings, "当前关联暂不可核对，请稍后刷新")
 					}

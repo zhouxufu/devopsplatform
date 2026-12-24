@@ -28,6 +28,7 @@ type DeliveryPolicySnapshot struct {
 	Stages      []DeliveryNode `json:"stages"`
 }
 type DeliveryDraftPlan struct {
+	DesignGaps      []designGap            `json:"design_gaps,omitempty"`
 	ScheduleNodes   []DeliveryNode         `json:"schedule_nodes,omitempty"`
 	StepsDigest     string                 `json:"steps_digest"`
 	Defaults        DeliveryDefaults       `json:"defaults"`
@@ -490,6 +491,9 @@ func (s *Store) registerStandardDeliveryAPI(mux *http.ServeMux, reply func(http.
 		}
 		req.previewDrafts = true
 		p, err := s.DraftDelivery(req)
+		if err == nil {
+			p.DesignGaps = s.designScopeReview(p.Scope)
+		}
 		if err == nil && req.ExecutionMode == dependencyExecution && p.Template.Workbench == "" {
 			nodes := p.Nodes
 			if req.Nodes != nil {

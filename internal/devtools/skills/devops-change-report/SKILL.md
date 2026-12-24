@@ -2,10 +2,12 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.14.0"
+  version: "2.15.0"
 ---
 
 # 研发变更登记
+
+结束前按 links.gaps 区分未关联、未绑定、草稿、未选入和设计外登记。独立会话不因同人同名归入需求。不因差异强制补设计或重复确认。
 
 有工作项时读取 get_task_context(compact=true,design=true)，按 design.links.changes 的 change:编号 对照登记；引用不是已登记、已就绪或已发布的证明。
 

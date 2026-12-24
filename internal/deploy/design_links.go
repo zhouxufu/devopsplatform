@@ -9,6 +9,7 @@ import (
 )
 
 type designEvidence struct {
+	Gaps       []designGap       `json:"gaps,omitempty"`
 	Changes    map[string]string `json:"changes"`
 	Operations map[string]int64  `json:"operations"`
 }
