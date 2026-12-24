@@ -245,10 +245,14 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 			}
 			if !write {
 				query := r.URL.Query()
+				if query.Get("schema_env") != "" && (specific != "" || r.Header.Get("X-Role") != "admin" || query.Get("changes") != "true" && query.Get("links") != "true") {
+					deliveryWriteError(w, 403, "仅管理员可核对当前设计和授权资源")
+					return
+				}
 				if specific == "" && (query.Get("links") == "true" || query.Get("changes") == "true" || len(query["api_env"]) > 0 || query.Get("cases") == "true") {
 					doc.Links, err = designLinks(tx, id, query)
 					if err == nil {
-						doc.Links.Gaps = designGaps(id, doc.Items, doc.Links.Changes, nil)
+						doc.Links.Gaps = doc.Links.reconcile(id, doc.Items, nil)
 					}
 					if err != nil {
 						doc.Warnings = append(doc.Warnings, "当前关联暂不可核对，请稍后刷新")
@@ -303,6 +307,12 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 					snapshot := doc
 					snapshot.Items = originalItems
 					s.checkDesign(&snapshot, actor, r.Header.Get("X-Role") == "admin", query)
+					if r.Header.Get("X-Role") == "admin" && (query.Get("links") == "true" || query.Get("schema_env") != "") {
+						if err := s.liveDesign(r, &snapshot, query, actor); err != nil {
+							deliveryWriteError(w, 400, err)
+							return
+						}
+					}
 				}
 				deliveryJSON(w, doc)
 				return

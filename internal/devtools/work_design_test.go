@@ -36,6 +36,7 @@ func TestDesignMCPRealRoutes(t *testing.T) {
 	}
 	const get = "get_work_design"
 	const save = "save_work_design"
+	call(get, map[string]any{"schema_service": "shop", "schema_env": "test", "schema_alias": "db"}, "资源与变更读取权限")
 	if call(get, map[string]any{"links": true}, "")["links"] != nil {
 		t.Fatal("unscoped evidence")
 	}

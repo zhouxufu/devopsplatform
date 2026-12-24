@@ -299,10 +299,14 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
  @select="key=>pick(items.find(x=>x.id===key))"/>
 </main>
 <template #inspector>
-<DesignTableDetails v-if="selectedTable" :check="doc.links?.checks?.[selectedTable.id]" :key="selectedTable.id" :table="selectedTable" :items="items"
+<DesignTableDetails v-if="selectedTable" :targets="doc.links?.targets" :path="path" :revision="doc.revision" :check="doc.links?.checks?.[selectedTable.id]" :key="selectedTable.id" :table="selectedTable" :items="items"
  :selected="selected" @locate="inspectReference"/>
 <aside v-else-if="reading" class="inspector">
  <p v-if="doc.links?.delivery" class="text-sm font-medium">交接依据 · 设计 v{{doc.revision}} · {{Object.keys(doc.links.delivery).length}} 项环境跟踪</p>
+ <Collapsible v-if="doc.links?.auto?.length" :default-open="true" class="my-3">
+  <CollapsibleTrigger class="flex items-center gap-2 text-sm font-medium">按应用自动归属 · {{doc.links.auto.length}} <ChevronRight :size="14"/></CollapsibleTrigger>
+  <Button v-for="entry in doc.links.auto" :key="entry.ref" variant="ghost" class="h-auto w-full justify-start whitespace-normal py-2 text-left" @click="openWorkspace(...resourceLink({kind:'change',ref:entry.ref}))"><span><span class="block text-xs text-muted-foreground">#{{entry.ref.slice(7)}} · {{entry.service}}</span>{{entry.title}}</span></Button>
+ </Collapsible>
  <DesignGaps :gaps="doc.links?.gaps"/>
  <p v-if="doc.links?.changes" class="text-sm text-muted-foreground">本需求已登记 {{Object.keys(doc.links.changes).length}} 项变更<span v-if="doc.links.operations"> · {{Object.keys(doc.links.operations).length}} 条接口修订</span></p>
 <nav aria-label="章节导航">

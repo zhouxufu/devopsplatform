@@ -94,7 +94,7 @@ func (store *Store) designScopeReview(scope *DeliveryScope) []designGap {
 			result = append(result, designGap{Work: work, State: "unknown"})
 			continue
 		}
-		result = append(result, designGaps(work, items, links.Changes, selected)...)
+		result = append(result, links.reconcile(work, items, selected)...)
 	}
 	return result
 }

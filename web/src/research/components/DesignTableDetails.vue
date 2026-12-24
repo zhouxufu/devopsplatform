@@ -2,10 +2,11 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowRight, ChevronDown } from '@lucide/vue'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, Input, Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from '../../shared/shadcn-ui.js'
+import DesignLiveSchema from './DesignLiveSchema.vue'
 import MarkdownContent from '../../shared/components/MarkdownContent.vue'
 import { columnDisplay, tableStructure } from '../designGraph.js'
 
-const props = defineProps({ check: String, table: Object, items: Array, selected: String })
+const props = defineProps({ targets: Array, path: String, revision: Number, check: String, table: Object, items: Array, selected: String })
 const emit = defineEmits(['locate'])
 const filter = ref('')
 const panel = ref(null)
@@ -42,6 +43,7 @@ watch(focus, async item => {
       <MarkdownContent v-if="schema.purpose" :content="schema.purpose" label="表用途"/>
       <p v-if="schema.source">{{ schema.source }}</p>
       <p v-if="check" class="font-medium">{{check}}</p>
+      <DesignLiveSchema v-if="targets?.length" :key="path+':'+revision+':'+table.id" :targets="targets" :path="path" :revision="revision" :table="table"/>
       <p v-if="!schema.complete">{{schema.ddl ? '未能解析此表，请核对建表 SQL。' : '此版本未收录完整表结构。'}}</p>
     </header>
     <div v-if="focus?.kind==='field' || focus?.kind==='edge'" class="focus-note">
