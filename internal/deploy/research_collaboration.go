@@ -246,12 +246,14 @@ func (s *Store) researchSummary(v *DeliveryRun) ResearchTask {
 					t.PreparationID = p.ID
 					t.Assignees = []string{v.Owner}
 					t.Kind, t.BlockedReason = "code-conflict", p.Message
+					t.CodeIssue = p.State
 					switch {
 					case p.State == "conflict":
 						t.NextAction = "在当前交付的代码节点解决冲突并推送，再点击“验证合并并继续构建”"
 					case p.State == "failed":
 						t.NextAction = "查看原代码准备回执，核对失败原因"
 						if build := p.failedBuild(); build != nil {
+							t.CodeIssue = "build"
 							t.NextAction = fmt.Sprintf("查看 %s 构建 #%d 的失败日志。原配置重试沿用原提交与构建参数", build.Service, build.RunID)
 						}
 					default:
@@ -456,6 +458,7 @@ func (s *Store) enrichResearchTasks(tasks []ResearchTask) []ResearchTask {
 			}
 		}
 		t.Stage, t.Assignees, t.NextAction, t.UpdatedAt, t.Services, t.Progress = summary.Stage, summary.Assignees, summary.NextAction, summary.UpdatedAt, summary.Services, summary.Progress
+		t.CodeIssue = summary.CodeIssue
 	}
 	return tasks
 }
@@ -674,6 +677,9 @@ func registerResearchCollaboration(mux *http.ServeMux, s *Store) {
 		}
 		filtered := []ResearchTask{}
 		for _, t := range items {
+			if scope == "delivery" && r.URL.Query().Get("home") == "1" && homeNeedsAction(t) {
+				continue
+			}
 			if (scope == "work-loop" && t.WorkLoopID == "") || (scope == "delivery" && t.WorkLoopID != "") {
 				continue
 			}

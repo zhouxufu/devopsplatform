@@ -9,6 +9,28 @@ import (
 	"testing"
 )
 
+func TestRecoveryAttentionSuppressesRetry(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != "GET" || request.URL.Path != "/api/service-deployments/example" {
+			t.Error("unexpected recovery action")
+		}
+		json.NewEncoder(writer).Encode(map[string]any{"id": "example", "owner": "alice", "state": "blocked", "run_id": 62, "retry_preparation_digest": "original", "recovery": map[string]any{"release_id": 70}, "grant": map[string]any{"spec": map[string]any{"service": "orders", "environment": "dev"}}})
+	}))
+	defer backend.Close()
+	service := NewToolService(Upstreams{Deploy: backend.URL})
+	token := &AccessToken{Owner: "alice", verified: true, Applications: []string{"orders"}, Environments: []string{"dev"}, Scopes: []string{"delivery:read", "changes:read", "builds:read"}}
+	for _, canRead := range []bool{false, true} {
+		if canRead {
+			token.Scopes = append(token.Scopes, "releases:read")
+		}
+		result, err := service.callServiceDeployment(context.Background(), token, "get_service_deployment", map[string]any{"task_id": "example", "preview_preparation_retry": true})
+		task := mapValue(result)
+		if err != nil || task["recovery"] == nil || task["next_action"] != nil || task["diagnostics"] != nil || (mapValue(task["recovery"])["release_id"] != nil) != canRead {
+			t.Fatal(result, err)
+		}
+	}
+}
+
 func TestReleaseDiagnosticsMCP(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.URL.Path != "/api/releases/51/diagnostics" || r.URL.Query().Get("environment") != "dev" {

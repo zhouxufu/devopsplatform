@@ -35,7 +35,7 @@ async function load(which){
  which.busy=true;which.error=''
  const timeout=setTimeout(()=>controller.abort(),10000)
  try{
-  const query=new URLSearchParams(which===assigned?{page:'1',page_size:'20',connection:'',mine:'1',person_role:'assigned_to',status:'active'}:{page:'1',...(which===tasks?{view:'todo',kind:category.value,q:search.value}:{scope:which===loops?'work-loop':'delivery'})})
+  const query=new URLSearchParams(which===assigned?{page:'1',page_size:'20',connection:'',mine:'1',person_role:'assigned_to',status:'active'}:{page:'1',...(which===tasks?{view:'todo',kind:category.value,q:search.value}:{scope:which===loops?'work-loop':'delivery',...(which===deliveries?{home:'1'}:{})})})
   const response=await fetch('/api/plugins/research/api/research/'+(which===assigned?'work-items/page?':which===tasks?'tasks?':'deliveries?')+query,{signal:controller.signal,cache:'no-store'})
   const body=await response.json()
   if(!response.ok)throw Error(body.error||'服务暂时不可用')
@@ -173,8 +173,8 @@ import {Badge,Button,Card,CardAction,CardContent,CardHeader,CardTitle,Empty,Empt
        <Button variant="link" class="h-auto max-w-full justify-start p-0 text-left" :title="task.title" @click="openTask(task,'owned')"><span class="truncate">{{task.title}}</span></Button>
        <p class="truncate text-xs text-muted-foreground" :title="stamp(task.updated_at||task.at)">{{meta(task)}} · {{task.stage||state(task)}} · {{stamp(task.updated_at||task.at)}}</p>
       </div>
-      <Badge variant="secondary" :data-tone="statusTone(task.status)">{{state(task)}}</Badge>
-     </article><Empty v-if="!deliveries.items.length"><EmptyHeader><EmptyDescription>{{deliveries.busy?'正在读取交付':'暂无本人发起的交付'}}</EmptyDescription></EmptyHeader></Empty></div></CardContent>
+      <Badge variant="secondary" :data-tone="statusTone(task.status)">{{task.recovering?'自动恢复中':state(task)}}</Badge>
+     </article><Empty v-if="!deliveries.items.length"><EmptyHeader><EmptyDescription>{{deliveries.busy?'正在读取交付':'暂无进行中的交付'}}</EmptyDescription></EmptyHeader></Empty></div></CardContent>
     </Card>
     </div>
    </section>

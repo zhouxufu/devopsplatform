@@ -259,6 +259,7 @@ func (s *Store) attentionDeliveries(actor, view string) ([]ResearchTask, error) 
 			return nil, e
 		}
 		applyAttention(&t, target, states)
+		s.projectRecovery(&t, target)
 		if view == "active" && t.AttentionState != "active" || view == "archived" && t.AttentionState == "active" {
 			continue
 		}
@@ -294,6 +295,9 @@ func (s *Store) attentionTasks(actor, view string, tasks []ResearchTask) ([]Rese
 				targets[key] = target
 			}
 			applyAttention(&t, target, states)
+			if view != "done" && s.projectRecovery(&t, target) {
+				continue
+			}
 			if view != "done" && (t.Kind == "exception" || t.Kind == "code-conflict" || t.Kind == "work-loop") && (t.AttentionState == "ignored" || t.Kind == "work-loop" && t.AttentionState == "archived") {
 				continue
 			}

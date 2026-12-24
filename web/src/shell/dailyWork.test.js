@@ -26,5 +26,8 @@ test('home task actions describe review and inspection rather than performing th
  assert.equal(taskActionLabel({kind:'approval'}),'审核内容')
  assert.equal(taskActionLabel({kind:'exception',status:'uncertain'}),'核对异常')
  assert.equal(taskActionLabel({kind:'manual'}),'查看确认项')
+ assert.equal(taskActionLabel({kind:'code-conflict',code_issue:'build'}),'查看构建')
+ assert.equal(taskActionLabel({kind:'code-conflict',code_issue:'uncertain'}),'核对回执')
+ assert.equal(taskActionLabel({kind:'code-conflict',code_issue:'conflict'}),'处理冲突')
  assert.equal(taskActionLabel({kind:'future-kind'}),'查看任务')
 })

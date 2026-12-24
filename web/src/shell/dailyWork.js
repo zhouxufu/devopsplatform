@@ -27,7 +27,7 @@ export function availableDailyWork(plugins=[]){
 }
 export function taskActionLabel(task){
  if(task.kind==='approval')return '审核内容'
- if(task.kind==='code-conflict')return '处理冲突'
+ if(task.kind==='code-conflict')return ({conflict:'处理冲突',build:'查看构建',uncertain:'核对回执'})[task.code_issue]||'核对代码'
  if(task.kind==='exception')return '核对异常'
  if(task.kind==='manual')return '查看确认项'
  return '查看任务'

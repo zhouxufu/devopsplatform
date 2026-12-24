@@ -84,6 +84,11 @@ func (s *Store) releaseDiagnostics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result := map[string]any{"release_id": id, "service": service, "environment": environment, "status": order.Status, "artifact_id": order.ArtifactID, "targets": targets, "next_after_deploy_id": next}
+	if order.Status == "failed" {
+		if proof := s.releaseRecovery(s.GetReleaseOrder(id)); proof != nil {
+			result["recovery"] = proof
+		}
+	}
 	var detail string
 	err = s.db.QueryRowContext(r.Context(), `SELECT detail FROM audit_events WHERE resource_type='release' AND resource_id=? AND action='fail' ORDER BY id DESC LIMIT 1`, strconv.FormatInt(id, 10)).Scan(&detail)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

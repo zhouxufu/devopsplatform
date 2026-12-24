@@ -2,7 +2,7 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.9.0"
+  version: "1.10.0"
 ---
 
 # 需求与 Bug 跟进
@@ -53,6 +53,8 @@ metadata:
 支持平台自建需求、平台自建 Bug、禅道 Bug，以及来源编辑表单明确提供开发完成阶段的禅道需求。查询外部需求使用 `list_work_items(kind=requirement)`，首次登记按上节处理，保留同号 Bug 与需求的类型身份。禅道 Bug 授权前调用 `get_work_item_action_options(action=resolve)`，从真实选项选择 `resolution`、`resolved_build` 和 `assigned_to`；不能猜解决版本或接收人。需求使用来源的 developed 开发阶段并保持原需求状态，不能使用 Bug resolve 或自动关闭。来源未暴露可验证的阶段选项时，预览会阻塞。没有有效回归配置也不能启动。
 
 ## 开发、交付与回写
+
+- 发布结束或接手旧失败时，用 `get_service_deployment` 读原任务，独立发布用 `get_release_diagnostics` 读原发布单。若有 `recovery`，报告原失败及可见的成功单、制品和覆盖依据，不重试、不新建、不代用户忽略；这只代表该目标已补发，不代表当前健康或整批完成。无证明时只核对受影响项，不能凭同名应用、时间或说明判断已恢复。自动处理中的原任务继续跟踪；实际冲突、审批、结果未知或自动处理停止再提示人工介入。
 
 - 在明确代码范围内开发并验证。记录真实提交和测试结果，不将源分支名称当作公共目标分支，也不将编译通过当作回归通过。
 - 使用 `save_work_loop_changes` 和当前任务 revision、交付内容 digest 保存本人未冻结变更；仅已授权的完整交付任务可设置 `mark_ready=true` 原子校验就绪。同任务授权内无需逐次确认。编辑已冻结记录时保留原快照，新增本轮补充；不得复制已执行 SQL 再次运行。

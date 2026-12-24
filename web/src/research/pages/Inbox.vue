@@ -240,6 +240,7 @@ import {confirmAction} from "../../shared/shadcnFeedback.js"
     <template #header-ignoreSelection><Checkbox :model-value="ignoreSelection" :disabled="busy||ignorePending" aria-label="选择本页可维护记录" @update:model-value="value=>ignoreKeys=value===true?ignoreCandidates.map(attentionSelectionKey):[]"/></template>
     <template #cell-ignoreSelection="{record}"><Checkbox v-if="ignoreCandidates.some(t=>t.id===record.id)" :model-value="ignoreKeys.includes(attentionSelectionKey(record))" :disabled="busy||ignorePending" :aria-label="'选择记录 '+record.title+' '+record.id" @update:model-value="value=>chooseException(record,value)"/></template>
     <template #cell-c0="{record}">
+     <Badge v-if="record.recovery" variant="secondary" class="mb-1">已自动恢复 · 原单保留</Badge>
      <div class="min-w-0 space-y-1">
       <Button @click="open(record)" variant="link" class="h-auto min-w-0 justify-start whitespace-normal p-0 text-left leading-6" :title="record.title">{{record.title}}</Button>
       <p v-if="record.run_id||record.work_item_id||record.owner" class="text-xs text-muted-foreground break-words"><template v-if="record.run_id||record.work_item_id">{{record.run_id?(record.source_kind==='release'?'发布单':'执行单'):'工作项'}} {{record.source_kind==='release'?releaseOrderLabel({id:record.run_id,number:record.run_number}):'#'+(record.run_id||record.work_item_id)}}</template><template v-if="record.owner">{{record.run_id||record.work_item_id?' · ':''}}{{record.owner}}</template></p>

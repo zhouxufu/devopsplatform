@@ -110,11 +110,28 @@ func (s *Store) canFollowBuildRetry(task *ServiceDeployment, preparation *CodePr
 func (s *Store) serviceDeploymentReceipt(task *ServiceDeployment) any {
 	receipt := struct {
 		*ServiceDeployment
-		RetryDigest        string  `json:"retry_preparation_digest,omitempty"`
-		FailedBuildService string  `json:"failed_build_service,omitempty"`
-		PreviousBuilds     []int64 `json:"previous_build_ids,omitempty"`
-		CanFollowBuild     bool    `json:"can_continue_after_build_retry,omitempty"`
+		Recovery           *attentionRecovery `json:"recovery,omitempty"`
+		RetryDigest        string             `json:"retry_preparation_digest,omitempty"`
+		FailedBuildService string             `json:"failed_build_service,omitempty"`
+		PreviousBuilds     []int64            `json:"previous_build_ids,omitempty"`
+		CanFollowBuild     bool               `json:"can_continue_after_build_retry,omitempty"`
 	}{ServiceDeployment: task}
+	if task.State == "blocked" || task.State == "failed" {
+		key := fmt.Sprintf("delivery:%d", task.PreparationID)
+		if task.ReleaseID > 0 {
+			key = fmt.Sprintf("release:%d", task.ReleaseID)
+		}
+		if target, err := s.attentionTarget(task.Owner, key); err == nil && target.CanIgnore {
+			if task.ReleaseID > 0 {
+				receipt.Recovery = s.taskRecovery(target)
+			} else if target.ID == task.PreparationID && task.DeliveryID == 0 {
+				receipt.Recovery = s.preparationRecovery(task)
+			}
+			if receipt.Recovery != nil {
+				return receipt
+			}
+		}
+	}
 	if preparation, _ := s.failedRefPreview(task); preparation != nil {
 		receipt.RetryDigest = task.Grant.Digest
 	}

@@ -731,19 +731,22 @@ func (s *Store) advanceFrozenResearchFlow(ctx context.Context, v *DeliveryRun, a
 }
 
 type ResearchTask struct {
-	templateTitle           string          // Preserve the legacy resolution key when projecting a change title.
-	Record                  *deliveryRecord `json:"record,omitempty"`
-	WorkLoopID              string          `json:"work_loop_id,omitempty"`
-	AttentionKey            string          `json:"attention_key,omitempty"`
-	AttentionEvent          string          `json:"attention_event,omitempty"`
-	AttentionState          string          `json:"attention_state,omitempty"`
-	AttentionRevision       int64           `json:"attention_revision,omitempty"`
-	AttentionReason         string          `json:"attention_reason,omitempty"`
-	AttentionAt             int64           `json:"attention_at,omitempty"`
-	AttentionReasonOptional bool            `json:"attention_reason_optional,omitempty"`
-	CanIgnore               bool            `json:"can_ignore,omitempty"`
-	CanArchive              bool            `json:"can_archive,omitempty"`
-	CanRestore              bool            `json:"can_restore,omitempty"`
+	Recovering              bool               `json:"recovering,omitempty"`
+	Recovery                *attentionRecovery `json:"recovery,omitempty"`
+	CodeIssue               string             `json:"code_issue,omitempty"`
+	templateTitle           string             // Preserve the legacy resolution key when projecting a change title.
+	Record                  *deliveryRecord    `json:"record,omitempty"`
+	WorkLoopID              string             `json:"work_loop_id,omitempty"`
+	AttentionKey            string             `json:"attention_key,omitempty"`
+	AttentionEvent          string             `json:"attention_event,omitempty"`
+	AttentionState          string             `json:"attention_state,omitempty"`
+	AttentionRevision       int64              `json:"attention_revision,omitempty"`
+	AttentionReason         string             `json:"attention_reason,omitempty"`
+	AttentionAt             int64              `json:"attention_at,omitempty"`
+	AttentionReasonOptional bool               `json:"attention_reason_optional,omitempty"`
+	CanIgnore               bool               `json:"can_ignore,omitempty"`
+	CanArchive              bool               `json:"can_archive,omitempty"`
+	CanRestore              bool               `json:"can_restore,omitempty"`
 
 	ResolutionAction string   `json:"resolution_action,omitempty"`
 	ResolutionDigest string   `json:"resolution_digest,omitempty"`
