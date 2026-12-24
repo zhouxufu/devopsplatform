@@ -12,7 +12,11 @@ if not a.arch:p.error('unsupported architecture')
 version='v1.53.0'
 name=f'victoria-logs-{a.os}-{a.arch}-{version}.tar.gz'
 req=urllib.request.Request(f'https://api.github.com/repos/VictoriaMetrics/VictoriaLogs/releases/tags/{version}',headers={'User-Agent':'DevOpsPlatform-dependency-fetcher'})
-with urllib.request.urlopen(req,timeout=60) as r:release=json.load(r)
+try:
+ with urllib.request.urlopen(req,timeout=60) as response:release=json.load(response)
+except urllib.error.HTTPError as error:
+ if error.code not in (403,429) or name!='victoria-logs-linux-amd64-v1.53.0.tar.gz':raise
+ release={'assets':[{'name':name,'digest':'sha256:55feba89713cafa952673f91b8b38e7701bb0290989263da671b47a0de16edd3','browser_download_url':f'https://github.com/VictoriaMetrics/VictoriaLogs/releases/download/{version}/{name}'}]}
 asset=next(x for x in release['assets'] if x['name']==name)
 expected=asset.get('digest','')
 if not expected.startswith('sha256:'):raise SystemExit('Official asset has no SHA-256 digest; refusing installation')
