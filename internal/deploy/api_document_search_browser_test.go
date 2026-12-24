@@ -67,6 +67,12 @@ func TestAPIDocumentSearchBrowserFixture(t *testing.T) {
 	add("orders", "test", "创建订房订单")
 	add("orders", "dev", "创建开发订单")
 	add("payments", "test", "创建支付订单")
+	allowHandoff := os.Getenv("DOCUMENT_HANDOFF_FIXTURE") == "1"
+	if allowHandoff {
+		if err := st.CreateWorkItem(&WorkItem{Title: "订单确认联调", Kind: "requirement", Owner: "fixture"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	routes := Routes(st, NewBuilder(st, t.TempDir(), NewLogHub()), NewLogHub(), "", NewStepLib("../../steps"))
 	files := http.FileServer(http.Dir("../../web/dist"))
 	var mu sync.Mutex
@@ -112,12 +118,13 @@ func TestAPIDocumentSearchBrowserFixture(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			mu.Lock()
 			calls = append(calls, r.Method+" "+r.URL.RequestURI())
+			rejectWrite := r.Method != "GET" && !(allowHandoff && r.Method == "POST" && r.URL.Path == "/api/api-documents/handoffs")
 			denied := expired && r.URL.Path == "/api/api-documents/search"
-			if r.Method != "GET" {
+			if rejectWrite {
 				blocked++
 			}
 			mu.Unlock()
-			if r.Method != "GET" {
+			if rejectWrite {
 				http.Error(w, `{"error":"fixture blocks writes and execution"}`, 403)
 				return
 			}

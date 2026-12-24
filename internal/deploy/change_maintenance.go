@@ -11,14 +11,15 @@ import (
 )
 
 type changeMaintenanceRequest struct {
-	Service          string                     `json:"service"`
-	Digest           string                     `json:"digest"`
-	Action           string                     `json:"action"` // edit | archive | ready
-	Change           *Change                    `json:"change,omitempty"`
-	WorkItemIDs      *[]int64                   `json:"work_item_ids,omitempty"`
-	OriginWorkItemID int64                      `json:"origin_work_item_id,omitempty"`
-	Reason           string                     `json:"reason"`
-	Patch            map[string]json.RawMessage `json:"patch,omitempty"`
+	publicationWorkID int64
+	Service           string                     `json:"service"`
+	Digest            string                     `json:"digest"`
+	Action            string                     `json:"action"` // edit | archive | ready
+	Change            *Change                    `json:"change,omitempty"`
+	WorkItemIDs       *[]int64                   `json:"work_item_ids,omitempty"`
+	OriginWorkItemID  int64                      `json:"origin_work_item_id,omitempty"`
+	Reason            string                     `json:"reason"`
+	Patch             map[string]json.RawMessage `json:"patch,omitempty"`
 }
 
 func loadMaintenanceChange(tx *deployTx, id int64) (*Change, error) {
@@ -129,7 +130,12 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 	next := *current
 	now := time.Now().Unix()
 	if req.Action == "ready" {
-		if len(next.WorkItems) != 0 || next.DeliveryOwnership != nil {
+		linked := req.publicationWorkID > 0
+		if linked {
+			if !slices.ContainsFunc(next.WorkItems, func(work WorkItem) bool { return work.ID == req.publicationWorkID }) || next.DeliveryOwnership != nil && next.DeliveryOwnership.OriginWorkItemID != req.publicationWorkID {
+				return nil, fmt.Errorf("变更已不属于本次发布的原始工作项")
+			}
+		} else if len(next.WorkItems) != 0 || next.DeliveryOwnership != nil {
 			return nil, fmt.Errorf("关联变更请在原工作项校验就绪")
 		}
 		if req.Change != nil || req.Patch != nil || req.WorkItemIDs != nil || req.OriginWorkItemID != 0 {
@@ -141,6 +147,8 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 		}
 		alias := ""
 		switch {
+		case linked && next.Kind == "manual" && (validated.Summary != "" || validated.Reference != ""):
+		case linked && next.Kind == "artifact" && validated.Service != "" && validated.Reference != "":
 		case next.Kind == "code" && validPreparationBranch(next.Reference):
 		case next.Kind == "nacos" && next.Nacos != nil && next.Nacos.Restore == nil:
 			alias = next.Nacos.ResourceAlias
@@ -151,7 +159,7 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 		case next.Kind == xxlJobKind && next.XXLJob != nil:
 			alias = next.XXLJob.ResourceAlias
 		default:
-			return nil, fmt.Errorf("请提供有效源分支或完整的独立 SQL、Nacos、Redis、定时任务变更内容")
+			return nil, fmt.Errorf("请补齐变更内容（有效分支、资源明细、制品引用或人工处理说明）")
 		}
 		if alias != "" {
 			kinds, err := s.workDeliveryResourceKinds(tx, next.Service)

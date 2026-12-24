@@ -184,6 +184,7 @@ func deliverySchema(dialect string) []string {
 	}
 	queries := []string{
 		instanceOperationSchema,
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS api_handoffs (id %s, owner VARCHAR(191) NOT NULL, revision BIGINT NOT NULL, work_item_id BIGINT NOT NULL, title VARCHAR(240) NOT NULL, updated_at BIGINT NOT NULL, item_count INTEGER NOT NULL, document %s NOT NULL)`, identity, doc),
 		`CREATE TABLE IF NOT EXISTS delivery_publications (id VARCHAR(64) PRIMARY KEY,run_id BIGINT NOT NULL UNIQUE,owner VARCHAR(191) NOT NULL,authority VARCHAR(8) NOT NULL,key_id VARCHAR(191) NOT NULL,environment VARCHAR(64) NOT NULL,digest VARCHAR(80) NOT NULL,expires_at BIGINT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS delivery_script_locks (host VARCHAR(191) PRIMARY KEY, run_id BIGINT NOT NULL, node_id VARCHAR(191) NOT NULL)`,
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS feature_branch_plans (id VARCHAR(64) PRIMARY KEY, document %s NOT NULL, revision BIGINT NOT NULL)`, doc),

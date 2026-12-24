@@ -70,7 +70,7 @@ func TestJointCodeAndNacosPreparationKeepsScopeUntilReady(t *testing.T) {
 }
 
 func TestChangeDeploymentOneConfirmation(t *testing.T) {
-	for _, authority := range []string{"page", "mcp", "drift", "draft", "linked", "direct", "mixed", "mixed_drafts", "conflict", "sql", "ref_retry", "ref_rebase", "build_retry", "prior_deployment", "prior_deployment_mysql"} {
+	for _, authority := range []string{"page", "mcp", "drift", "draft", "linked", "linked_draft", "work_drafts", "direct", "mixed", "mixed_drafts", "conflict", "sql", "ref_retry", "ref_rebase", "build_retry", "prior_deployment", "prior_deployment_mysql"} {
 		t.Run(authority, func(t *testing.T) {
 			var config DatabaseConfig
 			if authority == "prior_deployment_mysql" {
@@ -103,7 +103,7 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 			if e := s.CreateChange(c); e != nil {
 				t.Fatal(e)
 			}
-			if authority == "linked" || authority == "direct" {
+			if authority == "linked" || authority == "linked_draft" || authority == "direct" {
 				w := &WorkItem{Title: "isolated", Kind: "bug", Source: "manual", Owner: "alice"}
 				if e := s.CreateWorkItem(w); e != nil {
 					t.Fatal(e)
@@ -112,7 +112,7 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			if authority != "draft" && authority != "mixed_drafts" {
+			if authority != "draft" && authority != "mixed_drafts" && authority != "linked_draft" && authority != "work_drafts" {
 				if _, e := s.SetChangeReady(c.ID, true); e != nil {
 					t.Fatal(e)
 				}
@@ -156,7 +156,7 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 			r.Header.Set("X-Reviewer-Directory", `["alice"]`)
 			r.Header.Set("X-Work-Loop-Authority", "page")
 			recoversBaseline := authority == "ref_rebase" || authority == "prior_deployment_mysql"
-			if authority == "mcp" || authority == "draft" || authority == "ref_retry" || recoversBaseline {
+			if authority == "mcp" || authority == "draft" || authority == "work_drafts" || authority == "ref_retry" || recoversBaseline {
 				r.Header.Set("X-Work-Loop-Authority", "mcp")
 				r.Header.Set("X-Work-Loop-Key-ID", "fixture")
 			}
@@ -200,7 +200,7 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 				git("-C", work, "push", bare, "HEAD:shared-test")
 				spec.Delivery = &DeliveryRequest{Environment: "test", SourceType: "work_items", WorkItemIDs: []int64{s.GetChange(c.ID).WorkItems[0].ID}, SelectedChangeIDs: []int64{c.ID}, CodeModes: map[string]string{"orders": "direct"}}
 			}
-			multipleApps := authority == "mixed" || authority == "mixed_drafts"
+			multipleApps := authority == "work_drafts" || authority == "mixed" || authority == "mixed_drafts"
 			if multipleApps {
 				sv := *s.GetService("orders")
 				sv.Name = "billing"
@@ -226,6 +226,22 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 				spec.Service = ""
 				spec.ChangeID = 0
 				spec.Delivery = &DeliveryRequest{Environment: "test", SourceType: "changes", SourceChangeIDs: []int64{c.ID, cb.ID}, CodeModes: map[string]string{"orders": "merge", "billing": "direct"}}
+			}
+			if authority == "work_drafts" {
+				workItem := &WorkItem{Title: "联合需求", Kind: "requirement", Owner: "alice"}
+				if err := s.CreateWorkItem(workItem); err != nil {
+					t.Fatal(err)
+				}
+				delivery := spec.Delivery
+				delivery.SourceType = "work_items"
+				delivery.WorkItemIDs = []int64{workItem.ID}
+				delivery.SelectedChangeIDs = delivery.SourceChangeIDs
+				delivery.SourceChangeIDs = nil
+				for _, changeID := range delivery.SelectedChangeIDs {
+					if err := s.SetChangeWorkItems(changeID, delivery.WorkItemIDs); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			previewSpec := spec
 			if authority == "mcp" {
@@ -257,8 +273,12 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 			id := strings.Repeat("c", 32)
 			var task ServiceDeployment
 			submit := map[string]any{"id": id, "spec": grant.Spec, "expected_digest": grant.Digest}
-			if authority == "mixed_drafts" {
-				secondID := spec.Delivery.SourceChangeIDs[1]
+			if authority == "mixed_drafts" || authority == "work_drafts" {
+				ids := spec.Delivery.SourceChangeIDs
+				if authority == "work_drafts" {
+					ids = spec.Delivery.SelectedChangeIDs
+				}
+				secondID := ids[1]
 				if len(grant.Change.ReadyOnConfirm) != 2 || s.GetChange(c.ID).Status != ChangeDraft || s.GetChange(secondID).Status != ChangeDraft || len(s.DeliveryRuns()) != 0 {
 					t.Fatal("联合预览必须保留两条原草稿，且不建单")
 				}

@@ -111,6 +111,17 @@ func TestDeliveryMCPEnvironmentWorkflowAndWorkItemSource(t *testing.T) {
 	s.actions = store
 	tok := workflowToken(t, store)
 	tok.Scopes = append(tok.Scopes, "delivery:write")
+	for _, selected := range [][]any{{94, 95}, {94, 96}} {
+		request := map[string]any{"environment": "test", "source_type": "work_items", "work_item_ids": []any{28}, "source_change_ids": []any{94, 95}, "selected_change_ids": selected}
+		err := s.resolveDeliveryMCPRequest(context.Background(), tok, "preparation", request)
+		if selected[1] == 95 {
+			if err != nil || request["source_change_ids"] != nil || len(request["selected_change_ids"].([]any)) != 2 {
+				t.Fatal(request, err)
+			}
+		} else if err == nil {
+			t.Fatal("不能静默合并不同的来源集合")
+		}
+	}
 	for _, phase := range []string{"preparation", "release"} {
 		args := map[string]any{"phase": phase, "request": map[string]any{"environment": "test", "work_item_ids": []any{24}}}
 		docCall(t, s, tok, "preview_delivery", args)

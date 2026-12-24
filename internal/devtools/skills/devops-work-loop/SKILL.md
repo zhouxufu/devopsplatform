@@ -2,7 +2,7 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.15.0"
+  version: "1.16.0"
 ---
 
 # 需求与 Bug 跟进
@@ -54,7 +54,7 @@ metadata:
 
 有明确增量且工具支持时，按本人原会话 ref 回读 list_development_sessions 和最新修订，直接用 `save_work_loop_changes(work_item_id, content, session)`，当前 digest 加本批 changes，更新带本人原草稿 ID。无差异不重复保存。未指定工作项时按会话保存独立草稿。日常开发不需要 create_change_tracking、report_changes、就绪或创建交付任务。旧版用 `follow_work_item` 找回本人记录后按原任务号和修订保存。已有独立授权沿用原范围，暂停、撤销不绕过。回读 draft_receipt 和清单，结果未知先查原任务。只维护草稿，不代替交付授权。
 
-用户另行要求构建或发布时，单服务可用 `deploy_service(mode=build)` 构建公共分支，单条代码变更用 `mode=change, change_id`。多项或多服务用 `publish_delivery`，传原工作项和选中编号及各应用 `artifact_sources`、`code_modes`。
+用户另行要求构建或发布时，单服务可用 `deploy_service(mode=build)` 构建公共分支，单条代码变更用 `mode=change, change_id`。多项或多服务用 `publish_delivery`，指定各应用 `artifact_sources`、`code_modes`。独立变更传 `source_change_ids`。需求或 Bug 联合发布只用 `source_type=work_items`、`work_item_ids` 和 `selected_change_ids`（本次完整原编号，含本人草稿及已就绪项），不混传 `source_change_ids`，不改走独立变更。本人草稿随整次发布校验就绪，不先调或失败后回退 `mark_work_item_changes_ready`，不要求单独确认就绪。遇到错误按原范围报告具体阻塞，不能把冲突、权限、资源或校验失败解释为需要确认就绪；不得重放已执行 SQL，不擅自启用任务。仅用户单独要求就绪且不发布才用该工具。
 
 用户明确指令将指定范围发布到非受保护开发/测试环境时，Agent 核对预览中的目标、提交/制品、资源写入和顺序与该指令一致，携带 `release_instruction_scope` 作为 `confirm_platform_action.release_instruction` 直接推进。已有明确发布指令即可执行，无须逐阶段再问。仅登记、回写或预览各按自身授权。原任务有回执时沿用原编号；明确重试且返回 `retry_preparation_digest` 时按原任务 `next_action` 恢复只读阶段。对差异只询问变化项和公共条件，保留全批编号；遇到冲突使用代码恢复流程。未知结果先查原回执，生产审批及人工节点交由指定人员。
 

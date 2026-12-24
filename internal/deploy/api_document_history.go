@@ -216,6 +216,7 @@ func (s *Store) recordAPIDocumentContent(sv *Service, snap APIDocumentSnapshot, 
 func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(http.ResponseWriter, any), fail func(http.ResponseWriter, int, any), actor func(*http.Request) string, service func(http.ResponseWriter, *http.Request) *Service, admin func(http.ResponseWriter, *http.Request) bool) {
 	registerDocumentReportingRoutes(mux, st, wj, fail, service, admin)
 	registerDocumentSearchRoute(mux, st, wj, fail)
+	registerAPIHandoffs(mux, st)
 	registerDocumentReportRoutes(mux, st, wj, fail)
 	registerDocumentOperationHistory(mux, st, wj, fail)
 	registerDocumentEditingRoutes(mux, st, wj, fail, actor, service, admin)

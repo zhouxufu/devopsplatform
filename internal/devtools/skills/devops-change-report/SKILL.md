@@ -2,7 +2,7 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.16.0"
+  version: "2.17.0"
 ---
 
 # 研发变更登记
@@ -157,7 +157,7 @@ metadata:
 
 先核对原发布任务或原发布单诊断。若 `get_service_deployment` 或 `get_release_diagnostics` 返回 `recovery`，引用可见的后续成功单和制品，不重放已覆盖的目标，不手动忽略旧异常。恢复只针对对应的变更、环境和目标；不等于其他应用、SQL 或配置成功。新内容按实际差异处理。
 
-用户在当前对话明确要求「把这两项发布到开发环境」且能确定是哪两项时，这句话就是本次发布授权。联合发布把所有原编号传给 `publish_delivery.request.source_change_ids`；单服务单条代码用 `deploy_service(mode=change, change_id)`。可就绪的本人草稿随发布校验。Agent 自行比对原指令与预览中的应用、环境、提交或制品、资源写入和先后条件。全部匹配就把 `release_instruction_scope` 作为 `confirm_platform_action.release_instruction`，连同原确认 ID 提交并跟踪回执，无须再问一句「确认发布吗」。用户只同意登记或上报文档时，授权到该操作为止。业务条件如「A 成功后再发 B」须凭 A 的成功回执推进 B。
+用户在当前对话明确要求「把这两项发布到开发环境」且能确定是哪两项时，这句话就是本次发布授权。需求或 Bug 联合发布只用 `source_type=work_items`、`work_item_ids` 和 `selected_change_ids`（本次完整原编号，含本人草稿及已就绪项），不混传 `source_change_ids`，不改走独立变更。本人草稿随整次发布校验就绪，不先调或失败后回退 `mark_work_item_changes_ready`，不要求单独确认就绪。遇到错误按原范围报告具体阻塞，不能把冲突、权限、资源或校验失败解释为需要确认就绪；不得重放已执行 SQL，不擅自启用任务。仅用户单独要求就绪且不发布才用该工具。独立变更联合发布把所有原编号传给 `publish_delivery.request.source_change_ids`；单服务单条代码用 `deploy_service(mode=change, change_id)`。可就绪的本人草稿随发布校验。Agent 自行比对原指令与预览中的应用、环境、提交或制品、资源写入和先后条件。全部匹配就把 `release_instruction_scope` 作为 `confirm_platform_action.release_instruction`，连同原确认 ID 提交并跟踪回执，无须再问一句「确认发布吗」。用户只同意登记或上报文档时，授权到该操作为止。业务条件如「A 成功后再发 B」须凭 A 的成功回执推进 B。
 
 用户明确要求重试，先用 `get_platform_action`、`get_service_deployment` 找原操作和任务。原任务返回 `retry_preparation_digest` 时，核对原任务、修订及用户要重试的范围，直接执行其 `next_action`，从原准备单恢复只读分支预览。超时或结果未知时只查回执。发布预览返回 `revalidate_on_confirm` 时，未提交的原编号会在确认时自动重新预检。原发布指令仍有效且内容一致，直接沿用原编号，不因时间流逝再次询问。差异预览沿用返回的新编号，已同意同一差异时不再询问。旧版预览过期且确认从未提交时重新预览，比对之前冻结的提交、制品与摘要。出现实质变化时只询问差异及受影响的公共条件；批准后沿原完整批次继续。生产、受保护环境、他人审批和人工验收沿用指定人员的流程。
 

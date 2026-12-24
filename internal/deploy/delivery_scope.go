@@ -91,6 +91,25 @@ func (s *Store) selectDeliveryScope(req DeliveryRequest, tpl *DeliveryTemplate) 
 		if err != nil {
 			return nil, nil, err
 		}
+		if len(req.readyDrafts) > 0 {
+			matched := 0
+			for index := range p.Changes {
+				change := &p.Changes[index]
+				if _, pending := req.readyDrafts[change.ID]; !pending {
+					continue
+				}
+				if !req.readyDrafts.matches(change) {
+					return nil, nil, fmt.Errorf("草稿 #%d 已变化，请重新预览", change.ID)
+				}
+				change.Status = ChangeReady
+				matched++
+			}
+			if matched != len(req.readyDrafts) {
+				return nil, nil, fmt.Errorf("发布草稿归属已变化，请重新预览")
+			}
+			p.Digest = ""
+			p.Digest = digestJSON(p)
+		}
 		p, err = selectDeliveryChanges(p, req.SelectedChangeIDs)
 		return p, nil, err
 	case "version":

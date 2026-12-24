@@ -3,7 +3,6 @@ package deploy
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"logplatform/pkg/personnames"
 	"net/http"
 	"sort"
@@ -11,8 +10,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"logplatform/pkg/apidoc"
 )
 
 type documentSearchItem struct {
@@ -144,10 +141,8 @@ func (st *Store) documentWorkItemOperations(ctx context.Context, workID int64, p
 	return matches, reports.Err()
 }
 
-// Search only the latest immutable snapshot in each existing application and
-// environment. Stream documents one at a time; retain just the requested page,
-// not the schemas or request examples of every application in the response.
 func registerDocumentSearchRoute(mux *http.ServeMux, st *Store, wj func(http.ResponseWriter, any), fail func(http.ResponseWriter, int, any)) {
+	indexes := &documentIndexCache{}
 	mux.HandleFunc("GET /api/api-documents/search", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		protocol := q.Get("protocol")
@@ -186,12 +181,8 @@ func registerDocumentSearchRoute(mux *http.ServeMux, st *Store, wj func(http.Res
 				*target = v
 			}
 		}
-		query := `SELECT v.id,v.application_id,v.service,COALESCE(NULLIF(s.display_name,''),s.name),v.environment,v.created_at,v.document,COALESCE(m.maintainer,''),COALESCE(om.document,''),COALESCE(lineage.document,'{}'),COALESCE(updates.document,'')
+		query := `SELECT v.id,v.application_id,v.service,COALESCE(NULLIF(s.display_name,''),s.name),v.environment,v.created_at,COALESCE(v.digest,''),LENGTH(v.document)
  FROM api_document_versions v JOIN services s ON s.application_id=v.application_id AND s.name=v.service
- LEFT JOIN api_document_maintainers m ON m.snapshot_id=v.id
- LEFT JOIN api_document_maintainer_maps om ON om.snapshot_id=v.id
- LEFT JOIN api_document_lineage lineage ON lineage.snapshot_id=v.id
- LEFT JOIN api_document_operation_updates updates ON updates.snapshot_id=v.id
  WHERE v.id IN (SELECT MAX(api_document_versions.id) FROM api_document_versions LEFT JOIN api_document_protocols dp ON dp.snapshot_id=api_document_versions.id WHERE COALESCE(dp.protocol,'http')=? GROUP BY application_id,environment)`
 		args := []any{protocol}
 		if name := q.Get("service"); name != "" {
@@ -236,44 +227,40 @@ func registerDocumentSearchRoute(mux *http.ServeMux, st *Store, wj func(http.Res
 			fail(w, 400, "最近变更排序最多浏览一万项，请缩小应用或环境范围")
 			return
 		}
+		var snapshots []searchSnapshot
 		for rows.Next() {
-			var base documentSearchItem
-			var raw, fallback, ownerRaw, lineageRaw, updateRaw string
-			if e = rows.Scan(&base.SnapshotID, &base.ApplicationID, &base.Service, &base.DisplayName, &base.Environment, &base.CreatedAt, &raw, &fallback, &ownerRaw, &lineageRaw, &updateRaw); e != nil {
+			var snapshot searchSnapshot
+			base := &snapshot.base
+			if rows.Scan(&base.SnapshotID, &base.ApplicationID, &base.Service, &base.DisplayName, &base.Environment, &base.CreatedAt, &snapshot.digest, &snapshot.bytes) != nil {
 				fail(w, 500, "文档检索失败，请重试")
 				return
 			}
-			_, ops, _, err := apidoc.Parse([]byte(raw))
+			snapshots = append(snapshots, snapshot)
+		}
+		rows.Close()
+		if rows.Err() != nil {
+			fail(w, 500, "文档检索失败，请重试")
+			return
+		}
+		for _, snapshot := range snapshots {
+			base := snapshot.base
+			index, err := indexes.load(ctx, st, snapshot)
 			if err != nil {
-				fail(w, 500, fmt.Sprintf("文档快照 #%d 无法读取，请核对文档后重试", base.SnapshotID))
+				fail(w, 500, err.Error())
 				return
-			}
-			owners, err := decodeDocumentMaintainers(ownerRaw)
-			if err != nil {
-				fail(w, 500, err)
-				return
-			}
-			if err = applyFrozenDocumentMaintainers(ops, owners, fallback); err != nil {
-				fail(w, 500, err)
-				return
-			}
-			updates := decodeOperationUpdates(lineageRaw, base.SnapshotID)
-			if updateRaw != "" {
-				if e = json.Unmarshal([]byte(updateRaw), &updates); e != nil {
-					fail(w, 500, "接口更新记录无法读取")
-					return
-				}
 			}
 			result.Snapshots++
-			sort.Slice(ops, func(i, j int) bool { return ops[i].ID < ops[j].ID })
-			for _, op := range ops {
+			for _, tag := range index.groups {
+				tags[tag] = true
+			}
+			for _, entry := range index.operations {
 				if ctx.Err() != nil {
-					fail(w, 500, "文档检索超时，请缩小范围后重试")
+					if ctx.Err() == context.DeadlineExceeded {
+						fail(w, 504, "文档检索超时，请缩小检索范围")
+					}
 					return
 				}
-				for _, tag := range op.Tags {
-					tags[tag] = true
-				}
+				op := entry.item
 				if workID > 0 {
 					first := workOperations[documentSearchOperation{base.ApplicationID, base.Environment, op.ID}]
 					if first == 0 || first > base.SnapshotID {
@@ -284,10 +271,13 @@ func registerDocumentSearchRoute(mux *http.ServeMux, st *Store, wj func(http.Res
 				if maintainer != "" && !strings.Contains(strings.ToLower(op.Maintainer+" "+maintainerName), maintainer) {
 					continue
 				}
-				haystack := strings.ToLower(strings.Join([]string{op.Summary, op.Description, op.Path, op.Method, op.Maintainer, maintainerName, strings.Join(op.Tags, " ")}, " "))
+				var displayTerm string
+				if len(terms) > 0 && maintainerName != "" {
+					displayTerm = strings.ToLower(maintainerName)
+				}
 				matches := true
 				for _, term := range terms {
-					if !strings.Contains(haystack, term) {
+					if !strings.Contains(entry.terms, term) && !strings.Contains(displayTerm, term) {
 						matches = false
 						break
 					}
@@ -310,7 +300,7 @@ func registerDocumentSearchRoute(mux *http.ServeMux, st *Store, wj func(http.Res
 				if q.Get("sort") == "updated" || result.Total >= offset && len(result.Items) < result.PageSize {
 					item := base
 					item.Protocol = protocol
-					item.Update = updates[op.ID]
+					item.Update = op.Update
 					item.ID = op.ID
 					item.Method = op.Method
 					item.Path = op.Path
@@ -328,11 +318,6 @@ func registerDocumentSearchRoute(mux *http.ServeMux, st *Store, wj func(http.Res
 				result.Total++
 			}
 		}
-		if rows.Err() != nil {
-			fail(w, 500, "文档检索失败，请重试")
-			return
-		}
-		rows.Close()
 		if q.Get("sort") == "updated" {
 			sort.SliceStable(result.Items, func(i, j int) bool { return result.Items[i].Update.SnapshotID > result.Items[j].Update.SnapshotID })
 			end := offset + result.PageSize

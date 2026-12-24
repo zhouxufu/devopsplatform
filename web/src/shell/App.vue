@@ -11,6 +11,7 @@ import {platformPage,platformWorkspacePlugin} from './platformPages.js'
 import {workspaceCloseTargets,nextWorkspaceAfterClose} from './workspaceActions.js'
 import {chooseWorkspace} from './workspaceTarget.js'
 import {createWorkspaceHistory} from './workspaceHistory.js'
+import {handoffEntry} from '../shared/handoffEntry.js'
 import {designEntry} from '../shared/designEntry.js'
 
 
@@ -216,8 +217,9 @@ function openDefault() { openHome() }
 
 function openDesignEntry(){
   if(!windowsReady.value || st.showLogin)return
-  const hash=designEntry(location.hash)
-  const plugin=st.plugins.find(item=>item.name==='research')
+  const handoff=handoffEntry(location.hash)
+  const hash=handoff||designEntry(location.hash)
+  const plugin=st.plugins.find(item=>item.name===(handoff?'api-center':'research'))
   if(!hash || !plugin)return
   history.replaceState(history.state,'',location.pathname+location.search)
   openTarget(plugin,hash)
