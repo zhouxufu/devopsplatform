@@ -36,6 +36,15 @@ func TestDesignMCPRealRoutes(t *testing.T) {
 	}
 	const get = "get_work_design"
 	const save = "save_work_design"
+	if call(get, map[string]any{"links": true}, "")["links"] != nil {
+		t.Fatal("unscoped evidence")
+	}
+	tok.Scopes = append(tok.Scopes, "changes:read")
+	links := mapValue(call(get, map[string]any{"links": true}, "")["links"])
+	if links["changes"] == nil || links["operations"] != nil {
+		t.Fatal(links)
+	}
+	tok.Scopes = tok.Scopes[:2]
 	read := func() map[string]any { return call(get, map[string]any{}, "") }
 	if intArg(read(), "revision", -1) != 0 {
 		t.Fatal("initial revision")

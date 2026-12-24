@@ -38,7 +38,7 @@ func platformTools() []Tool {
 			"client_tools":     map[string]any{"type": "array", "maxItems": 512, "items": str("不含连接器前缀的平台工具名"), "description": "客户端本次发现的完整平台工具列表；只知道部分时省略"},
 			"installed_skills": map[string]any{"type": "object", "maxProperties": 64, "additionalProperties": str("本机实际读取的版本"), "description": "本机已核对的 Skill ID 到版本映射，未核对时省略"},
 		}),
-		makeTool("get_task_context", "开发和交接优先读取工作项、本人跟进及变更摘要。compact=true 仅返回登记索引，按需再取详情", "workitems:read", map[string]any{"work_item_id": id, "compact": map[string]any{"type": "boolean"}}, "work_item_id"),
+		makeTool("get_task_context", "开发和交接优先读取工作项、本人跟进及变更摘要。compact=true 仅返回登记索引，design=true 含设计版本和关联依据", "workitems:read", map[string]any{"design": map[string]any{"type": "boolean"}, "work_item_id": id, "compact": map[string]any{"type": "boolean"}}, "work_item_id"),
 		makeTool("get_research_overview", "查询本人来源账号和研发身份", "workitems:read", map[string]any{}),
 		makeTool("list_work_item_sources", "查询可用需求来源和授权产品范围", "workitems:read", map[string]any{}),
 		makeTool("list_work_items", "实时查询需求与 Bug（跨应用，需全部应用授权）。仅读取不建单。明确开发时按来源、类型和 external_id 精确匹配，id>0 直接复用，尚未关联用 attach_source_work_item(purpose=development)", "workitems:read", map[string]any{"connection": str("来源连接名；先查询研发身份；manual 为自定义工作项"), "product": str("产品 ID；留空查全部授权产品"), "kind": map[string]any{"type": "string", "enum": []string{"bug", "requirement"}, "description": "指定来源时默认 Bug；需求传 requirement"}, "cursor": str("上一页返回的 next_cursor；翻页原样传回"), "q": str("标题或工作项编号"), "status": str("来源状态"), "relation": str("participating、following 或 related"), "person_role": str("人员字段：assigned_to、resolved_by、opened_by、closed_by；related/owner 仅支持 manual。与本人参与或关注相关请使用 relation，而非 person_role"), "person": str("来源账号"), "page": id}, "connection"),

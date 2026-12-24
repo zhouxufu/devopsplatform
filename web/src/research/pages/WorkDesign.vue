@@ -23,6 +23,7 @@ function goBack(){
 }
 const id=computed(()=>route.params.id),path=computed(()=>'research/work-items/'+id.value+'/design')
 const work=ref(null),latest=ref(null),history=ref(null),compare=ref(false),view=ref('doc'),selected=ref(''),search=ref(''),busy=ref(false),error=ref(''),info=ref(''),draft=ref(null),note=ref(''),stale=ref(false),conflict=ref(null)
+import { evidenceLabel } from '../designEvidence.js'
 const doc=computed(()=>history.value||latest.value)
 const items=computed(()=>sorted(doc.value?.items||[]))
 const current=computed(()=>items.value.find(x=>x.id===selected.value))
@@ -155,7 +156,7 @@ async function load(preserve=false){
  const ticket=++seq,prev=selected.value
  busy.value=true;error.value='';history.value=null;compare.value=false
  try{
- const [item,data]=await Promise.all([api('work-items/'+id.value),api(path.value+'?history=true')])
+ const [item,data]=await Promise.all([api('work-items/'+id.value),api(path.value+'?history=true&links=true')])
  if(ticket!==seq)return
  work.value=item;latest.value=data;reset()
  if(preserve)pick(items.value.find(x=>x.id===prev))
@@ -190,7 +191,7 @@ async function save(){
  if(!e.status||e.status===409||e.status>=500){
  stale.value=true
  try{
- const data=await api(path.value+'?history=true')
+ const data=await api(path.value+'?history=true&links=true')
  conflict.value=data
  error.value+='。请核对服务器版本和当前草稿，未自动重新提交。'
  }catch{error.value+='。未能读取当前版本，请保留草稿。'}
@@ -200,7 +201,7 @@ async function save(){
 const remoteItem=computed(()=>conflict.value?.items?.find(x=>x.id===draft.value?.id))
 async function readConflict(){
  busy.value=true
- try{conflict.value=await api(path.value+'?history=true')}catch(e){error.value=e.message}finally{busy.value=false}
+ try{conflict.value=await api(path.value+'?history=true&links=true')}catch(e){error.value=e.message}finally{busy.value=false}
 }
 function rebase(){
  if(!conflict.value)return
@@ -300,6 +301,7 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 <DesignTableDetails v-if="selectedTable" :key="selectedTable.id" :table="selectedTable" :items="items"
  :selected="selected" @locate="inspectReference"/>
 <aside v-else-if="reading" class="inspector">
+ <p v-if="doc.links?.changes" class="text-sm text-muted-foreground">本需求已登记 {{Object.keys(doc.links.changes).length}} 项变更<span v-if="doc.links.operations"> · {{Object.keys(doc.links.operations).length}} 条接口修订</span></p>
 <nav aria-label="章节导航">
  <h3>本篇设计</h3>
  <button v-for="chapter in chapters" :key="chapter.id" class="row" :aria-current="chapter.id===selected?'location':null" @click="pick(chapter)">{{chapter.title}}</button>
@@ -314,6 +316,7 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 </template>
 </aside>
 <aside v-else-if="current" :key="current.id" class="inspector">
+ <p v-if="evidenceLabel(current,doc.links)" class="text-sm font-medium">{{evidenceLabel(current,doc.links)}}</p>
 <template v-if="view!=='doc'">
  <button v-if="currentStep && currentStep.title!==current.title" class="step-link" @click="jump(currentStep)">{{currentStep.title}}<ChevronRight :size="14"/></button>
  <h2>{{current.title}}</h2>

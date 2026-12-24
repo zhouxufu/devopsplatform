@@ -2,10 +2,12 @@
 name: devops-api-testing
 description: 通过研发效能平台 MCP 创建或修改接口测试用例、测试集与画布，编排条件、并行与汇合，执行回归、检索报告和停止指定运行。适用于平台接口测试与回归任务；普通编码或文档维护不自动创建或执行测试。
 metadata:
-  version: "1.6.0"
+  version: "1.7.0"
 ---
 
 # 接口测试与画布
+
+设计场景与可执行用例分开。按工作项和 get_work_design(links=true) 的实际接口操作核对覆盖，不用设计说明代替测试回执。
 
 优先直接调用已列出的工具。精简模式下，未列出的工具先用 `find_platform_tools(name=原工具名)` 获取参数定义。按返回的 `via` 使用 `query_platform_tool` 或 `run_platform_tool`，传 `name` 和原参数对象 `arguments`。沿用原权限、确认和回执，结果不明不换入口重试。只有按需查找后仍不可用或老版本确实缺失，才报告缺项。
 

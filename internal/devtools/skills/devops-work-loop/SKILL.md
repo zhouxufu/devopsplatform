@@ -2,10 +2,12 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.10.0"
+  version: "1.11.0"
 ---
 
 # 需求与 Bug 跟进
+
+接续时 get_task_context(compact=true,design=true) 查看 change_registration.design。用 get_work_design(links=true) 按条目 ref 核对当前关联，缺权限或旧修订不推断。无需设计也可开发。
 
 优先直接调用已列出的工具。精简模式下，未列出的工具先用 `find_platform_tools(name=原工具名)` 获取参数定义。按返回的 `via` 使用 `query_platform_tool` 或 `run_platform_tool`，传 `name` 和原参数对象 `arguments`。沿用原权限、确认和回执，结果不明不换入口重试。只有按需查找后仍不可用或老版本确实缺失，才报告缺项。
 

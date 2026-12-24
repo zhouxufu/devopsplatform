@@ -44,6 +44,7 @@ type designMeta struct {
 	Note     string `json:"note,omitempty"`
 }
 type workDesign struct {
+	Links *designEvidence `json:"links,omitempty"`
 	designMeta
 	Work     int64        `json:"work_item_id"`
 	Items    []designItem `json:"items,omitempty"`
@@ -243,6 +244,13 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 				return
 			}
 			if !write {
+				query := r.URL.Query()
+				if specific == "" && (query.Get("links") == "true" || query.Get("changes") == "true" || len(query["api_env"]) > 0) {
+					doc.Links, err = designLinks(tx, id, query)
+					if err != nil {
+						doc.Warnings = append(doc.Warnings, "当前关联暂不可核对，请稍后刷新")
+					}
+				}
 				if r.URL.Query().Get("compact") == "true" {
 					for i := range doc.Items {
 						doc.Items[i].Text = ""

@@ -2,10 +2,12 @@
 name: devops-api-docs
 description: 通过研发效能平台 MCP 按应用和环境查询、整理、比较或上报 OpenAPI 接口文档，检查业务分组与接口标题，处理重复快照及确认回执。适用于接口文档同步、版本差异和文档上报请求；普通接口编码或接口测试不自动上传。
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 
 # 接口文档维护
+
+已明确需求时上报携带实际工作项归属。用 get_work_design(links=true) 的 operations 核对应用、环境、快照和方法路径；引用不等于本次修改，不补写历史归属。
 
 优先直接调用已列出的工具。精简模式下，未列出的工具先用 `find_platform_tools(name=原工具名)` 获取参数定义。按返回的 `via` 使用 `query_platform_tool` 或 `run_platform_tool`，传 `name` 和原参数对象 `arguments`。沿用原权限、确认和回执，结果不明不换入口重试。只有按需查找后仍不可用或老版本确实缺失，才报告缺项。
 

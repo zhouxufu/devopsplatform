@@ -148,6 +148,15 @@ func (s *ToolService) taskContext(ctx context.Context, t *AccessToken, args map[
 	} else {
 		missing = append(missing, "令牌未授权 changes:read，未包含交付变更")
 	}
+	if args["design"] == true {
+		result, readErr := s.callDesign(ctx, t, "get_work_design", map[string]any{"work_item_id": args["work_item_id"], "links": true})
+		if readErr != nil {
+			missing = append(missing, "设计暂不可读取")
+		} else {
+			design := mapValue(result)
+			registration["design"] = map[string]any{"revision": design["revision"], "link": design["link"], "links": design["links"], "warnings": design["warnings"]}
+		}
+	}
 	if draftTrackingAccess(t, false) == nil {
 		loops, e := s.callWorkLoop(ctx, t, "list_work_loops", map[string]any{"work_item_id": args["work_item_id"]})
 		if e != nil {
