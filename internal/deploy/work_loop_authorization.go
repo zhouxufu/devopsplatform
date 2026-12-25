@@ -149,7 +149,7 @@ func registerWorkLoopAuthorizationRoutes(mux *http.ServeMux, s *Store) {
 				return
 			}
 			s.Audit(t.Owner, "reauthorize-work-loop", "work-loop", t.ID, p)
-			deliveryJSON(w, t)
+			deliveryJSON(w, workLoopReceipt(t))
 		})
 	}
 }
@@ -177,7 +177,7 @@ func registerWorkLoopBackgroundStatus(mux *http.ServeMux, s *Store) {
 				return
 			}
 		}
-		deliveryJSON(w, t)
+		deliveryJSON(w, workLoopReceipt(t))
 	})
 }
 

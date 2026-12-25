@@ -658,7 +658,7 @@ func applySQLSchema(c sqlCatalog, op *SQLStatement) error {
 				expected.Columns[name] = defaultColumnCollation(col, expected.Collation)
 			}
 			if !strings.HasPrefix(t.Collation, "utf8mb4_") || digestJSON(t) != digestJSON(&expected) {
-				return fmt.Errorf("表 %s 已存在但结构不一致，禁止跳过或覆盖", op.Table)
+				return fmt.Errorf("表 %s 已存在但结构不一致，禁止跳过或覆盖（%s）", op.Table, schemaDelta(&expected, t))
 			}
 			op.Skip, op.Reason = true, "表已存在且字段、索引、引擎一致"
 			return nil
@@ -914,6 +914,9 @@ func (s *Store) prepareSQLStageChanges(ctx context.Context, nodeID string, ids [
 		if !unique {
 			return nil, fmt.Errorf("同步匹配键不再对应目标唯一索引，请重新对比")
 		}
+	}
+	if checks := independentCreateChecks(catalog, p.Statements); len(checks) > 0 {
+		return nil, checks
 	}
 	dmlTables := map[string]int64{}
 	syncScopes := map[string]bool{}

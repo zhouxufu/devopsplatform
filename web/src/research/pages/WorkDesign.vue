@@ -23,6 +23,7 @@ function goBack(){
 }
 const id=computed(()=>route.params.id),path=computed(()=>'research/work-items/'+id.value+'/design')
 const work=ref(null),latest=ref(null),history=ref(null),compare=ref(false),view=ref('doc'),selected=ref(''),search=ref(''),busy=ref(false),error=ref(''),info=ref(''),draft=ref(null),note=ref(''),stale=ref(false),conflict=ref(null)
+import DesignProgress from '../components/DesignProgress.vue'
 import DesignGaps from '../components/DesignGaps.vue'
 import { evidenceLabel } from '../designEvidence.js'
 const doc=computed(()=>history.value||latest.value)
@@ -258,6 +259,7 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 <div v-else-if="doc&&!items.length" class="empty"><BookOpen/><h2>此工作项还没有设计文档</h2><p>让 Agent 为工作项 #{{id}} 生成技术设计，或从一段说明开始。</p><Button v-if="doc.can_edit" :disabled="busy" @click="edit()">新建设计文档</Button></div>
 <template v-else-if="items.length">
 <div class="design-nav">
+<DesignProgress v-if="!history && doc.delivery_context?.design" :key="doc.work_item_id" :progress="doc.delivery_context.design" :items="items" @locate="inspectReference"/>
 <Popover v-model:open="outlineOpen">
 <PopoverTrigger as-child><Button variant="ghost" size="sm" class="shrink-0" title="搜索目录和流程步骤"><ListTree/>目录</Button></PopoverTrigger>
 <PopoverContent align="start" :side-offset="8" :collision-padding="12" aria-label="设计目录" class="w-80 max-h-[min(65dvh,var(--reka-popover-content-available-height))] p-3">

@@ -265,6 +265,10 @@ func TestRoutineDocumentMCP(t *testing.T) {
 		return mapValue(docCall(t, s, k, "report_api_document", reportArgs(reportDocument)))
 	}
 	old := preview()
+	again := preview()
+	if again["confirmation_id"] != old["confirmation_id"] || again["operation_instruction_scope"] != old["operation_instruction_scope"] {
+		t.Fatal("identical document preview not reused")
+	}
 	if old["operation_instruction_scope"] == nil {
 		t.Fatal("missing instruction", old["warning"])
 	}

@@ -78,6 +78,11 @@ func (s *Store) advanceWorkLoop(mux *http.ServeMux, r *http.Request, t *WorkLoop
 		if e := s.workLoopEvidence(t); e != nil {
 			return e
 		}
+		if t.Grant.Spec.CompleteScope && it.SourceOperation == "" {
+			if err := s.checkLoopDesign(t); err != nil {
+				return err
+			}
+		}
 		if e := s.writeWorkLoopSource(r.Context(), t); e != nil {
 			return e
 		}

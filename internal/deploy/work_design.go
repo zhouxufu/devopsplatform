@@ -310,6 +310,7 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 					snapshot := doc
 					snapshot.Items = originalItems
 					s.checkDesign(&snapshot, actor, r.Header.Get("X-Role") == "admin", query)
+					s.loadDesignBaselines(&snapshot)
 					doc.Context = designContext(&snapshot)
 					if r.Header.Get("X-Role") == "admin" && (query.Get("links") == "true" || query.Get("schema_env") != "") {
 						if err := s.liveDesign(r, &snapshot, query, actor); err != nil {

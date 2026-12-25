@@ -66,6 +66,8 @@ type researchSourceConflict struct{ message string }
 
 func (e *researchSourceConflict) Error() string { return e.message }
 
+var errResearchCloseAtSource = errors.New("请由测试人员在禅道验收通过后关闭 Bug，DevOps 会读取来源状态")
+
 func (s *Store) researchConnection(w *WorkItem) (*ResourceConnection, error) {
 	if w == nil || !strings.HasPrefix(w.Source, "zentao:") || (w.Kind != "bug" && w.Kind != "requirement") {
 		return nil, fmt.Errorf("仅已关联的外部需求或 Bug 支持禅道操作")
@@ -513,6 +515,9 @@ func (s *Store) ApplyResearchAction(ctx context.Context, id int64, actor string,
 		}
 		return s.ResearchOperation(v.OperationID, actor)
 	}
+	if v.Action == "close" {
+		return nil, errResearchCloseAtSource
+	}
 	z, account, err := s.researchClient(ctx, w, actor)
 	if err != nil {
 		return nil, err
@@ -526,9 +531,6 @@ func (s *Store) ApplyResearchAction(ctx context.Context, id int64, actor string,
 	}
 	if v.Action == "resolve" && before.Bug["status"] != "active" {
 		return nil, fmt.Errorf("仅激活状态的 Bug 可以解决")
-	}
-	if v.Action == "close" && before.Bug["status"] != "resolved" {
-		return nil, fmt.Errorf("仅已解决 Bug 可以关闭")
 	}
 	if v.Action == "resolve" && w.MetadataRevision != v.Metadata.Revision {
 		return nil, &researchSourceConflict{"上线意图已变化，请重新读取"}

@@ -43,6 +43,7 @@ type WorkLoopEvent struct {
 	Message string `json:"message"`
 }
 type WorkLoopIteration struct {
+	DesignRevision  int64               `json:"design_revision,omitempty"`
 	GrantDigest     string              `json:"grant_digest"`
 	Number          int                 `json:"number"`
 	ChangeIDs       []int64             `json:"change_ids"`
@@ -423,10 +424,9 @@ func (s *Store) workLoopCompleteScope(t *WorkLoop, ids []int64) error {
 			if r == nil || r.Status != "success" || r.Plan.Environment.Name != t.Grant.Spec.Environment || r.Plan.Scope == nil {
 				continue
 			}
-			for _, past := range r.Plan.Scope.Changes {
-				if past.ID == c.ID && deliveryWorkProof(past) == deliveryWorkProof(c) {
-					proven = true
-				}
+			if r.Owner == t.Owner && workChangeSnapshotStatus(r, c, deliveryWorkProof(c)) == "covered" {
+				proven = true
+				break
 			}
 		}
 		if !proven {

@@ -73,6 +73,13 @@ func TestDesignMCPRealRoutes(t *testing.T) {
 	if mapValue(original["items"].([]any)[0])["text"] != a["text"] {
 		t.Fatal(original)
 	}
+	tok.Scopes = append(tok.Scopes, "changes:read")
+	direct := call(get, map[string]any{"links": true}, "")["delivery_context"]
+	task := call("get_task_context", map[string]any{"design": true, "compact": true}, "")
+	nested := mapValue(mapValue(task["change_registration"])["design"])["delivery_context"]
+	if direct == nil || mapValue(direct)["design"] == nil || !reflect.DeepEqual(direct, nested) {
+		t.Fatal(direct, nested)
+	}
 	tok.Owner = "mallory"
 	call(save, patch, "403")
 	tok.Owner = "bob"

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -270,6 +271,57 @@ func TestResearchConflictResponseIsMachineReadable(t *testing.T) {
 	defer mu.Unlock()
 	if *writes != 0 {
 		t.Fatal("API conflict wrote source")
+	}
+}
+
+func TestZentaoBugClosureRequiresSourceAcceptance(t *testing.T) {
+	var sourceClosed atomic.Bool
+	store, item, writes, mutex := researchFixture(t, func(_ string, bug map[string]any) {
+		bug["status"] = "resolved"
+		if sourceClosed.Load() {
+			bug["status"], bug["closedBy"] = "closed", "qa"
+		}
+	})
+	mux := http.NewServeMux()
+	registerResearchRoutes(mux, store, nil, nil)
+	path := fmt.Sprintf("/api/research/work-items/%d", item.ID)
+	readItem := func() (WorkItem, ResearchRemote) {
+		t.Helper()
+		response := collaborationRequest(mux, http.MethodGet, path, "platform-alice", "")
+		var body struct {
+			Item   WorkItem
+			Remote ResearchRemote
+		}
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil || body.Remote.Digest == "" {
+			t.Fatal(response.Code, response.Body.String())
+		}
+		return body.Item, body.Remote
+	}
+	before, remote := readItem()
+	if before.ExternalStatus != "resolved" {
+		t.Fatal(before.ExternalStatus)
+	}
+	options := collaborationRequest(mux, http.MethodGet, path+"/action-options?action=close", "platform-alice", "")
+	body := fmt.Sprintf(`{"operation_id":"%s","action":"close","expected_digest":"%s","comment":"测试通过"}`, strings.Repeat("a", 32), remote.Digest)
+	closeRequest := collaborationRequest(mux, http.MethodPost, path+"/actions", "platform-alice", body)
+	for _, response := range []*httptest.ResponseRecorder{options, closeRequest} {
+		if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "在禅道验收通过后关闭") {
+			t.Fatal(response.Code, response.Body.String())
+		}
+	}
+	stillResolved, _ := readItem()
+	if stillResolved.ExternalStatus != "resolved" || stillResolved.ClosedBy != "" {
+		t.Fatal("the platform changed the source state", stillResolved)
+	}
+	sourceClosed.Store(true)
+	closed, _ := readItem()
+	if closed.ExternalStatus != "closed" || closed.Status != WorkItemClosed || closed.ClosedBy != "qa" {
+		t.Fatal("the platform did not reflect the source closure", closed)
+	}
+	mutex.Lock()
+	defer mutex.Unlock()
+	if *writes != 0 {
+		t.Fatal("the platform sent a write to the source", *writes)
 	}
 }
 

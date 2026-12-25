@@ -399,7 +399,11 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 	if planErr != nil {
 		issues.add("preview", "RESOLUTION_FAILED", 0, planErr.Error())
 	} else {
+		issues = append(issues, plan.Checks...)
 		for _, message := range plan.Blockers {
+			if slices.ContainsFunc(plan.Checks, func(check planIssue) bool { return check.State == "blocked" && check.Message == message }) {
+				continue
+			}
 			issues.add("preview", "PREFLIGHT_BLOCKED", 0, message)
 		}
 	}

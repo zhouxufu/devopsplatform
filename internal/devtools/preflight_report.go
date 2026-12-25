@@ -17,7 +17,12 @@ type previewProblems []previewProblem
 func (items previewProblems) Error() string {
 	messages := []string{}
 	for _, item := range items {
-		messages = append(messages, item.Message)
+		if item.State != "passed" && strings.TrimSpace(item.Message) != "" {
+			messages = append(messages, item.Message)
+		}
+	}
+	if len(messages) == 0 {
+		return "预检阻塞"
 	}
 	return strings.Join(messages, "；")
 }

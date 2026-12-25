@@ -124,6 +124,44 @@ func attachPreviewContext(a PlatformAction, out map[string]any) {
 	out["delivery_context"] = c
 }
 
+// Writes without a preview have no confirmation ID. Preserve their original
+// result shape and never infer deployment success from an HTTP response.
+func attachWriteReceipt(tool string, out map[string]any) {
+	if out == nil || out["delivery_context"] != nil || out["confirmation_id"] != nil || out["isError"] == true || out["error"] != nil {
+		return
+	}
+	state := stringArg(out, "state")
+	if state == "" {
+		state = stringArg(out, "status")
+	}
+	if state == "preview" {
+		return
+	}
+	d := deliverycontext.DecisionForRunState("uncertain")
+	switch state {
+	case "", "success", "saved", "accepted", "completed":
+		if out["ok"] != false && out["success"] != false && out["outcome_unknown"] != true && out["receipt_unknown"] != true {
+			d = deliverycontext.Decision{Decision: "accepted", NextAction: "inspect_original_receipt"}
+			state = "accepted"
+		}
+	case "failed", "blocked", "rejected", "stale":
+		d = deliverycontext.DecisionForRunState("blocked")
+	}
+	if state == "" {
+		state = "uncertain"
+	}
+	c := deliverycontext.Context{ProtocolVersion: deliverycontext.Version, SourceType: tool, State: state, Decision: d}
+	if id := deliveryContextID(out, "work_item_id"); id > 0 {
+		c.WorkItemIDs = []int64{id}
+		c.TaskRef = fmt.Sprintf("work-item:%d", id)
+		if tool == "save_work_design" && deliveryContextID(out, "revision") > 0 {
+			c.PlanRevision = deliveryContextID(out, "revision")
+			c.AddEvidence(deliverycontext.EvidenceRef{Ref: fmt.Sprintf("design:%d/v%d", id, c.PlanRevision), Kind: "design", State: state})
+		}
+	}
+	out["delivery_context"] = mapValue(cloneJSON(c))
+}
+
 func attachActionContext(t *AccessToken, a PlatformAction, out map[string]any) {
 	if a.State == "preview" {
 		attachPreviewContext(a, out)
@@ -134,6 +172,13 @@ func attachActionContext(t *AccessToken, a PlatformAction, out map[string]any) {
 		return
 	}
 	result := mapValue(a.Result)
+	if a.Tool == "create_work_loop" || a.Tool == "reauthorize_work_loop" {
+		raw := mapValue(result["delivery_context"])
+		if id := stringArg(result, "id"); id != "" && raw["protocol_version"] == deliverycontext.Version && raw["task_ref"] == "work-loop:"+id && raw["state"] == result["state"] {
+			out["delivery_context"] = raw
+		}
+		return
+	}
 	if a.Path == "/api/service-deployments" || a.Tool == "advance_service_deployment" {
 		// Never edit the stored grant or cache a previous reader's visibility.
 		task := mapValue(cloneJSON(result))

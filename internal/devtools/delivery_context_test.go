@@ -26,6 +26,16 @@ func TestUncertainDeliveryContextNeverAllowsReplay(t *testing.T) {
 	}
 }
 
+func TestDeliveryContextDirectWrite(t *testing.T) {
+	for _, state := range []string{"future", "uncertain", ""} {
+		out := map[string]any{"state": state, "receipt_unknown": true}
+		attachWriteReceipt("save_work_design", out)
+		if mapValue(mapValue(out["delivery_context"])["decision"])["next_action"] != "read_original_receipt" {
+			t.Fatal(out)
+		}
+	}
+}
+
 func TestActionReceiptNeverReusesPreviewOnUncertainty(t *testing.T) {
 	for _, state := range []string{"uncertain", "executing", "future"} {
 		a := PlatformAction{ID: "original", State: state, Tool: "publish_delivery", Preview: map[string]any{"plan": map[string]any{"delivery_context": map[string]any{"state": "preview"}}}}

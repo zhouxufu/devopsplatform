@@ -144,7 +144,11 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 			}
 			return strings.Compare(a.ID, b.ID)
 		})
-		deliveryJSON(w, out)
+		receipts := make([]loopReceipt, 0, len(out))
+		for i := range out {
+			receipts = append(receipts, workLoopReceipt(&out[i]))
+		}
+		deliveryJSON(w, receipts)
 	})
 	mux.HandleFunc("POST /api/work-loops/follow", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -183,7 +187,7 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 				existing = row
 			}
 			if existing != nil {
-				deliveryJSON(w, existing)
+				deliveryJSON(w, workLoopReceipt(existing))
 				return
 			}
 			t = &WorkLoop{ID: id, Owner: actor, Authority: r.Header.Get("X-Work-Loop-Authority"), AuthorityKeyID: r.Header.Get("X-Work-Loop-Key-ID"), Grant: *g, Authorizations: []WorkLoopGrant{*g}, Iterations: []WorkLoopIteration{{Number: 1, GrantDigest: g.Digest, State: "developing"}}}
@@ -227,7 +231,7 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 				s.Audit(actor, "follow-draft-applications", "work-loop", id, g)
 			}
 		}
-		deliveryJSON(w, t)
+		deliveryJSON(w, workLoopReceipt(t))
 	})
 	mux.HandleFunc("POST /api/work-loops/preview", func(w http.ResponseWriter, r *http.Request) {
 		var spec WorkLoopSpec
@@ -260,7 +264,7 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 				deliveryWriteError(w, 409, "请求编号已用于其他任务")
 				return
 			}
-			deliveryJSON(w, old)
+			deliveryJSON(w, workLoopReceipt(old))
 			return
 		}
 		g, e := s.previewWorkLoop(r.Context(), req.Spec, actor)
@@ -283,11 +287,11 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 			return
 		}
 		s.Audit(actor, "authorize-work-loop", "work-loop", t.ID, g)
-		deliveryJSON(w, t)
+		deliveryJSON(w, workLoopReceipt(t))
 	})
 	mux.HandleFunc("GET /api/work-loops/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if t := owned(w, r); t != nil {
-			deliveryJSON(w, t)
+			deliveryJSON(w, workLoopReceipt(t))
 		}
 	})
 	mux.HandleFunc("POST /api/work-loops/{id}/control", func(w http.ResponseWriter, r *http.Request) {
@@ -358,7 +362,7 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 			return
 		}
 		s.Audit(t.Owner, "work-loop-control", "work-loop", t.ID, map[string]any{"action": req.Action, "revision": req.Revision})
-		deliveryJSON(w, t)
+		deliveryJSON(w, workLoopReceipt(t))
 	})
 	mux.HandleFunc("POST /api/work-loops/{id}/changes", func(w http.ResponseWriter, r *http.Request) {
 		t := owned(w, r)
@@ -405,7 +409,7 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 				deliveryWriteError(w, 409, err)
 				return
 			}
-			deliveryJSON(w, t)
+			deliveryJSON(w, workLoopReceipt(t))
 			return
 		}
 		if req.Revision != t.Revision || t.Stage != "development" {
@@ -431,7 +435,7 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 			deliveryWriteError(w, 409, e)
 			return
 		}
-		deliveryJSON(w, t)
+		deliveryJSON(w, workLoopReceipt(t))
 	})
 	mux.HandleFunc("POST /api/work-loops/{id}/start", func(w http.ResponseWriter, r *http.Request) {
 		t := owned(w, r)
@@ -467,6 +471,12 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 			deliveryWriteError(w, 409, e)
 			return
 		}
+		revision, readErr := s.currentDesignRevision(t.Grant.Spec.WorkItemID)
+		if readErr != nil {
+			deliveryWriteError(w, 500, readErr)
+			return
+		}
+		t.current().DesignRevision = revision
 		t.current().ChangeIDs = req.ChangeIDs
 		t.current().ChangesDigest = digestJSON(changes)
 		t.current().Summary = req.Summary
@@ -476,7 +486,7 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 			deliveryWriteError(w, 409, e)
 			return
 		}
-		deliveryJSON(w, t)
+		deliveryJSON(w, workLoopReceipt(t))
 	})
 	mux.HandleFunc("POST /api/work-loops/{id}/advance", func(w http.ResponseWriter, r *http.Request) {
 		t := owned(w, r)
@@ -519,7 +529,7 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 				return
 			}
 		}
-		deliveryJSON(w, t)
+		deliveryJSON(w, workLoopReceipt(t))
 	})
 }
 

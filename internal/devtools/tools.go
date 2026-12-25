@@ -224,10 +224,13 @@ func (s *ToolService) Call(ctx context.Context, token *AccessToken, name string,
 		if name == "get_work_item_image" {
 			return value, service, environment, e
 		}
-		if strings.HasPrefix(tool.Scope, "apitests:") {
-			return testingOutput(name, cloneJSON(value)), service, environment, e
-		}
 		response := cloneJSON(value)
+		if e == nil && isWriteScope(tool.Scope) && tool.Annotations["readOnlyHint"] != true {
+			attachWriteReceipt(name, mapValue(response))
+		}
+		if strings.HasPrefix(tool.Scope, "apitests:") {
+			return testingOutput(name, response), service, environment, e
+		}
 		if e == nil {
 			registrationHint(name, mapValue(response))
 			if name == "save_work_loop_changes" && args["session"] != nil {

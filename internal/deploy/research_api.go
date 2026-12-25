@@ -59,6 +59,10 @@ func registerResearchRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, ma
 	idOf := func(r *http.Request) int64 { id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64); return id }
 	write := func(w http.ResponseWriter, v any, err error) {
 		if err != nil {
+			if errors.Is(err, errResearchCloseAtSource) {
+				deliveryWriteError(w, http.StatusForbidden, err)
+				return
+			}
 			var conflict *researchSourceConflict
 			if errors.As(err, &conflict) {
 				w.Header().Set("Content-Type", "application/json")
@@ -271,6 +275,11 @@ func registerResearchRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, ma
 		write(w, map[string]bool{"ok": err == nil}, err)
 	})
 	mux.HandleFunc("GET /api/research/work-items/{id}/action-options", func(w http.ResponseWriter, r *http.Request) {
+		method := r.URL.Query().Get("action")
+		if method == "close" {
+			write(w, nil, errResearchCloseAtSource)
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 		defer cancel()
 		item := s.GetWorkItem(idOf(r))
@@ -279,12 +288,11 @@ func registerResearchRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, ma
 			write(w, nil, err)
 			return
 		}
-		method := r.URL.Query().Get("action")
 		if method == "comment" || method == "develop" {
 			method = "edit"
 		}
 		switch method {
-		case "resolve", "activate", "close", "assignTo", "edit":
+		case "resolve", "activate", "assignTo", "edit":
 		default:
 			deliveryWriteError(w, 400, "操作不支持")
 			return

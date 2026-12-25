@@ -44,6 +44,7 @@ func deliveryContextFor(req DeliveryRequest, plan *DeliveryPlan) *deliverycontex
 	if plan.CodePreparationID != "" {
 		evidence = append(evidence, deliverycontext.EvidenceRef{Ref: "code-preparation:" + plan.CodePreparationID, Kind: "code_preparation", Environment: plan.Environment.Name, State: "referenced", OperationID: plan.CodePreparationID})
 	}
+	evidence = append(evidence, designReferences(plan)...)
 	refs := make([]string, 0, len(evidence))
 	for _, item := range evidence {
 		refs = append(refs, item.Ref)

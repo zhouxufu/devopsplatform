@@ -153,6 +153,22 @@ func TestWorkLoopLostDispatchDoesNotReplay(t *testing.T) {
 	if e := s.saveWorkLoop(task); e != nil {
 		t.Fatal(e)
 	}
+	dir := s.dataDir
+	s.Close()
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	s = reopened
+	task, err = s.workLoop(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	context := workLoopReceipt(task).Context
+	if context.Decision.NextAction != "read_original_receipt" || context.Attempt != 1 {
+		t.Fatal(context)
+	}
 	calls := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("/never", func(w http.ResponseWriter, r *http.Request) { calls++ })

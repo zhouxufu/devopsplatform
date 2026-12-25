@@ -131,6 +131,10 @@ func (s *Store) workChangeEnvironments(workID int64, current Change, actor strin
 }
 
 func (s *Store) workEnvironmentMatrix(workID int64, changes []Change, actor string, admin bool) ([]matrixChange, error) {
+	return s.readWorkMatrix(workID, changes, actor, admin, nil)
+}
+
+func (s *Store) readWorkMatrix(workID int64, changes []Change, actor string, admin bool, releases map[int64]designRelease) ([]matrixChange, error) {
 	result := make([]matrixChange, len(changes))
 	if len(changes) == 0 {
 		return result, nil
@@ -189,6 +193,11 @@ func (s *Store) workEnvironmentMatrix(workID int64, changes []Change, actor stri
 			status := workStepStatus(run, changes[i], frozen, proofs[i], nodes)
 			if item.RunID == 0 {
 				item.Status, item.RunStatus, item.RunID = status, run.Status, run.ID
+				if releases != nil {
+					if _, ok := releases[run.ID]; !ok {
+						releases[run.ID] = releaseFacts(run, workID)
+					}
+				}
 			}
 			if status == "covered" {
 				item.CoveredBy = run.ID

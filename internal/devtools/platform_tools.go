@@ -39,13 +39,13 @@ func platformTools() []Tool {
 			"client_tools":     map[string]any{"type": "array", "maxItems": 512, "items": str("不含连接器前缀的平台工具名"), "description": "客户端本次发现的完整平台工具列表；只知道部分时省略"},
 			"installed_skills": map[string]any{"type": "object", "maxProperties": 64, "additionalProperties": str("本机实际读取的版本"), "description": "本机已核对的 Skill ID 到版本映射，未核对时省略"},
 		}),
-		makeTool("get_task_context", "开发和交接优先读取工作项、本人跟进及变更摘要。compact=true 仅返回登记索引，design=true 含设计版本和关联依据", "workitems:read", map[string]any{"design_since": id, "design": map[string]any{"type": "boolean"}, "work_item_id": id, "compact": map[string]any{"type": "boolean"}}, "work_item_id"),
+		makeTool("get_task_context", "开发和交接优先读取工作项、本人跟进及变更摘要。compact=true 仅返回登记索引，design=true 含设计版本及 delivery_context.design 的分步骤、分环境回执和待核对项", "workitems:read", map[string]any{"design_since": id, "design": map[string]any{"type": "boolean"}, "work_item_id": id, "compact": map[string]any{"type": "boolean"}}, "work_item_id"),
 		makeTool("get_research_overview", "查询本人来源账号和研发身份", "workitems:read", map[string]any{}),
 		makeTool("list_work_item_sources", "查询可用需求来源和授权产品范围", "workitems:read", map[string]any{}),
 		makeTool("list_work_items", "实时查询需求与 Bug（跨应用，需全部应用授权）。仅读取不建单。明确开发时按来源、类型和 external_id 精确匹配，id>0 直接复用，尚未关联用 attach_source_work_item(purpose=development)", "workitems:read", map[string]any{"connection": str("来源连接名；先查询研发身份；manual 为自定义工作项"), "product": str("产品 ID；留空查全部授权产品"), "kind": map[string]any{"type": "string", "enum": []string{"bug", "requirement"}, "description": "指定来源时默认 Bug；需求传 requirement"}, "cursor": str("上一页返回的 next_cursor；翻页原样传回"), "q": str("标题或工作项编号"), "status": str("来源状态"), "relation": str("participating、following 或 related"), "person_role": str("人员字段：assigned_to、resolved_by、opened_by、closed_by；related/owner 仅支持 manual。与本人参与或关注相关请使用 relation，而非 person_role"), "person": str("来源账号"), "page": id}, "connection"),
 		makeTool("get_work_item", "读取工作项详情、来源状态、操作记录及来源 Bug 图片清单；图片按需用 get_work_item_image 读取", "workitems:read", map[string]any{"work_item_id": id}, "work_item_id"),
 		makeTool("get_work_item_image", "读取指定工作项的来源 Bug 图片并返回可查看的图片内容；file_id 来自 get_work_item 图片清单，重新校验本人权限及附件归属；单张最多 8 MiB", "workitems:read", map[string]any{"work_item_id": id, "file_id": id}, "work_item_id", "file_id"),
-		makeTool("get_work_item_action_options", "读取 Bug 状态操作的可选人员、解决方案和乐观锁摘要", "workitems:read", map[string]any{"work_item_id": id, "action": str("resolve、activate、close、assignTo、comment")}, "work_item_id", "action"),
+		makeTool("get_work_item_action_options", "读取 Bug 状态操作的可选人员、解决方案和乐观锁摘要", "workitems:read", map[string]any{"work_item_id": id, "action": str("resolve、activate、assignTo、comment")}, "work_item_id", "action"),
 		makeTool("get_work_item_changes", "读取工作项全部交付内容与编辑摘要。matrix_only=true 仅查各环境交付回执与原执行单，不返回脚本。", "changes:read", map[string]any{"work_item_id": id, "matrix_only": map[string]any{"type": "boolean"}}, "work_item_id"),
 		makeTool("list_my_tasks", "查询本人待处理或已处理的确认审批任务（不能代审）", "workitems:read", map[string]any{"view": str("todo 或 done，默认 todo")}),
 		makeTool("list_changes", "查询应用变更（SQL、Nacos、代码、Redis、自定义记录）", "changes:read", map[string]any{"service": str("应用标识"), "status": str("draft 或 ready")}, "service"),
@@ -72,7 +72,7 @@ func platformTools() []Tool {
 		makeTool("maintain_change", "预览维护本人原编号变更：就绪代码仅修改title/summary保留ready，其他内容修改经冻结检查后退回draft；独立代码草稿可用 ready 就绪；草稿可编辑/归档及调整归属。不执行", "changes:write", map[string]any{"service": str("原应用"), "change_id": id, "digest": str("get_change_maintenance返回的原摘要"), "action": map[string]any{"type": "string", "enum": []string{"edit", "archive", "ready"}}, "reason": str("修改或撤销原因"), "patch": changeMaintenancePatchSchema(), "work_item_ids": map[string]any{"type": "array", "minItems": 0, "maxItems": 100, "items": id}, "origin_work_item_id": id}, "service", "change_id", "digest", "action"),
 		makeTool("report_changes", "明确要求独立上报时按 operation_instruction_scope 自动确认草稿；随开发自动登记请用 save_work_loop_changes。支持代码、数据库表结构/数据 SQL、Nacos 等；可独立保存或关联工作项，不执行构建或发布", "changes:write", map[string]any{"service": str("应用稳定标识；未填写应用的变更使用此应用，禁止混入其他应用"), "work_item_id": id, "changes": map[string]any{"type": "array", "minItems": 1, "maxItems": 50, "items": changeDraftSchema()}}, "service", "changes"),
 		makeTool("attach_source_work_item", "用户明确指派开发或修复且唯一匹配时，传 purpose=development、kind 和 list_work_items 对应行的 source_url（url），直接建立或复用本地引用，不再询问，不回写来源。仅查看不调用。省略 purpose 为手动关联预览", "workitems:write", map[string]any{"connection": str("来源连接名"), "external_id": str("来源编号"), "purpose": map[string]any{"type": "string", "enum": []string{"development"}}, "source_url": str("开发关联必传，原样使用已核对的工作项 url"), "kind": map[string]any{"type": "string", "enum": []string{"bug", "requirement"}}}, "connection", "external_id"),
-		makeTool("change_work_item_state", "预览 Bug 解决、激活、关闭、指派或评论；不立即回写", "workitems:write", map[string]any{"work_item_id": id, "action": str("resolve、activate、close、assignTo、comment"), "resolution": str("从 action-options 读取的来源解决方案，不自行猜测"), "resolved_build": str("解决版本"), "assigned_to": str("来源账号"), "duplicate_bug": str("重复 Bug 编号"), "comment": str("操作说明"), "keep_following": map[string]any{"type": "boolean"}}, "work_item_id", "action"),
+		makeTool("change_work_item_state", "预览 Bug 解决、激活、指派或评论。禅道 Bug 由测试人员在来源验收后关闭", "workitems:write", map[string]any{"work_item_id": id, "action": str("resolve、activate、assignTo、comment"), "resolution": str("从 action-options 读取的来源解决方案，不自行猜测"), "resolved_build": str("解决版本"), "assigned_to": str("来源账号"), "duplicate_bug": str("重复 Bug 编号"), "comment": str("操作说明"), "keep_following": map[string]any{"type": "boolean"}}, "work_item_id", "action"),
 		makeTool("add_work_item_changes", "预览批量追加交付变更草稿；不构建、不执行 SQL 或发布配置", "changes:write", map[string]any{"work_item_id": id, "changes": map[string]any{"type": "array", "minItems": 1, "maxItems": 50, "items": changeDraftSchema()}}, "work_item_id", "changes"),
 		makeTool("trigger_build", "预览指定应用与分支的构建；明确构建指令匹配时按 operation_instruction_scope 确认，不调用发布接口", "builds:trigger", map[string]any{"service": str("应用标识"), "branch": str("明确的 Git 分支或提交，不能省略；指定环境时必须符合环境目标策略"), "environment": str("可选明确的非受保护构建环境；冻结环境构建契约，不自动合并需求源")}, "service", "branch"),
 		makeTool("confirm_platform_action", "执行冻结的操作。用户已明确要求本次开发/测试发布且与预览完全匹配时，附 release_instruction 复用该指令，无需再问。普通操作已获授权且与预览一致时传 operation_instruction_scope 原值到 operation_instruction，不重复询问。其余按预览确认。结果未知查询原编号。", "", map[string]any{"confirmation_id": str("预览返回的 ID"), "confirm": map[string]any{"type": "boolean"}, "reason": str("用户确认的操作目的"), "operation_instruction": str("明确指令匹配时原样传入本预览的 operation_instruction_scope，不能代替发布、审批或资源写入授权"), "release_instruction": releaseInstructionSchema()}, "confirmation_id", "confirm"),
@@ -408,10 +408,14 @@ func (s *ToolService) callPlatform(ctx context.Context, t *AccessToken, name str
 			}
 			return get("/api/work-items/"+id+"/delivery-content", nil)
 		}
-		if !validBugAction(stringArg(args, "action")) {
+		action := stringArg(args, "action")
+		if action == "close" {
+			return nil, fmt.Errorf("%s", bugCloseAtSource)
+		}
+		if !validBugAction(action) {
 			return nil, fmt.Errorf("不支持的 Bug 操作")
 		}
-		return get("/api/research/work-items/"+id+"/action-options", url.Values{"action": {stringArg(args, "action")}})
+		return get("/api/research/work-items/"+id+"/action-options", url.Values{"action": {action}})
 	case "list_my_tasks":
 		if e := globalWorkScope(t); e != nil {
 			return nil, e

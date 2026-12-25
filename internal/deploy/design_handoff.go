@@ -8,8 +8,6 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
-	"strconv"
-	"strings"
 )
 
 func designDelta(tx *deployTx, doc *workDesign, base int64) []string {
@@ -48,31 +46,142 @@ func operationExists(raw []byte, operation string) bool {
 	}
 	return false
 }
+
+// Only a run belonging to this viewer and case can contribute evidence. A newer
+// failed, running or superseded attempt always shadows older successes.
 func (store *Store) designRegression(doc *workDesign, scenario *apiTestCase, app, actor string, query url.Values) string {
-	items := doc.Items
-	for _, item := range items {
-		if item.Kind != "config" || !strings.HasPrefix(item.Ref, "test-run:") || len(item.Related) != 1 {
-			continue
+	links := doc.Links
+	if _, seen := links.latest[scenario.ID]; !seen {
+		latest, err := store.latestDesignReports(doc, scenario, app, actor, query)
+		links.latest[scenario.ID] = latest
+		if err != nil {
+			links.unavailable[scenario.ID] = true
+			return " · 回执待核对"
 		}
-		for _, target := range items {
-			if target.Kind != "test" || target.ID != item.Related[0] || target.Ref != fmt.Sprintf("scenario:%d", scenario.ID) {
+		var envs []string
+		for env := range latest {
+			envs = append(envs, env)
+		}
+		slices.Sort(envs)
+		for _, env := range envs {
+			r := latest[env]
+			if (r.BugID != 0 && r.BugID != doc.Work) || (r.DocumentOrigin != nil && r.DocumentOrigin.WorkItemID > 0 && r.DocumentOrigin.WorkItemID != doc.Work) {
+				delete(latest, env)
 				continue
 			}
-			id, err := strconv.ParseInt(strings.TrimPrefix(item.Ref, "test-run:"), 10, 64)
-			if err != nil || id < 1 {
-				continue
+			state := r.Status
+			if r.Result.OutcomeUnknown {
+				state = "unknown"
+			} else if r.CaseRevision != scenario.Revision {
+				state = "stale"
 			}
-			manager := apiTestManager{st: store}
-			receipt, err := manager.load(app, actor, id)
-			if err != nil || !receipt.Scenario || receipt.CaseID != scenario.ID || receipt.CaseRevision != scenario.Revision {
-				continue
-			}
-			if query.Get("links") != "true" && !slices.Contains(query["test_env"], receipt.Environment) && !slices.Contains(query["test_env"], "*") {
-				continue
-			}
-			doc.Links.reports = append(doc.Links.reports, deliverycontext.EvidenceRef{Ref: fmt.Sprintf("api-test:%d", id), Kind: "api_test_run", Environment: receipt.Environment, OperationID: fmt.Sprint(id), State: receipt.Status})
-			return fmt.Sprintf(" · %s 回归 #%d · %s", receipt.Environment, id, receipt.Status)
+			links.reports = append(links.reports, deliverycontext.EvidenceRef{Ref: fmt.Sprintf("api-test:%d", r.ID), Kind: "api_test_run", Environment: env, OperationID: fmt.Sprint(r.ID), State: state, RecordedAt: r.EndedAt, Summary: fmt.Sprintf("场景 #%d · 修订 %d", scenario.ID, r.CaseRevision)})
 		}
 	}
-	return " · 未核实当前修订回执"
+	if links.unavailable[scenario.ID] {
+		return " · 回执待核对"
+	}
+	if len(links.latest[scenario.ID]) == 0 {
+		return " · 未核实当前修订回执"
+	}
+	return fmt.Sprintf(" · %d 个环境有回执", len(links.latest[scenario.ID]))
+}
+
+func canReadDesignReport(q url.Values, env string) bool {
+	return q.Get("links") == "true" || slices.Contains(q["test_env"], "*") || slices.Contains(q["test_env"], env)
+}
+
+func reportFacts(r *apiTestRun) *apiTestRun {
+	facts := &apiTestRun{ID: r.ID, CaseID: r.CaseID, CaseRevision: r.CaseRevision, Environment: r.Environment, Status: r.Status, StartedAt: r.StartedAt, EndedAt: r.EndedAt, Targets: r.Targets, BugID: r.BugID}
+	facts.DocumentOrigin = r.DocumentOrigin
+	facts.Result.OutcomeUnknown = r.Result.OutcomeUnknown
+	return facts
+}
+
+// Older reports and writes interrupted before indexRun are still authoritative.
+// Scan the viewer's unindexed scenario reports once per request, without backfilling on GET.
+func (s *Store) readLegacyDesignReports(links *designEvidence, app, actor string, q url.Values) error {
+	links.legacyReports = map[int64]map[string]*apiTestRun{}
+	rows, err := s.db.Query(`SELECT r.id FROM api_test_runs r LEFT JOIN api_test_run_index i ON i.run_id=r.id WHERE r.application_id=? AND r.owner=? AND i.run_id IS NULL ORDER BY r.id DESC LIMIT 101`, app, actor)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	if len(ids) > 100 {
+		return fmt.Errorf("待核对的未索引回执过多")
+	}
+	manager := apiTestManager{st: s}
+	for _, id := range ids {
+		r, err := manager.load(app, actor, id)
+		if err != nil || r.Owner != actor {
+			return fmt.Errorf("旧回执身份待核对")
+		}
+		if !r.Scenario || !canReadDesignReport(q, r.Environment) {
+			continue
+		}
+		if links.legacyReports[r.CaseID] == nil {
+			links.legacyReports[r.CaseID] = map[string]*apiTestRun{}
+		}
+		if links.legacyReports[r.CaseID][r.Environment] == nil {
+			links.legacyReports[r.CaseID][r.Environment] = reportFacts(r)
+		}
+	}
+	return nil
+}
+
+func (s *Store) latestDesignReports(doc *workDesign, scenario *apiTestCase, app, actor string, q url.Values) (map[string]*apiTestRun, error) {
+	links := doc.Links
+	if links.legacyReports == nil {
+		links.legacyErr = s.readLegacyDesignReports(links, app, actor, q)
+	}
+	if links.legacyErr != nil {
+		return nil, links.legacyErr
+	}
+	rows, err := s.db.Query(`SELECT i.environment,MAX(i.run_id) FROM api_test_run_index i JOIN api_test_runs r ON r.id=i.run_id WHERE i.owner=? AND r.owner=? AND i.application_id=? AND r.application_id=? AND i.case_id=? GROUP BY i.environment`, actor, actor, app, app, scenario.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[string]int64{}
+	for rows.Next() {
+		var env string
+		var id int64
+		if err := rows.Scan(&env, &id); err != nil {
+			return nil, err
+		}
+		if canReadDesignReport(q, env) {
+			ids[env] = id
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	latest := map[string]*apiTestRun{}
+	manager := apiTestManager{st: s}
+	for env, id := range ids {
+		r, err := manager.load(app, actor, id)
+		if err != nil || !r.Scenario || r.CaseID != scenario.ID || r.Environment != env || r.Owner != actor {
+			return nil, fmt.Errorf("场景回执身份待核对")
+		}
+		latest[env] = reportFacts(r)
+	}
+	for env, r := range links.legacyReports[scenario.ID] {
+		if r.ID > ids[env] {
+			latest[env] = r
+		}
+	}
+	return latest, nil
 }

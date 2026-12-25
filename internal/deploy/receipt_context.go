@@ -34,6 +34,9 @@ func runContext(run *DeliveryRun) *deliverycontext.Context {
 	sort.Strings(c.Services)
 	c.Services = slices.Compact(c.Services)
 	c.Link("delivery", "delivery_run", run.ID, run.Status, "")
+	for _, ref := range designReferences(plan) {
+		c.AddEvidence(ref)
+	}
 	if id := plan.PreparationRunID; id > 0 {
 		c.TaskRef = fmt.Sprintf("delivery:%d", id)
 		c.Link("preparation", "preparation", id, "", "")

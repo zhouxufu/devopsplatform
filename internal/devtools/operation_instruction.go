@@ -94,7 +94,7 @@ func operationReviewDigest(a PlatformAction) string {
 func describeInstruction(a PlatformAction, result map[string]any) map[string]any {
 	if a.PriorUncertainID != "" {
 		result["prior_uncertain_id"] = a.PriorUncertainID
-		result["warning"] = "上次测试结果未知，请用 prior_uncertain_id 查询原回执并核对测试记录。禁止自动重放，仅在核对后用户明确要求重新执行时确认本次预览。"
+		result["warning"] = "上次操作结果未知，请用 prior_uncertain_id 查询原回执并核对目标记录。禁止自动重放，仅在核对后用户明确要求重新执行时确认本次预览。"
 		return result
 	}
 	if digest := operationInstruction(a); digest != "" {

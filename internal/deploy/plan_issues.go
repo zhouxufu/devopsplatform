@@ -37,7 +37,9 @@ func (issues planIssues) ordered() planIssues {
 func (issues planIssues) Error() string {
 	var messages []string
 	for _, issue := range issues.ordered() {
-		messages = append(messages, issue.Message)
+		if issue.State == "blocked" {
+			messages = append(messages, issue.Message)
+		}
 	}
 	return strings.Join(messages, "；")
 }

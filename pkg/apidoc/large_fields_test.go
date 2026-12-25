@@ -57,6 +57,17 @@ func TestOperationFieldBudgetBoundary(t *testing.T) {
 		t.Fatal("field budget returned a partial document", len(partial))
 	}
 }
+func TestSharedSchemaThousandOperations(t *testing.T) {
+	doc, _, props := sharedFieldsDocument(1001, 32)
+	before, _ := json.Marshal(doc)
+	props["added"] = map[string]any{"type": "integer"}
+	after, _ := json.Marshal(doc)
+	fields, err := AddedOperationFields(before, after, "get /path1000")
+	if err != nil || len(fields) != 1 || fields[0].Name != "added" {
+		t.Fatal(len(fields), err)
+	}
+}
+
 func BenchmarkSharedSchemaDiff(b *testing.B) {
 	doc, _, props := sharedFieldsDocument(200, 100)
 	before, _ := json.Marshal(doc)

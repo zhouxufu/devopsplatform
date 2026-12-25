@@ -24,6 +24,9 @@ func TestDesignBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	if err := st.UpsertEnvironment(deploy.Environment{Name: "test", DisplayName: "测试"}); err != nil {
+		t.Fatal(err)
+	}
 	item := &deploy.WorkItem{Title: "房主认领", Kind: "requirement", Owner: "alice"}
 	if err = st.CreateWorkItem(item); err != nil {
 		t.Fatal(err)

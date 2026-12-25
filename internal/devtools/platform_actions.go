@@ -41,9 +41,11 @@ type PlatformAction struct {
 	Error               string         `json:"error,omitempty"`
 }
 
+const bugCloseAtSource = "请由测试人员在禅道验收通过后关闭 Bug，DevOps 会读取来源状态"
+
 func validBugAction(a string) bool {
 	switch a {
-	case "resolve", "activate", "close", "assignTo", "comment":
+	case "resolve", "activate", "assignTo", "comment":
 		return true
 	}
 	return false
@@ -217,10 +219,16 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 		}
 		doc := mapValue(preview)
 		a.Preview = map[string]any{"maintainer_changes": doc["maintainer_changes"], "summary": doc["summary"], "truncated": doc["truncated"]}
-		if err = s.actions.addAction(a); err != nil {
+		stored, err := s.actions.storeAction(a)
+		if err != nil {
 			return nil, err
 		}
-		return describeInstruction(a, map[string]any{"confirmation_id": a.ID, "tool": name, "state": "preview", "expires_at": a.ExpiresAt, "actor": a.Owner, "preview": preview, "warning": "尚未入库。展示目标应用、环境、差异和重复状态，明确同意后调用 confirm_platform_action；重复内容复用已有快照，不改变最新版本。"}), nil
+		if stored.State != "preview" {
+			return s.actions.actionStatus(t, stored.ID)
+		}
+		result := map[string]any{"confirmation_id": stored.ID, "tool": name, "state": "preview", "expires_at": stored.ExpiresAt, "actor": stored.Owner, "preview": preview, "warning": "尚未入库。请核对应用、环境、差异及重复状态。"}
+		attachPreviewContext(stored, result)
+		return describeInstruction(stored, result), nil
 	case "attach_source_work_item":
 		if e := globalWorkScope(t); e != nil {
 			return nil, e
@@ -243,6 +251,9 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 			return nil, e
 		}
 		action := stringArg(args, "action")
+		if action == "close" {
+			return nil, fmt.Errorf("%s", bugCloseAtSource)
+		}
 		if !validBugAction(action) {
 			return nil, fmt.Errorf("不支持的 Bug 操作")
 		}
@@ -457,8 +468,12 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 	// Share it between concurrent previews so a second window cannot turn a
 	// missing response into a second invocation. A completed run may be
 	// intentionally rerun with a new preview.
+	// Reuse only an identical pending operation. A completed write can be a new request.
 	runDigest := ""
-	if a.Tool == "execute_api_test" {
+	// Creates with identical content may express different intent. Only reuse
+	// previews for immutable documents or updates to a known resource.
+	reusable := a.Method == "PUT" || a.Tool == "report_api_document" || a.Tool == "patch_api_document" || a.Tool == "maintain_change"
+	if a.Tool == "execute_api_test" || (reusable && operationInstruction(a) != "") {
 		runDigest = operationReviewDigest(a)
 	}
 	now := time.Now().Unix()
@@ -477,23 +492,27 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 		}
 	}
 	for index, old := range s.data.Actions {
-		if old.ExpiresAt <= now && old.Tool == "execute_api_test" && old.State == "uncertain" {
+		if old.ExpiresAt <= now && !old.renewablePublication() && old.State == "uncertain" {
 			// Expiring the preview must not discard an unresolved write.
 			// Keep only the identifying receipt, never the input samples.
 			digest := old.UncertainTestDigest
 			if digest == "" {
 				digest = operationReviewDigest(old)
 			}
-			if runDigest != "" && runDigest == digest && old.TokenID == a.TokenID && old.Owner == a.Owner {
+			if a.Tool == old.Tool && operationReviewDigest(a) == digest && old.TokenID == a.TokenID && old.Owner == a.Owner {
 				a.PriorUncertainID = old.ID
 			}
 			rows = append(rows, PlatformAction{ID: old.ID, TokenID: old.TokenID, Owner: old.Owner, Tool: old.Tool, State: old.State, ExpiresAt: old.ExpiresAt, UncertainTestDigest: digest})
 			continue
 		}
+		if old.Tool == a.Tool && old.TokenID == a.TokenID && old.Owner == a.Owner && (old.State == "executing" || old.State == "uncertain") && operationReviewDigest(a) == operationReviewDigest(old) {
+			return old, nil
+		}
 		live := old.ExpiresAt > now || old.State == "executing"
 		if live || old.renewablePublication() && (old.State == "uncertain" || index >= keepFrom) {
 			if runDigest != "" && old.Tool == a.Tool && old.TokenID == a.TokenID && old.Owner == a.Owner &&
-				(old.State == "preview" || old.State == "executing" || old.State == "uncertain") && operationReviewDigest(old) == runDigest {
+				(old.State == "preview" || old.State == "executing" || old.State == "uncertain") && operationReviewDigest(old) == runDigest &&
+				(a.Tool == "execute_api_test" || operationInstruction(old) != "" && fingerprint(old.Preview) == fingerprint(a.Preview)) {
 				return old, nil
 			}
 			if a.Tool == "advance_service_deployment" && old.Tool == a.Tool && old.State != "superseded" && old.State != "stale" && old.Owner == a.Owner && old.TokenID == a.TokenID && old.Path == a.Path && old.Baseline == a.Baseline {
@@ -625,7 +644,7 @@ func (s *TokenStore) finishAction(id, state string, result any, err error) error
 			if err != nil {
 				a.Error = truncate(scrubString(err.Error()), 500)
 			}
-			if a.Tool == "execute_api_test" && a.PriorUncertainID != "" && (state == "success" || state == "uncertain") {
+			if a.PriorUncertainID != "" && (state == "success" || state == "uncertain") {
 				// A separately confirmed run supersedes the old automatic-replay
 				// guard. A stale preview does not resolve the previous uncertainty.
 				for j, old := range s.data.Actions {
@@ -692,6 +711,11 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 			s.actions.finishAction(id, "stale", nil, err)
 			return nil, err
 		}
+	}
+	if a.Tool == "change_work_item_state" && stringArg(a.Body, "action") == "close" {
+		err := fmt.Errorf("%s", bugCloseAtSource)
+		s.actions.finishAction(id, "stale", nil, err)
+		return nil, err
 	}
 	if a.Tool == "publish_delivery" {
 		if err := publicationAccess(t, a.Query.Get("environment")); err != nil {

@@ -94,6 +94,8 @@ type DeliveryService struct {
 	DestinationDigest string             `json:"destination_digest"`
 }
 type DeliveryPlan struct {
+	DesignRevisions           map[int64]int64          `json:"design_revisions,omitempty"`
+	Checks                    planIssues               `json:"checks,omitempty"`
 	DeliveryContext           *deliverycontext.Context `json:"delivery_context,omitempty"`
 	ReadyOnConfirm            publicationDrafts        `json:"mark_ready_on_confirm,omitempty"`
 	ExecutionMode             string                   `json:"execution_mode,omitempty"`
@@ -553,6 +555,10 @@ func (s *Store) resolveDelivery(req DeliveryRequest, manager *ReleaseManager, be
 		p.Blockers = append(p.Blockers, e.Error())
 	}
 	p.Scope, p.Version = scope, version
+	p.DesignRevisions, err = s.designBaselines(scope)
+	if err != nil {
+		return nil, nil, err
+	}
 	modes, modeErr := deliveryArtifactSources(req, scope, tpl.Services)
 	if modeErr != nil {
 		return nil, nil, modeErr
@@ -970,7 +976,9 @@ func (s *Store) resolveDelivery(req DeliveryRequest, manager *ReleaseManager, be
 			manualCount++
 		case "mysql":
 			if deliveryReviewRequired(p) && strings.TrimSpace(env.Approvers) == "" {
-				p.Blockers = append(p.Blockers, "SQL 写操作必须审核，请先为该环境配置审核人")
+				message := "SQL 写操作必须审核，请先为该环境配置审核人"
+				p.Blockers = append(p.Blockers, message)
+				p.Checks.add("policy", "SQL_REVIEWER_REQUIRED", 0, message)
 			}
 			ids := append([]int64{}, node.ChangeIDs...)
 			if p.Scope != nil {
@@ -1005,6 +1013,15 @@ func (s *Store) resolveDelivery(req DeliveryRequest, manager *ReleaseManager, be
 			plan, err := s.prepareSQLStage(ctx, node.ID, ids, env.Name, p.SQLPlans)
 			cancel()
 			if err != nil {
+				if checks, ok := err.(planIssues); ok {
+					p.Checks = append(p.Checks, checks...)
+					for _, check := range checks {
+						if check.State == "blocked" {
+							p.Blockers = append(p.Blockers, check.Message)
+						}
+					}
+					continue
+				}
 				p.Blockers = append(p.Blockers, node.Name+"："+err.Error())
 				continue
 			}

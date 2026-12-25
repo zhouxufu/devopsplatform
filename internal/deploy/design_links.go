@@ -25,18 +25,28 @@ type handoffReference struct {
 }
 
 type designEvidence struct {
-	Handoffs     []handoffReference `json:"handoffs,omitempty"`
-	MoreHandoffs bool               `json:"more_handoffs,omitempty"`
-	reports      []deliverycontext.EvidenceRef
-	Targets      []designTarget      `json:"targets,omitempty"`
-	Live         map[string]any      `json:"live,omitempty"`
-	Auto         []designAssociation `json:"auto,omitempty"`
-	inventory    []designAssociation
-	Checks       map[string]string                  `json:"checks,omitempty"`
-	Delivery     map[string][]workChangeEnvironment `json:"delivery,omitempty"`
-	Gaps         []designGap                        `json:"gaps,omitempty"`
-	Changes      map[string]string                  `json:"changes"`
-	Operations   map[string]int64                   `json:"operations"`
+	environments  []string
+	contracts     map[string]string
+	boundTests    map[string]bool
+	legacyReports map[int64]map[string]*apiTestRun
+	legacyErr     error
+	scenarios     map[string]*apiTestCase
+	latest        map[int64]map[string]*apiTestRun
+	unavailable   map[int64]bool
+	releases      map[int64]designRelease
+	baselines     map[int64]map[string]string
+	Handoffs      []handoffReference `json:"handoffs,omitempty"`
+	MoreHandoffs  bool               `json:"more_handoffs,omitempty"`
+	reports       []deliverycontext.EvidenceRef
+	Targets       []designTarget      `json:"targets,omitempty"`
+	Live          map[string]any      `json:"live,omitempty"`
+	Auto          []designAssociation `json:"auto,omitempty"`
+	inventory     []designAssociation
+	Checks        map[string]string                  `json:"checks,omitempty"`
+	Delivery      map[string][]workChangeEnvironment `json:"delivery,omitempty"`
+	Gaps          []designGap                        `json:"gaps,omitempty"`
+	Changes       map[string]string                  `json:"changes"`
+	Operations    map[string]int64                   `json:"operations"`
 }
 
 func designLinks(tx *deployTx, work int64, query url.Values) (*designEvidence, error) {
@@ -187,6 +197,7 @@ func designContext(doc *workDesign) *deliverycontext.Context {
 			}
 		}
 	}
+	c.Design = designProgress(doc)
 	for _, report := range links.reports {
 		c.AddEvidence(report)
 	}

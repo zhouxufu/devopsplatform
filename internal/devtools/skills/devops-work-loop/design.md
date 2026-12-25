@@ -37,3 +37,7 @@
  {"id":"E1","kind":"edge","from":"A","to":"B","title":"校验归属","views":["arch","seq"],"step":"S1","order":1}
 ]}
 ```
+
+## 从设计到交付
+
+各业务步骤使用稳定的 step ID。变更条目的 step 指向实现步骤，ref 使用已登记的 change:编号。场景条目使用相同 step 和 scenario:编号。当前版 get_work_design(links=true) 返回 delivery_context.design。核对 steps[].items、changes、tests 及 environments[].decision.evidence_refs。修改设计后按 review_design_delta 核对影响范围，旧报告保留原身份。unassigned 单独复核，交付证据以当前用户可见范围为准。

@@ -136,6 +136,46 @@ func TestWorkflowPreviewConfirmationCASIdentityAndOnce(t *testing.T) {
 	}
 }
 
+func TestWorkflowRejectsBugCloseIncludingExistingPreview(t *testing.T) {
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer upstream.Close()
+	store, err := OpenTokenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewToolService(Upstreams{Deploy: upstream.URL})
+	service.actions = store
+	token := workflowToken(t, store)
+	const tool = "change_work_item_state"
+	const actionID = "ab1234567887654321ab123456788765"
+	if err := store.addAction(PlatformAction{
+		ID: actionID, Tool: tool, Scope: "workitems:write", State: "preview",
+		Owner: token.Owner, TokenID: token.ID, ExpiresAt: time.Now().Add(time.Minute).Unix(),
+		Path: "/api/research/work-items/7/actions", Body: map[string]any{"action": "close"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"get_work_item_action_options", map[string]any{"work_item_id": 7, "action": "close"}},
+		{tool, map[string]any{"work_item_id": 7, "action": "close"}},
+		{"confirm_platform_action", map[string]any{"confirmation_id": actionID, "confirm": true}},
+	} {
+		if _, _, _, err := service.Call(context.Background(), token, call.name, call.args); err == nil || !strings.Contains(err.Error(), bugCloseAtSource) {
+			t.Fatal(call.name, err)
+		}
+	}
+	if result, err := store.actionStatus(token, actionID); err != nil || stringArg(mapValue(result), "state") != "stale" || requests.Load() != 0 {
+		t.Fatal("closing a Bug called the backend or left a pending preview", result, err, requests.Load())
+	}
+}
+
 func TestWorkflowUnknownOutcomeNeverReplayedAfterRestart(t *testing.T) {
 	var n atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

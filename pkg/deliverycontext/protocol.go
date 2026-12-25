@@ -36,19 +36,20 @@ type Decision struct {
 // Context is the stable cross-entry contract for one delivery attempt.
 // It is a summary only; frozen plans and original receipts remain authoritative.
 type Context struct {
-	ProtocolVersion string        `json:"protocol_version"`
-	TaskRef         string        `json:"task_ref,omitempty"`
-	Attempt         int64         `json:"attempt,omitempty"`
-	PlanRevision    int64         `json:"plan_revision,omitempty"`
-	PlanDigest      string        `json:"plan_digest,omitempty"`
-	State           string        `json:"state"`
-	SourceType      string        `json:"source_type,omitempty"`
-	Environment     string        `json:"environment,omitempty"`
-	WorkItemIDs     []int64       `json:"work_item_ids,omitempty"`
-	ChangeIDs       []int64       `json:"change_ids,omitempty"`
-	Services        []string      `json:"services,omitempty"`
-	Decision        Decision      `json:"decision"`
-	Evidence        []EvidenceRef `json:"evidence,omitempty"`
+	Design          *DesignProgress `json:"design,omitempty"`
+	ProtocolVersion string          `json:"protocol_version"`
+	TaskRef         string          `json:"task_ref,omitempty"`
+	Attempt         int64           `json:"attempt,omitempty"`
+	PlanRevision    int64           `json:"plan_revision,omitempty"`
+	PlanDigest      string          `json:"plan_digest,omitempty"`
+	State           string          `json:"state"`
+	SourceType      string          `json:"source_type,omitempty"`
+	Environment     string          `json:"environment,omitempty"`
+	WorkItemIDs     []int64         `json:"work_item_ids,omitempty"`
+	ChangeIDs       []int64         `json:"change_ids,omitempty"`
+	Services        []string        `json:"services,omitempty"`
+	Decision        Decision        `json:"decision"`
+	Evidence        []EvidenceRef   `json:"evidence,omitempty"`
 }
 
 func DecisionForRunState(value string) Decision {
