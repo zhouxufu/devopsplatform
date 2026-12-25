@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"logplatform/pkg/apidoc"
+	"logplatform/pkg/deliverycontext"
 	"net/url"
 	"reflect"
 	"slices"
@@ -47,7 +48,8 @@ func operationExists(raw []byte, operation string) bool {
 	}
 	return false
 }
-func (store *Store) designRegression(items []designItem, scenario *apiTestCase, app, actor string, query url.Values) string {
+func (store *Store) designRegression(doc *workDesign, scenario *apiTestCase, app, actor string, query url.Values) string {
+	items := doc.Items
 	for _, item := range items {
 		if item.Kind != "config" || !strings.HasPrefix(item.Ref, "test-run:") || len(item.Related) != 1 {
 			continue
@@ -68,6 +70,7 @@ func (store *Store) designRegression(items []designItem, scenario *apiTestCase, 
 			if query.Get("links") != "true" && !slices.Contains(query["test_env"], receipt.Environment) && !slices.Contains(query["test_env"], "*") {
 				continue
 			}
+			doc.Links.reports = append(doc.Links.reports, deliverycontext.EvidenceRef{Ref: fmt.Sprintf("api-test:%d", id), Kind: "api_test_run", Environment: receipt.Environment, OperationID: fmt.Sprint(id), State: receipt.Status})
 			return fmt.Sprintf(" · %s 回归 #%d · %s", receipt.Environment, id, receipt.Status)
 		}
 	}

@@ -2,7 +2,7 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.18.0"
+  version: "1.18.1"
 ---
 
 # 需求与 Bug 跟进
@@ -85,4 +85,4 @@ metadata:
 
 
 ## 统一交付回执
-发布、恢复、变更和测试相关结果优先读取平台返回的 `delivery_context` 或等价统一回执，版本为 `devops-delivery-context/v1`。使用 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids` 决定下一步；不要根据页面文案、工具名称或本地记忆自行推导状态。结果未知只查原证据，不重放写操作；未核实证据不得标记成功。
+按 `devops-delivery-context/v1` 读取 `delivery_context.task_ref`、`attempt` 和 `evidence`，使用 `delivery_context.decision` 对象里的 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids`。差异只核对变化项、受影响项和共同条件。accepted 表示请求已接收，prepared 表示准备完成。referenced 要查子回执，recovery_release 仅覆盖原目标。等待人工或审批时跟踪原单。uncertain 只查原编号，禁止重放。按变更、环境与原执行单核对证据，人工处置单列，沿用原授权和权限校验。

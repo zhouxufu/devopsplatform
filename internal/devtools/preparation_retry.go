@@ -75,7 +75,11 @@ func (s *ToolService) refreshPreparationRetry(ctx context.Context, token *Access
 	if err != nil {
 		return nil, false, err
 	}
-	review, err := s.preparationRetryReview(ctx, token, mapValue(value), action.Body)
+	task := attachServiceDeploymentContext(token, mapValue(value))
+	if task["recovery"] != nil || stringArg(task, "state") != "blocked" {
+		return nil, false, fmt.Errorf("请核对原部署回执")
+	}
+	review, err := s.preparationRetryReview(ctx, token, task, action.Body)
 	if err != nil || stringArg(review, "digest") == action.Baseline {
 		return nil, false, err
 	}

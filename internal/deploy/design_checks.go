@@ -141,7 +141,7 @@ func (store *Store) checkDesign(doc *workDesign, actor string, admin bool, query
 					if parseErr == nil && id > 0 && store.db.QueryRow("SELECT application_id FROM api_test_cases WHERE id=? AND deleted=0", id).Scan(&app) == nil {
 						scenario, caseErr := store.apiTestCase(app, actor, id)
 						if caseErr == nil && scenario.Scope == "scenario" {
-							links.Checks[item.ID] = fmt.Sprintf("场景用例 #%d · 修订 %d", id, scenario.Revision) + store.designRegression(doc.Items, scenario, app, actor, query)
+							links.Checks[item.ID] = fmt.Sprintf("场景用例 #%d · 修订 %d", id, scenario.Revision) + store.designRegression(doc, scenario, app, actor, query)
 						}
 					}
 				}

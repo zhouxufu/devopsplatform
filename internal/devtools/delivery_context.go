@@ -1,6 +1,7 @@
 package devtools
 
 import (
+	"encoding/json"
 	"fmt"
 	"logplatform/pkg/deliverycontext"
 	"strconv"
@@ -15,6 +16,14 @@ func deliveryContextID(value map[string]any, key string) int64 {
 }
 
 func deliveryContextFromRun(run map[string]any) *deliverycontext.Context {
+	if raw := mapValue(run["delivery_context"]); raw != nil {
+		var c deliverycontext.Context
+		data, _ := json.Marshal(raw)
+		if json.Unmarshal(data, &c) == nil && c.ProtocolVersion == deliverycontext.Version && c.State == stringArg(run, "status") && c.Environment == stringArg(mapValue(mapValue(run["plan"])["environment"]), "name") && c.PlanDigest == stringArg(run, "digest") {
+			return &c
+		}
+		return &deliverycontext.Context{ProtocolVersion: deliverycontext.Version, State: "uncertain", Decision: deliverycontext.DecisionForRunState("uncertain")}
+	}
 	plan := mapValue(run["plan"])
 	workIDs, changeIDs, services := []int64{}, []int64{}, []string{}
 	if scope := mapValue(plan["scope"]); scope != nil {
@@ -50,11 +59,15 @@ func deliveryContextFromRun(run map[string]any) *deliverycontext.Context {
 	if rows, ok := run["steps"].([]any); ok {
 		for _, raw := range rows {
 			step := mapValue(raw)
+			switch stringArg(step, "status") {
+			case "uncertain", "needs_review", "timed_out":
+				decision = deliverycontext.DecisionForRunState("uncertain")
+			}
 			if runID > 0 && stringArg(step, "node_id") != "" {
 				refs = append(refs, deliverycontext.EvidenceRef{Ref: fmt.Sprintf("delivery:%d/node:%s", runID, stringArg(step, "node_id")), Kind: "delivery_step", OperationID: fmt.Sprintf("%d/%s", runID, stringArg(step, "node_id")), Environment: stringArg(mapValue(plan["environment"]), "name"), State: stringArg(step, "status"), Digest: stringArg(run, "digest")})
 			}
 			if id := deliveryContextID(step, "release_id"); id > 0 {
-				refs = append(refs, deliverycontext.EvidenceRef{Ref: fmt.Sprintf("release:%d", id), Kind: "application_release", OperationID: fmt.Sprint(id), Environment: stringArg(mapValue(plan["environment"]), "name"), State: stringArg(step, "status"), Digest: stringArg(run, "digest")})
+				refs = append(refs, deliverycontext.EvidenceRef{Ref: fmt.Sprintf("release:%d", id), Kind: "application_release", OperationID: fmt.Sprint(id), Environment: stringArg(mapValue(plan["environment"]), "name"), State: "referenced"})
 			}
 		}
 	}
@@ -68,4 +81,69 @@ func deliveryContextFromRun(run map[string]any) *deliverycontext.Context {
 	}
 	decision.EvidenceRefs = evidenceRefs
 	return &deliverycontext.Context{ProtocolVersion: "devops-delivery-context/v1", TaskRef: taskRef, PlanRevision: deliveryContextID(run, "revision"), PlanDigest: stringArg(run, "digest"), State: state, SourceType: stringArg(mapValue(plan["scope"]), "type"), Environment: stringArg(mapValue(plan["environment"]), "name"), WorkItemIDs: workIDs, ChangeIDs: changeIDs, Services: services, Decision: decision, Evidence: refs}
+}
+
+func actionContext(a PlatformAction) *deliverycontext.Context {
+	c := &deliverycontext.Context{ProtocolVersion: deliverycontext.Version, TaskRef: "action:" + a.ID, State: a.State, Environment: a.Query.Get("environment"), Decision: deliverycontext.DecisionForRunState("uncertain")}
+	switch a.State {
+	case "preview":
+		c.Decision = deliverycontext.Decision{Decision: "requires_confirmation", NextAction: "confirm_platform_action"}
+	case "success":
+		c.Decision = deliverycontext.Decision{Decision: "accepted", NextAction: "inspect_original_receipt"}
+	case "stale", "failed", "superseded":
+		c.Decision = deliverycontext.DecisionForRunState("blocked")
+	}
+	c.AddEvidence(deliverycontext.EvidenceRef{Ref: c.TaskRef, Kind: "platform_action", OperationID: a.ID, State: a.State})
+	return c
+}
+
+func attachPreviewContext(a PlatformAction, out map[string]any) {
+	c := actionContext(a)
+	if raw := publicationDeliveryContext(a.Preview); raw != nil && (a.Tool == "deploy_service" || a.Tool == "publish_delivery" || a.Tool == "create_delivery_run") {
+		data, _ := json.Marshal(raw)
+		var plan deliverycontext.Context
+		if json.Unmarshal(data, &plan) == nil && plan.ProtocolVersion == deliverycontext.Version {
+			c = &plan
+		}
+	}
+	difference := mapValue(a.Preview["difference"])
+	if a.Tool == "advance_service_deployment" && a.State == "preview" {
+		if id := stringArg(difference, "task_id"); id != "" {
+			c.TaskRef = "service-deployment:" + id
+			c.PlanRevision = deliveryContextID(difference, "revision")
+			c.Link("preparation", "preparation", deliveryContextID(difference, "preparation_id"), "", stringArg(difference, "service"))
+			c.Decide(deliverycontext.Decision{Decision: "requires_delta", NextAction: "confirm_platform_action"})
+		}
+	} else if delta := mapValue(difference["decision"]); delta != nil {
+		data, _ := json.Marshal(delta)
+		var d deliverycontext.Decision
+		if json.Unmarshal(data, &d) == nil && d.Decision != "" {
+			c.Decide(d)
+		}
+	}
+	out["delivery_context"] = c
+}
+
+func attachActionContext(t *AccessToken, a PlatformAction, out map[string]any) {
+	if a.State == "preview" {
+		attachPreviewContext(a, out)
+		return
+	}
+	out["delivery_context"] = actionContext(a)
+	if a.State != "success" {
+		return
+	}
+	result := mapValue(a.Result)
+	if a.Path == "/api/service-deployments" || a.Tool == "advance_service_deployment" {
+		// Never edit the stored grant or cache a previous reader's visibility.
+		task := mapValue(cloneJSON(result))
+		if stringArg(task, "id") == "" {
+			return
+		}
+		attachServiceDeploymentContext(t, task)
+		out["result"] = task
+		out["delivery_context"] = task["delivery_context"]
+	} else if deliveryContextID(result, "id") > 0 && mapValue(result["plan"]) != nil && (a.Tool == "publish_delivery" || a.Tool == "create_delivery_run" || a.Tool == "advance_delivery" || a.Tool == "record_delivery_manual_step" || a.Tool == "confirm_delivery_scope") {
+		out["delivery_context"] = deliveryContextFromRun(result)
+	}
 }

@@ -30,10 +30,10 @@ func TestServiceDeploymentMCPConfirmOnceAndNarrowApplication(t *testing.T) {
 			creates.Add(1)
 			json.NewEncoder(w).Encode(map[string]any{"id": id, "state": "running"})
 		case "/api/service-deployments/" + id:
-			json.NewEncoder(w).Encode(map[string]any{"id": id, "owner": "alice", "grant": map[string]any{"spec": spec}})
+			json.NewEncoder(w).Encode(map[string]any{"id": id, "owner": "alice", "state": "running", "stage": "authorized", "revision": 1, "grant": map[string]any{"spec": spec}})
 		case "/api/service-deployments/" + id + "/advance":
 			advances.Add(1)
-			json.NewEncoder(w).Encode(map[string]any{"state": "running"})
+			json.NewEncoder(w).Encode(map[string]any{"id": id, "owner": "alice", "state": "running", "grant": map[string]any{"spec": spec}})
 		default:
 			t.Error(r.URL.Path)
 			w.WriteHeader(404)
@@ -368,6 +368,12 @@ func TestPreparationRetryUsesOriginalTaskAcrossPublicationTools(t *testing.T) {
 	}
 	preview := mapValue(docCall(t, svc, key, "advance_service_deployment", args))
 	duplicate := mapValue(docCall(t, svc, key, "advance_service_deployment", args))
+	for _, response := range []map[string]any{preview, duplicate} {
+		c := mapValue(cloneJSON(response["delivery_context"]))
+		if c["task_ref"] != "service-deployment:"+taskID || mapValue(c["decision"])["decision"] != "requires_delta" {
+			t.Fatal("missing preparation difference context", c)
+		}
+	}
 	if preview["confirmation_id"] == nil || preview["confirmation_id"] != duplicate["confirmation_id"] || writes.Load() != 0 {
 		t.Fatal("identical retry should return the original difference preview")
 	}

@@ -176,7 +176,10 @@ func (v DeliveryRun) MarshalJSON() ([]byte, error) {
 	type publicRun DeliveryRun
 	p := publicRun(v)
 	p.Plan.NacosPlans = publicNacosPlans(v.Plan.NacosPlans)
-	return json.Marshal(p)
+	return json.Marshal(struct {
+		publicRun
+		Context *deliverycontext.Context `json:"delivery_context,omitempty"`
+	}{p, runContext(&v)})
 }
 
 func deliverySchema(dialect string) []string {

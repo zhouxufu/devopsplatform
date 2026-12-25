@@ -63,7 +63,7 @@ func TestDesignBrowser(t *testing.T) {
 		w.Header().Set("Cache-Control", "no-store")
 		path := strings.TrimPrefix(r.URL.Path, "/api/plugins/research")
 		switch {
-		case path == "/ui":
+		case path == "/ui", path == "/research.html":
 			http.ServeFile(w, r, dir+"/research.html")
 		case strings.HasPrefix(path, "/assets/"):
 			r.URL.Path = path
@@ -85,7 +85,7 @@ func TestDesignBrowser(t *testing.T) {
 	})
 	server := httptest.NewServer(h)
 	defer server.Close()
-	fmt.Printf("DESIGN_URL=%s/api/plugins/research/ui#/work/%d/design\n", server.URL, item.ID)
+	fmt.Printf("DESIGN_URL=%s/research.html#/work/%d/design\n", server.URL, item.ID)
 	stop := os.Getenv("DESIGN_STOP_FILE")
 	for i := 0; i < 900; i++ {
 		if _, e := os.Stat(stop); e == nil {

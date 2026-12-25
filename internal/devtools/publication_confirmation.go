@@ -282,12 +282,12 @@ func (s *ToolService) replaceConfirmation(old, fresh PlatformAction, before, aft
 
 func publicationConfirmation(a PlatformAction) map[string]any {
 	if a.Tool == "advance_service_deployment" {
-		return map[string]any{"confirmation_id": a.ID, "tool": a.Tool, "state": a.State, "expires_at": a.ExpiresAt, "difference": a.Preview["difference"], "warning": "在原准备单继续。核对应用、环境、变更、源提交及目标分支的新旧基线。如果用户已明确同意这份相同差异，直接确认本编号；若有新差异，只询问该差异。"}
+		result := map[string]any{"confirmation_id": a.ID, "tool": a.Tool, "state": a.State, "expires_at": a.ExpiresAt, "difference": a.Preview["difference"], "warning": "在原准备单继续。核对应用、环境、变更、源提交及目标分支的新旧基线。如果用户已明确同意这份相同差异，直接确认本编号；若有新差异，只询问该差异。"}
+		attachPreviewContext(a, result)
+		return result
 	}
 	result := map[string]any{"confirmation_id": a.ID, "state": a.State, "tool": a.Tool, "environment": a.Query.Get("environment"), "expires_at": a.ExpiresAt, "preview": a.Preview, "difference": a.Preview["difference"], "warning": "展示变化项及变化的公共条件。用户同意后确认本编号，按完整范围执行本次操作。"}
-	if context := publicationDeliveryContext(a.Preview["plan"]); context != nil {
-		result["delivery_context"] = context
-	}
+	attachPreviewContext(a, result)
 	return describePublication(a, result)
 }
 

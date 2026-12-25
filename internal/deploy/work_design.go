@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"logplatform/pkg/deliverycontext"
 )
 
 // The stored model contains business facts only. Views share stable identifiers;
@@ -44,7 +46,8 @@ type designMeta struct {
 	Note     string `json:"note,omitempty"`
 }
 type workDesign struct {
-	Links *designEvidence `json:"links,omitempty"`
+	Context *deliverycontext.Context `json:"delivery_context,omitempty"`
+	Links   *designEvidence          `json:"links,omitempty"`
 	designMeta
 	Work     int64        `json:"work_item_id"`
 	Items    []designItem `json:"items,omitempty"`
@@ -307,6 +310,7 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 					snapshot := doc
 					snapshot.Items = originalItems
 					s.checkDesign(&snapshot, actor, r.Header.Get("X-Role") == "admin", query)
+					doc.Context = designContext(&snapshot)
 					if r.Header.Get("X-Role") == "admin" && (query.Get("links") == "true" || query.Get("schema_env") != "") {
 						if err := s.liveDesign(r, &snapshot, query, actor); err != nil {
 							deliveryWriteError(w, 400, err)

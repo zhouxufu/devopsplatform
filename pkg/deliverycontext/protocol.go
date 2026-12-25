@@ -1,10 +1,17 @@
 package deliverycontext
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
+
+const Version = "devops-delivery-context/v1"
 
 // EvidenceRef identifies an auditable fact without embedding sensitive payloads.
 type EvidenceRef struct {
 	Ref         string `json:"ref"`
+	Service     string `json:"service,omitempty"`
+	Attempt     int64  `json:"attempt,omitempty"`
 	Kind        string `json:"kind"`
 	Source      string `json:"source,omitempty"`
 	OperationID string `json:"operation_id,omitempty"`
@@ -49,7 +56,9 @@ func DecisionForRunState(value string) Decision {
 	switch state {
 	case "pending_approval", "awaiting_approval":
 		return Decision{Decision: "requires_approval", NextAction: "wait_for_approval"}
-	case "failed", "blocked", "interrupted", "cancelled", "canceled":
+	case "completed_with_exceptions":
+		return Decision{Decision: "review_exceptions", NextAction: "inspect_original_receipt"}
+	case "failed", "blocked", "interrupted", "cancelled", "canceled", "rejected":
 		return Decision{Decision: "blocked", NextAction: "inspect_original_receipt"}
 	case "success", "completed":
 		return Decision{Decision: "complete", NextAction: "none"}
@@ -58,4 +67,62 @@ func DecisionForRunState(value string) Decision {
 	default:
 		return Decision{Decision: "uncertain", NextAction: "read_original_receipt"}
 	}
+}
+
+func DecisionForServiceDeploymentState(value string) Decision {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "pending_approval", "awaiting_approval", "waiting_review", "waiting_approval":
+		return Decision{Decision: "requires_approval", NextAction: "wait_for_approval"}
+	case "waiting_manual", "waiting_human", "waiting_confirmation", "waiting_next_batch":
+		return Decision{Decision: "in_progress", NextAction: "wait_for_human"}
+	case "running", "waiting", "queued", "building", "merging", "rolling_back", "approved", "paused":
+		return Decision{Decision: "in_progress", NextAction: "get_service_deployment"}
+	case "rejected", "rolled-back", "rollback-failed", "waiting_build_retry":
+		return Decision{Decision: "blocked", NextAction: "inspect_original_receipt"}
+	case "waiting_conflict", "conflict":
+		return Decision{Decision: "blocked", NextAction: "get_code_conflict"}
+	default:
+		return DecisionForRunState(value)
+	}
+}
+
+// ServiceDecision never turns an observation into an execution instruction.
+func ServiceDecision(state, stage string, unknown bool) Decision {
+	d := DecisionForServiceDeploymentState(state)
+	if unknown {
+		return DecisionForRunState("uncertain")
+	}
+	if d.NextAction != "get_service_deployment" || stage == "" {
+		return d
+	}
+	switch stage {
+	case "authorized", "create_preparation", "confirm_scope", "prepare", "merge_build", "create_delivery", "deliver", "delivery", "release", "build_dispatching", "release_dispatching":
+		return d
+	case "waiting_review", "waiting_approval", "waiting_conflict", "waiting_build_retry", "building", "merging", "waiting_manual", "waiting_human", "waiting_next_batch":
+		return DecisionForServiceDeploymentState(stage)
+	default:
+		return DecisionForRunState("uncertain")
+	}
+}
+
+func (c *Context) AddEvidence(e EvidenceRef) {
+	if e.State == "" {
+		e.State = "referenced"
+	}
+	if e.Environment == "" {
+		e.Environment = c.Environment
+	}
+	c.Evidence = append(c.Evidence, e)
+	c.Decision.EvidenceRefs = append(c.Decision.EvidenceRefs, e.Ref)
+}
+
+func (c *Context) Link(prefix, kind string, id int64, state, service string) {
+	if id > 0 {
+		c.AddEvidence(EvidenceRef{Ref: fmt.Sprintf("%s:%d", prefix, id), Kind: kind, OperationID: fmt.Sprint(id), State: state, Service: service})
+	}
+}
+
+func (c *Context) Decide(d Decision) {
+	d.EvidenceRefs = c.Decision.EvidenceRefs
+	c.Decision = d
 }

@@ -14,7 +14,28 @@ const guidance={
  completed_with_exceptions:'查看跳过或人工完成的节点及处置依据。',pending_approval:'等待当前审批人处理。',approved:'审批已通过，等待启动执行。',
  preparation_finished:'查看本次准备记录。',success:'本次执行已完成，当前运行健康以实际检测为准。'
 }
+export function receiptDecision(run){
+ const context=run?.delivery_context
+ if(!context)return null
+ if(context.protocol_version!=='devops-delivery-context/v1'||!context.decision?.decision)return {decision:'uncertain'}
+ return context.decision
+}
+export function serviceProgress(task,stages){
+ const decision=receiptDecision(task)
+ if(decision?.decision==='uncertain')return '结果待核对，请查看原回执'
+ if(task.recovery)return '原异常已有后续发布回执'
+ if(decision?.decision==='requires_approval')return '等待指定人员审批'
+ if(decision?.next_action==='wait_for_human')return '等待指定人员处理'
+ if(decision?.next_action==='get_code_conflict')return '代码冲突待处理'
+ if(task.state==='failed')return '发布失败'
+ if(decision?.decision==='blocked'||task.state==='blocked')return '发布待核对'
+ if(decision?.decision==='complete')return '发布完成'
+ return stages[task.stage]||'正在核对发布进度'
+}
 function displayStatus(run){
+ const decision=receiptDecision(run)?.decision
+ if(decision==='uncertain')return 'uncertain'
+ if(decision==='requires_approval')return 'pending_approval'
  const status=run.record?.status||run.status
  if(needsReceipt(run)&&['running','failed'].includes(status))return 'uncertain'
  if(!run.record?.execution_id&&status==='success'&&(run.preparation||run.plan?.preparation_request||run.stage?.includes('前置')))return 'prepared'
@@ -36,7 +57,7 @@ export function deliveryFlow(run,phase=1){
   if(run.status==='success'||status==='prepared')index=status==='preparation_finished'?2:3
   else index=step?.kind?.startsWith('code-')||step?.kind==='verify'?2:1
  }
- const next=run.record?.next_action||run.next_action||guidance[status]||
+ const next=status==='uncertain'?guidance.uncertain:run.record?.next_action||run.next_action||guidance[status]||
   (status==='prepared'?'准备已完成，在本页继续预检并提交发布审批。':'请核对下方当前节点的执行记录。')
  return {stages,index,label:deliveryStateLabel(run),next,complete:!prep&&status==='success',attention:['failed','blocked','rejected','interrupted','uncertain','timed_out','needs_review'].includes(status)}
 }

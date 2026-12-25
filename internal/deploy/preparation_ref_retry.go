@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"logplatform/pkg/deliverycontext"
 )
 
 type preparationRefReadError struct{ error }
@@ -107,15 +109,27 @@ func (s *Store) canFollowBuildRetry(task *ServiceDeployment, preparation *CodePr
 	return false
 }
 
-func (s *Store) serviceDeploymentReceipt(task *ServiceDeployment) any {
-	receipt := struct {
-		*ServiceDeployment
-		Recovery           *attentionRecovery `json:"recovery,omitempty"`
-		RetryDigest        string             `json:"retry_preparation_digest,omitempty"`
-		FailedBuildService string             `json:"failed_build_service,omitempty"`
-		PreviousBuilds     []int64            `json:"previous_build_ids,omitempty"`
-		CanFollowBuild     bool               `json:"can_continue_after_build_retry,omitempty"`
-	}{ServiceDeployment: task}
+type deploymentReceipt struct {
+	Context *deliverycontext.Context `json:"delivery_context"`
+	*ServiceDeployment
+	Recovery           *attentionRecovery `json:"recovery,omitempty"`
+	RetryDigest        string             `json:"retry_preparation_digest,omitempty"`
+	FailedBuildService string             `json:"failed_build_service,omitempty"`
+	PreviousBuilds     []int64            `json:"previous_build_ids,omitempty"`
+	CanFollowBuild     bool               `json:"can_continue_after_build_retry,omitempty"`
+}
+
+func (s *Store) serviceDeploymentReceipt(task *ServiceDeployment) deploymentReceipt {
+	receipt := s.deploymentDetails(task)
+	receipt.Context = s.deploymentContext(receipt)
+	return receipt
+}
+
+func (s *Store) deploymentDetails(task *ServiceDeployment) deploymentReceipt {
+	receipt := deploymentReceipt{ServiceDeployment: task}
+	if task.ReceiptUnknown {
+		return receipt
+	}
 	if task.State == "blocked" || task.State == "failed" {
 		key := fmt.Sprintf("delivery:%d", task.PreparationID)
 		if task.ReleaseID > 0 {
@@ -267,6 +281,9 @@ func (s *Store) retryPreparationRefs(r *http.Request, task *ServiceDeployment, r
 	}
 	if count, err := updated.RowsAffected(); err != nil || count != 1 {
 		return ErrRunConflict
+	}
+	if task.Attempt > 0 {
+		task.Attempt++
 	}
 	task.State, task.Stage, task.Message = "running", "prepare", "已恢复原准备单，等待重新读取冻结分支"
 	task.Revision++

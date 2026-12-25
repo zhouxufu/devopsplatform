@@ -444,6 +444,9 @@ func (s *Store) advanceChangeDeployment(mux *http.ServeMux, r *http.Request, t *
 		if !t.stoppedForBuild() || !s.canFollowBuildRetry(t, s.CodePreparation(t.CodeID)) {
 			return nil
 		}
+		if t.Attempt > 0 {
+			t.Attempt++
+		}
 		t.State, t.Stage = "running", "building"
 	}
 	now := time.Now().Unix()
@@ -745,6 +748,7 @@ func (s *Store) recoverChangeDispatch(t *ServiceDeployment) error {
 	}
 	t.LeaseUntil = 0
 	if !recovered {
+		t.ReceiptUnknown = true
 		t.State = "blocked"
 		t.Message = "上次操作的回执尚未核实，请核对原执行记录"
 	} else {

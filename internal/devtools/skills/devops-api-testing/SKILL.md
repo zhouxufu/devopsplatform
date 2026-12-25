@@ -2,7 +2,7 @@
 name: devops-api-testing
 description: 通过研发效能平台 MCP 创建或修改接口测试用例、测试集与画布，编排条件、并行与汇合，执行回归、检索报告和停止指定运行。适用于平台接口测试与回归任务；普通编码或文档维护不自动创建或执行测试。
 metadata:
-  version: "1.10.0"
+  version: "1.10.1"
 ---
 
 # 接口测试与画布
@@ -85,4 +85,4 @@ Dubbo 使用 `kind: "dubbo"` 节点和 `request.mode: "dubbo"`；HTTP 与 Dubbo 
 
 
 ## 统一交付回执
-发布、恢复、变更和测试相关结果优先读取平台返回的 `delivery_context` 或等价统一回执，版本为 `devops-delivery-context/v1`。使用 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids` 决定下一步；不要根据页面文案、工具名称或本地记忆自行推导状态。结果未知只查原证据，不重放写操作；未核实证据不得标记成功。
+按 `devops-delivery-context/v1` 读取 `delivery_context.task_ref`、`attempt` 和 `evidence`，使用 `delivery_context.decision` 对象里的 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids`。差异只核对变化项、受影响项和共同条件。accepted 表示请求已接收，prepared 表示准备完成。referenced 要查子回执，recovery_release 仅覆盖原目标。等待人工或审批时跟踪原单。uncertain 只查原编号，禁止重放。按变更、环境与原执行单核对证据，人工处置单列，沿用原授权和权限校验。

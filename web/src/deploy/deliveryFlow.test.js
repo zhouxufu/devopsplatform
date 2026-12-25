@@ -42,3 +42,16 @@ test('准备和正式执行使用同一记录入口，接续由执行回执决�
  assert.equal(deliveryHash(prep),deliveryHash({id:34,record}))
  assert.equal(deliveryStateLabel({...prep,record:{...record,execution_id:0,status:'running'}}),'执行中')
 })
+
+import {serviceProgress} from './deliveryFlow.js'
+test('原回执待核对优先于旧动作，人工与审批分开',()=>{
+ const delivery_context={protocol_version:'devops-delivery-context/v1',decision:{decision:'uncertain'}}
+ const run={status:'running',record:{next_action:'重试'},delivery_context}
+ const view=deliveryFlow(run)
+ assert.equal(view.attention,true)
+ assert.match(view.next,/先核对/)
+ delivery_context.decision={decision:'requires_approval'}
+ assert.match(serviceProgress(run,{}),/审批/)
+ delivery_context.decision={decision:'in_progress',next_action:'wait_for_human'}
+ assert.match(serviceProgress(run,{}),/指定人员处理/)
+})

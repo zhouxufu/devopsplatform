@@ -25,3 +25,15 @@ func TestUncertainDeliveryContextNeverAllowsReplay(t *testing.T) {
 		}
 	}
 }
+
+func TestActionReceiptNeverReusesPreviewOnUncertainty(t *testing.T) {
+	for _, state := range []string{"uncertain", "executing", "future"} {
+		a := PlatformAction{ID: "original", State: state, Tool: "publish_delivery", Preview: map[string]any{"plan": map[string]any{"delivery_context": map[string]any{"state": "preview"}}}}
+		out := map[string]any{}
+		attachActionContext(&AccessToken{}, a, out)
+		c := mapValue(cloneJSON(out["delivery_context"]))
+		if c["task_ref"] != "action:original" || mapValue(c["decision"])["next_action"] != "read_original_receipt" {
+			t.Fatal(out)
+		}
+	}
+}

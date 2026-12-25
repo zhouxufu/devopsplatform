@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"logplatform/pkg/deliverycontext"
 )
 
 type ServiceDeploymentSpec struct {
@@ -41,6 +43,8 @@ type ServiceDeploymentGrant struct {
 	Digest              string                 `json:"digest"`
 }
 type ServiceDeployment struct {
+	Attempt             int64                  `json:"attempt,omitempty"`
+	ReceiptUnknown      bool                   `json:"receipt_unknown,omitempty"`
 	Artifacts           map[string]int64       `json:"artifacts,omitempty"`
 	Releases            map[string]int64       `json:"releases,omitempty"`
 	BuiltCommit         string                 `json:"built_commit,omitempty"`
@@ -261,6 +265,7 @@ func (s *Store) advanceServiceDeployment(t *ServiceDeployment, pr *PipelineRunne
 		if t.Stage == "build_dispatching" && t.RunID == 0 {
 			var id int64
 			if s.db.QueryRow(`SELECT id FROM pipeline_runs WHERE service=? AND trigger=? AND actor=? ORDER BY id DESC LIMIT 1`, spec.Service, "service-deployment:"+t.ID, t.Owner).Scan(&id) != nil {
+				t.ReceiptUnknown = true
 				return stop("blocked", "构建派发结果未知；请核对原操作，不会重发")
 			}
 			t.RunID = id
@@ -279,6 +284,7 @@ func (s *Store) advanceServiceDeployment(t *ServiceDeployment, pr *PipelineRunne
 			}
 			id, err := pr.StartWithOptions(s.GetService(spec.Service), false, PipelineRunOptions{BuildEnvironment: spec.Environment, Branch: t.Grant.Commit, Trigger: "service-deployment:" + t.ID}, t.Owner)
 			if err != nil {
+				t.ReceiptUnknown = true
 				return stop("blocked", "构建未完成派发核对："+err.Error())
 			}
 			t.RunID = id
@@ -318,6 +324,7 @@ func (s *Store) advanceServiceDeployment(t *ServiceDeployment, pr *PipelineRunne
 	// Serialize competing coordinators before dispatch. Unknown responses retain
 	// this state and are never retried; release creation atomically links the task.
 	if t.Stage == "release_dispatching" {
+		t.ReceiptUnknown = true
 		return stop("blocked", "原发布派发结果待核对，不会自动重新发布")
 	}
 	t.Stage = "release_dispatching"
@@ -396,9 +403,10 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 		}
 		deliveryJSON(w, struct {
 			*ServiceDeploymentGrant
-			DevelopmentReview *developmentReview `json:"development_review,omitempty"`
-			SQLReview         []sqlReviewHint    `json:"sql_review,omitempty"`
-		}{g, review, hints})
+			Context           *deliverycontext.Context `json:"delivery_context"`
+			DevelopmentReview *developmentReview       `json:"development_review,omitempty"`
+			SQLReview         []sqlReviewHint          `json:"sql_review,omitempty"`
+		}{g, grantContext(g), review, hints})
 	})
 	mux.HandleFunc("POST /api/service-deployments", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -418,7 +426,7 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 				deliveryWriteError(w, 409, "请求编号已用于其他授权")
 				return
 			}
-			deliveryJSON(w, old)
+			deliveryJSON(w, s.serviceDeploymentReceipt(old))
 			return
 		}
 		g, e := s.previewServiceDeploymentRequest(r, m, req.Spec)
@@ -430,7 +438,7 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 			deliveryWriteError(w, 409, "部署范围或分支提交已变化，请重新预览")
 			return
 		}
-		t := &ServiceDeployment{ID: req.ID, Owner: deliveryActor(r), Authority: r.Header.Get("X-Work-Loop-Authority"), AuthorityKeyID: r.Header.Get("X-Work-Loop-Key-ID"), Grant: *g, State: "running", Stage: "authorized", Message: "本次部署已授权，后台自动推进", ExpiresAt: time.Now().Add(time.Hour).Unix()}
+		t := &ServiceDeployment{Attempt: 1, ID: req.ID, Owner: deliveryActor(r), Authority: r.Header.Get("X-Work-Loop-Authority"), AuthorityKeyID: r.Header.Get("X-Work-Loop-Key-ID"), Grant: *g, State: "running", Stage: "authorized", Message: "本次部署已授权，后台自动推进", ExpiresAt: time.Now().Add(time.Hour).Unix()}
 		if (t.Authority != "page" && t.Authority != "mcp") || (t.Authority == "mcp" && t.AuthorityKeyID == "") {
 			deliveryWriteError(w, 403, "缺少可信授权来源")
 			return
@@ -449,7 +457,7 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 			return
 		}
 		s.Audit(t.Owner, "authorize", "service-deployment", t.ID, map[string]any{"digest": g.Digest})
-		deliveryJSON(w, t)
+		deliveryJSON(w, s.serviceDeploymentReceipt(t))
 	})
 	mux.HandleFunc("GET /api/service-deployments", func(w http.ResponseWriter, r *http.Request) {
 		rows, e := s.db.Query(`SELECT value FROM deploy_meta WHERE key LIKE 'service_deployment:%'`)
@@ -548,7 +556,7 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 			deliveryWriteError(w, 409, e)
 			return
 		}
-		deliveryJSON(w, t)
+		deliveryJSON(w, s.serviceDeploymentReceipt(t))
 	})
 	mux.HandleFunc("POST /internal/service-deployments/{id}/blocked", func(w http.ResponseWriter, r *http.Request) {
 		t := owned(w, r)
@@ -572,6 +580,6 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 			deliveryWriteError(w, 409, e)
 			return
 		}
-		deliveryJSON(w, t)
+		deliveryJSON(w, s.serviceDeploymentReceipt(t))
 	})
 }

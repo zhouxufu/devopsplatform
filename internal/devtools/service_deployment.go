@@ -2,10 +2,13 @@ package devtools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
 	"strconv"
+
+	"logplatform/pkg/deliverycontext"
 )
 
 func serviceDeploymentTools() []Tool {
@@ -121,7 +124,10 @@ func (s *ToolService) findChangeDeployment(ctx context.Context, t *AccessToken, 
 	if err = checkPublicationApps(t, mapValue(task["grant"])); err != nil {
 		return nil, err
 	}
-	return withPreparationRetry(task), nil
+	if owner := stringArg(task, "owner"); owner != "" && owner != t.Owner {
+		return nil, fmt.Errorf("原任务归属不匹配")
+	}
+	return attachServiceDeploymentContext(t, task), nil
 }
 
 func withPreparationRetry(task map[string]any) map[string]any {
@@ -130,6 +136,82 @@ func withPreparationRetry(task map[string]any) map[string]any {
 	}
 	return task
 }
+
+func serviceDeploymentContext(task map[string]any) *deliverycontext.Context {
+	id := stringArg(task, "id")
+	state := stringArg(task, "state")
+	grant := mapValue(task["grant"])
+	spec := mapValue(grant["spec"])
+	context := &deliverycontext.Context{
+		ProtocolVersion: deliverycontext.Version,
+		TaskRef:         "service-deployment:" + id,
+		PlanRevision:    deliveryContextID(task, "revision"),
+		PlanDigest:      stringArg(grant, "digest"),
+		State:           state,
+		Environment:     stringArg(spec, "environment"),
+		Services:        []string{},
+		Evidence:        []deliverycontext.EvidenceRef{},
+	}
+	if service := stringArg(spec, "service"); service != "" {
+		context.Services = append(context.Services, service)
+	}
+	context.Decision = deliverycontext.ServiceDecision(state, stringArg(task, "stage"), task["receipt_unknown"] == true)
+	context.Attempt = deliveryContextID(task, "attempt")
+	context.AddEvidence(deliverycontext.EvidenceRef{Ref: context.TaskRef, Kind: "service_deployment", OperationID: id, State: state, Digest: context.PlanDigest})
+	context.Link("preparation", "preparation", deliveryContextID(task, "preparation_id"), stringArg(task, "preparation_state"), "")
+	context.Link("delivery", "delivery_run", deliveryContextID(task, "delivery_id"), stringArg(task, "delivery_state"), "")
+	build := deliveryContextID(task, "run_id")
+	context.Link("build", "build", build, stringArg(task, "build_state"), "")
+	if failed := deliveryContextID(task, "failed_build_id"); failed != build {
+		context.Link("build", "build", failed, stringArg(task, "failed_build_state"), "")
+	}
+	context.Link("release", "application_release", deliveryContextID(task, "release_id"), stringArg(task, "release_state"), "")
+	context.Link("release", "recovery_release", deliveryContextID(mapValue(task["recovery"]), "release_id"), "success", "")
+	return context
+}
+
+// Prefer the platform projection. Legacy replies carry only references.
+func attachServiceDeploymentContext(t *AccessToken, task map[string]any) map[string]any {
+	id := stringArg(task, "id")
+	if id == "" {
+		return task
+	}
+	c := serviceDeploymentContext(task)
+	if raw := task["delivery_context"]; raw != nil {
+		var received deliverycontext.Context
+		data, err := json.Marshal(raw)
+		if err == nil && json.Unmarshal(data, &received) == nil && received.ProtocolVersion == deliverycontext.Version && received.TaskRef == c.TaskRef && received.State == c.State && received.PlanDigest == c.PlanDigest && received.PlanRevision == c.PlanRevision && received.Environment == c.Environment && received.Decision.Decision != "" {
+			c = &received
+		} else {
+			c.Decide(deliverycontext.DecisionForRunState("uncertain"))
+		}
+	}
+	evidence := c.Evidence
+	c.Evidence = nil
+	c.Decision.EvidenceRefs = nil
+	for _, e := range evidence {
+		if e.Environment != c.Environment || e.Service != "" && t.Allows(e.Service, c.Environment) != nil {
+			continue
+		}
+		if (e.Kind == "recovery_release" || e.Kind == "application_release") && !t.HasScope("releases:read") || e.Kind == "build" && !t.HasScope("builds:read") || e.Kind == "api_test_run" && !t.HasScope("apitests:read") {
+			continue
+		}
+		c.AddEvidence(e)
+	}
+	task["delivery_context"] = c
+	if task["recovery"] != nil || c.Decision.Decision == "uncertain" || !t.HasScope("delivery:execute") {
+		delete(task, "next_action")
+		delete(task, "retry_preparation_digest")
+		delete(task, "can_continue_after_build_retry")
+		if task["recovery"] != nil && !t.HasScope("releases:read") {
+			task["recovery"] = map[string]any{"covered": true}
+		}
+	} else if c.Decision.Decision == "blocked" {
+		withPreparationRetry(task)
+	}
+	return task
+}
+
 func (s *ToolService) callServiceDeployment(ctx context.Context, t *AccessToken, name string, args map[string]any) (any, error) {
 	id := stringArg(args, "task_id")
 	var task map[string]any
@@ -150,6 +232,9 @@ func (s *ToolService) callServiceDeployment(ctx context.Context, t *AccessToken,
 		}
 		task = mapValue(value)
 	}
+	if id == "" || stringArg(task, "id") != id {
+		return nil, fmt.Errorf("原任务身份不匹配")
+	}
 	spec := mapValue(mapValue(task["grant"])["spec"])
 	if stringArg(task, "owner") != t.Owner {
 		return nil, fmt.Errorf("仅原授权人可查看任务")
@@ -160,15 +245,15 @@ func (s *ToolService) callServiceDeployment(ctx context.Context, t *AccessToken,
 	if err := checkPublicationApps(t, mapValue(task["grant"])); err != nil {
 		return nil, err
 	}
-	if name == "get_service_deployment" {
-		if task["recovery"] != nil {
-			if !t.HasScope("releases:read") {
-				task["recovery"] = map[string]any{"covered": true}
-			}
-			delete(task, "next_action")
-			delete(task, "retry_preparation_digest")
-			return task, nil
+	attachServiceDeploymentContext(t, task)
+	decision := task["delivery_context"].(*deliverycontext.Context).Decision
+	if task["recovery"] != nil || decision.Decision == "uncertain" {
+		if name != "get_service_deployment" {
+			return nil, fmt.Errorf("请核对原部署回执")
 		}
+		return task, nil
+	}
+	if name == "get_service_deployment" {
 		if args["preview_preparation_retry"] == true && task["retry_preparation_digest"] != nil {
 			review, err := s.preparationRetryReview(ctx, t, task, map[string]any{"revision": task["revision"], "retry_preparation_digest": task["retry_preparation_digest"]})
 			if err != nil {
@@ -179,7 +264,7 @@ func (s *ToolService) callServiceDeployment(ctx context.Context, t *AccessToken,
 		if stringArg(task, "stage") == "waiting_conflict" && stringArg(task, "code_id") != "" {
 			task["next_action"] = map[string]any{"tool": "get_code_conflict", "arguments": map[string]any{"publication_task_id": id, "preparation_id": task["code_id"], "environment": spec["environment"]}}
 		}
-		if task["can_continue_after_build_retry"] == true {
+		if decision.Decision == "blocked" && task["can_continue_after_build_retry"] == true {
 			if t.HasScope("delivery:execute") {
 				task["next_action"] = map[string]any{"tool": "advance_service_deployment", "requires": "existing_delivery_instruction", "arguments": map[string]any{"task_id": id, "revision": task["revision"]}}
 			}
@@ -194,8 +279,8 @@ func (s *ToolService) callServiceDeployment(ctx context.Context, t *AccessToken,
 				}
 				service = failedService
 			}
-			releaseID, runID := intArg(task, "release_id", 0), intArg(task, "run_id", 0)
-			deliveryID := intArg(task, "delivery_id", 0)
+			releaseID, runID := deliveryContextID(task, "release_id"), deliveryContextID(task, "run_id")
+			deliveryID := deliveryContextID(task, "delivery_id")
 			switch {
 			case service == "" && deliveryID > 0:
 				task["diagnostics"] = map[string]any{"tool": "get_delivery_run", "arguments": map[string]any{"run_id": deliveryID, "environment": spec["environment"]}}
@@ -207,7 +292,7 @@ func (s *ToolService) callServiceDeployment(ctx context.Context, t *AccessToken,
 				task["diagnostics"] = map[string]any{"tool": "get_build_log", "arguments": map[string]any{"service": service, "build_id": runID}}
 			}
 		}
-		return withPreparationRetry(task), nil
+		return task, nil
 	}
 	body := map[string]any{"revision": args["revision"]}
 	if digest := stringArg(args, "retry_preparation_digest"); digest != "" {
@@ -220,5 +305,9 @@ func (s *ToolService) callServiceDeployment(ctx context.Context, t *AccessToken,
 			return s.previewPreparationRetry(t, review)
 		}
 	}
-	return s.platformRequest(ctx, t, "POST", "/api/service-deployments/"+id+"/advance", nil, body)
+	value, err := s.platformRequest(ctx, t, "POST", "/api/service-deployments/"+id+"/advance", nil, body)
+	if err != nil {
+		return nil, err
+	}
+	return attachServiceDeploymentContext(t, mapValue(value)), nil
 }

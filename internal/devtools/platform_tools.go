@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"logplatform/pkg/deliverycontext"
 	"logplatform/pkg/personnames"
 	"net/http"
 	"net/url"
@@ -269,7 +270,8 @@ func (s *ToolService) callPlatform(ctx context.Context, t *AccessToken, name str
 		if err != nil {
 			return nil, err
 		}
-		if existing["state"] == "running" || existing["retry_preparation_digest"] != nil {
+		ctxView, _ := existing["delivery_context"].(*deliverycontext.Context)
+		if existing["state"] == "running" || existing["retry_preparation_digest"] != nil || existing["recovery"] != nil || ctxView != nil && ctxView.Decision.Decision == "uncertain" {
 			return existing, nil
 		}
 	}

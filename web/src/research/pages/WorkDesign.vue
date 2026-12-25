@@ -303,6 +303,10 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
  :selected="selected" @locate="inspectReference"/>
 <aside v-else-if="reading" class="inspector">
  <p v-if="doc.links?.delivery" class="text-sm font-medium">交接依据 · 设计 v{{doc.revision}} · {{Object.keys(doc.links.delivery).length}} 项环境跟踪</p>
+ <Collapsible v-if="doc.links?.handoffs?.length" class="my-2">
+  <CollapsibleTrigger class="flex items-center gap-2 text-sm">接口对接清单 · {{doc.links.handoffs.length}}{{doc.links.more_handoffs?'+':''}} <ChevronRight :size="14"/></CollapsibleTrigger>
+  <CollapsibleContent><p v-for="entry in doc.links.handoffs" :key="entry.id" class="text-sm">清单 #{{entry.id}} · 修订 {{entry.revision}}</p></CollapsibleContent>
+ </Collapsible>
  <Collapsible v-if="doc.links?.auto?.length" :default-open="true" class="my-3">
   <CollapsibleTrigger class="flex items-center gap-2 text-sm font-medium">按应用自动归属 · {{doc.links.auto.length}} <ChevronRight :size="14"/></CollapsibleTrigger>
   <Button v-for="entry in doc.links.auto" :key="entry.ref" variant="ghost" class="h-auto w-full justify-start whitespace-normal py-2 text-left" @click="openWorkspace(...resourceLink({kind:'change',ref:entry.ref}))"><span><span class="block text-xs text-muted-foreground">#{{entry.ref.slice(7)}} · {{entry.service}}</span>{{entry.title}}</span></Button>

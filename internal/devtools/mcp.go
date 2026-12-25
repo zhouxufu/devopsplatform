@@ -130,7 +130,7 @@ func (h *MCPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if params.ProtocolVersion == "" {
 			params.ProtocolVersion = "2025-06-18"
 		}
-		instructions := "统一交付协议：devops-delivery-context/v1。优先读取 delivery_context 的 decision、next_action、evidence_refs、changed_ids、affected_ids、reused_ids；MCP 原样透传，Skill 不自行推断状态。\n" + serverInstructions
+		instructions := "统一交付协议：devops-delivery-context/v1。读取 delivery_context.decision 对象的 decision、next_action、evidence_refs、changed_ids、affected_ids、reused_ids。accepted 只说明请求已接收。等待人工或审批时查询原单，uncertain 只核对原回执。\n" + serverInstructions
 		if token.compactMCP {
 			instructions = compactInstructions + "\n" + instructions
 		}

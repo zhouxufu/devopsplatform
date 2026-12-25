@@ -90,6 +90,9 @@ func TestPublicationFromMCPConfirmationToBackground(t *testing.T) {
 	}
 	replacement := call("confirm_platform_action", confirm)
 	diff := mapValue(replacement["difference"])
+	if mapValue(mapValue(replacement["delivery_context"])["decision"])["decision"] != "requires_delta" {
+		t.Fatal("差异决策被旧预览覆盖", replacement["delivery_context"])
+	}
 	changed, _ := diff["changed"].([]any)
 	if len(changed) != 1 || intArg(mapValue(mapValue(changed[0])["after"]), "id", 0) != second.ID || intArg(diff, "unchanged_count", 0) != 1 || diff["review_shared_conditions"] != false || len(st.DeliveryRuns()) != 0 {
 		t.Fatal("单条修改应只确认该项，确认前不能创建执行单", diff)

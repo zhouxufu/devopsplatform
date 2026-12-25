@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"logplatform/pkg/deliverycontext"
 )
 
 func TestRecoveryAttentionSuppressesRetry(t *testing.T) {
@@ -25,8 +27,12 @@ func TestRecoveryAttentionSuppressesRetry(t *testing.T) {
 		}
 		result, err := service.callServiceDeployment(context.Background(), token, "get_service_deployment", map[string]any{"task_id": "example", "preview_preparation_retry": true})
 		task := mapValue(result)
-		if err != nil || task["recovery"] == nil || task["next_action"] != nil || task["diagnostics"] != nil || (mapValue(task["recovery"])["release_id"] != nil) != canRead {
+		context, ok := task["delivery_context"].(*deliverycontext.Context)
+		if err != nil || !ok || task["recovery"] == nil || task["next_action"] != nil || task["diagnostics"] != nil || (mapValue(task["recovery"])["release_id"] != nil) != canRead || context.Decision.Decision != "blocked" || context.Decision.NextAction != "inspect_original_receipt" {
 			t.Fatal(result, err)
+		}
+		if canRead && (len(context.Evidence) != 3 || context.Evidence[2].Ref != "release:70" || context.Evidence[2].Kind != "recovery_release" || context.Evidence[2].State != "success") {
+			t.Fatalf("recovery must remain a separate receipt: %+v", context.Evidence)
 		}
 	}
 }
@@ -84,7 +90,7 @@ func TestFailedServiceDeploymentPointsToOriginalEvidence(t *testing.T) {
 				w.WriteHeader(400)
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"id": "example", "owner": "alice", "state": "blocked", "run_id": 62, "release_id": scenario.id, "grant": map[string]any{"spec": map[string]any{"service": "orders", "environment": "dev"}}})
+			json.NewEncoder(w).Encode(map[string]any{"id": "example", "owner": "alice", "state": "blocked", "stage": "release_dispatching", "run_id": 62, "build_state": "failed", "delivery_id": 73, "delivery_state": "success", "release_id": scenario.id, "release_state": "waiting_manual", "grant": map[string]any{"spec": map[string]any{"service": "orders", "environment": "dev"}}})
 		}))
 		svc := NewToolService(Upstreams{Deploy: backend.URL})
 		token := &AccessToken{Owner: "alice", verified: true, Applications: []string{"orders"}, Environments: []string{"dev"}, Scopes: []string{"delivery:read", "changes:read", scenario.scope}}
@@ -94,11 +100,36 @@ func TestFailedServiceDeploymentPointsToOriginalEvidence(t *testing.T) {
 			if err != nil || stringArg(diagnostics, "tool") != scenario.tool {
 				t.Fatalf("expected %q for release %d, got %v %v", scenario.tool, scenario.id, result, err)
 			}
+			context, ok := mapValue(result)["delivery_context"].(*deliverycontext.Context)
+			if !ok || context.TaskRef != "service-deployment:example" || context.Decision.NextAction != "inspect_original_receipt" {
+				t.Fatalf("service deployment must expose the shared blocked decision: %v", context)
+			}
+			if context.Decision.Decision != "blocked" {
+				t.Fatalf("blocked service deployment has unexpected decision: %+v", context.Decision)
+			}
+			if len(context.Evidence) != 3 || context.Evidence[1].Ref != "delivery:73" || context.Evidence[1].State != "success" || scenario.scope == "builds:read" && (context.Evidence[2].Ref != "build:62" || context.Evidence[2].State != "failed") || scenario.scope == "releases:read" && (context.Evidence[2].Ref != "release:51" || context.Evidence[2].State != "waiting_manual") {
+				t.Fatalf("delivery and build evidence must keep their original identities: %+v", context.Evidence)
+			}
 			if scenario.tool == "get_build_log" && intArg(mapValue(diagnostics["arguments"]), "build_id", 0) != 62 {
 				t.Fatal("missing original pipeline run", diagnostics)
 			}
 		}
 		backend.Close()
+	}
+}
+
+func TestServiceDeploymentDecisionCoversApprovalAndTerminalStates(t *testing.T) {
+	cases := map[string]string{
+		"pending_approval": "requires_approval",
+		"waiting_manual":   "in_progress",
+		"success":          "complete",
+		"interrupted":      "blocked",
+		"future-state":     "uncertain",
+	}
+	for state, want := range cases {
+		if got := deliverycontext.DecisionForServiceDeploymentState(state).Decision; got != want {
+			t.Errorf("state %q mapped to %q, want %q", state, got, want)
+		}
 	}
 }
 
@@ -124,6 +155,10 @@ func TestServiceDeploymentBuildRetryContinuesOnlyOriginalGrant(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		context, ok := mapValue(result)["delivery_context"].(*deliverycontext.Context)
+		if !ok || context.Decision.Decision != "blocked" || context.Decision.NextAction != "inspect_original_receipt" {
+			t.Fatalf("build retry path lost its shared decision: %+v", context)
+		}
 		return mapValue(mapValue(result)["next_action"])
 	}
 	if got := read(); len(got) != 0 {
@@ -134,5 +169,25 @@ func TestServiceDeploymentBuildRetryContinuesOnlyOriginalGrant(t *testing.T) {
 	next := mapValue(action["arguments"])
 	if stringArg(action, "tool") != "advance_service_deployment" || stringArg(next, "task_id") != "example" || intArg(next, "revision", 0) != 7 {
 		t.Fatal("expected the original authorized task and current revision", action)
+	}
+}
+
+func TestServiceDeploymentUnknownStopsWrite(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" {
+			t.Error("unexpected dispatch")
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": "task", "owner": "alice", "grant": map[string]any{"spec": map[string]any{"service": "orders", "environment": "test"}}, "retry_preparation_digest": "old"})
+	}))
+	defer server.Close()
+	svc := NewToolService(Upstreams{Deploy: server.URL})
+	token := &AccessToken{Owner: "alice", verified: true, Applications: []string{"orders"}, Environments: []string{"test"}, Scopes: []string{"delivery:read", "delivery:execute"}}
+	args := map[string]any{"task_id": "task", "revision": 1}
+	result, err := svc.callServiceDeployment(context.Background(), token, "get_service_deployment", args)
+	if err != nil || mapValue(result)["next_action"] != nil || mapValue(result)["retry_preparation_digest"] != nil {
+		t.Fatal(result, err)
+	}
+	if _, err := svc.callServiceDeployment(context.Background(), token, "advance_service_deployment", args); err == nil {
+		t.Fatal("missing state accepted")
 	}
 }

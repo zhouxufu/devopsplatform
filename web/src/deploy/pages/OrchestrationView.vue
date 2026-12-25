@@ -13,7 +13,7 @@ import {formatUnixTime} from '../../shared/datePresentation.js'
 import DeliveryFlowStatus from '../components/DeliveryFlowStatus.vue'
 import PreparationScopeNotice from '../components/PreparationScopeNotice.vue'
 import WorkDeliveryEditor from '../components/WorkDeliveryEditor.vue'
-import {deliveryHash,deliveryStateLabel} from '../deliveryFlow.js'
+import {deliveryHash,deliveryStateLabel,receiptDecision} from '../deliveryFlow.js'
 import DeliveryReviewContent from '../../research/components/DeliveryReviewContent.vue'
 import ManualPublicationPanel from '../components/ManualPublicationPanel.vue'
 import DeliveryDispatchSummary from '../components/DeliveryDispatchSummary.vue'
@@ -252,7 +252,7 @@ const manualRecovery=ref(null),recoveryComment=ref(''),recoveryArtifactConfirmed
 const recoveryDisabledReason=computed(()=>manualRecoveryBlocker({busy:busy.value,comment:recoveryComment.value,confirmArtifact:recoveryArtifactConfirmed.value}))
 const activeStep=computed(()=>scheduledStep(selected.value))
 const failedDeployment=computed(()=>{const step=selected.value?.plan?.execution_mode==='dependencies'?currentNode.value:activeStep.value;return step?.kind==='deploy'&&!step.manual_recovery&&(step.status==='failed'||children.value[step.release_id]?.status==='failed')?step:null})
-const canRecoverDeployment=computed(()=>canManage(selected.value)&&!control.value.message?.startsWith('操作人终止')&&failedDeployment.value===currentNode.value&&['failed','interrupted'].includes(children.value[currentNode.value?.release_id]?.status))
+const canRecoverDeployment=computed(()=>receiptDecision(selected.value)?.decision!=='uncertain'&&canManage(selected.value)&&!control.value.message?.startsWith('操作人终止')&&failedDeployment.value===currentNode.value&&['failed','interrupted'].includes(children.value[currentNode.value?.release_id]?.status))
 function runState(run){if(run?.plan?.execution_mode==='dependencies'||run?.status==='failed')return run.status;if(run?.status==='success'&&run.steps?.some(step=>step.manual_recovery))return 'manual_completion';const step=scheduledStep(run);return run?.status==='running'&&step?.kind==='deploy'&&(step.status==='failed'||run===selected.value&&children.value[step.release_id]?.status==='failed')?'paused':run?.status}
 function recoveryRequest(step){return {node_id:step.node_id,service:step.service,release_id:step.release_id,revision:selected.value.revision,digest:selected.value.digest}}
 async function retryDeployment(){await task(async()=>{const original=recoveryRequest(currentNode.value),runID=selected.value.id;const summary=await api('api/delivery/runs/'+runID+'/retry-preview?'+new URLSearchParams({node_id:original.node_id,service:original.service,release_id:original.release_id}));if(!await confirmDelivery('应用：'+summary.service+'；原制品：'+summary.version+' / #'+summary.artifact_id+'。\n重试目标：'+summary.targets.join('、')+'；跳过已成功目标 '+summary.skipped+' 个。\n会创建新的子发布单，保留原尝试和日志；其他步骤不重跑。','重试发布',{confirmButtonText:'确认重试发布'}))return;await post('api/delivery/runs/'+runID+'/retry-deployment',{...original,revision:summary.revision,digest:summary.digest,confirm:true});await refreshDetail();toast('已启动当前应用重试；其他步骤进度保留','success')})}

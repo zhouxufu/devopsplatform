@@ -1,6 +1,7 @@
 <script setup>
 import {computed, inject, onBeforeUnmount, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
+import {serviceProgress,receiptDecision} from '../deliveryFlow.js'
 import DeliveryDispatchSummary from './DeliveryDispatchSummary.vue'
 import SQLReviewNotice from './SQLReviewNotice.vue'
 import OptionPicker from '../../shared/components/OptionPicker.vue'
@@ -42,7 +43,7 @@ async function preview(){
     const {service,environment,change_id}=spec.value
     const existing=change_id&&await api('api/service-deployments/by-change?'+new URLSearchParams({service,environment,change_id}))
     if(seq!==sequence)return
-    if(existing?.state==='running'){await router.push({path:route.path,query:{...route.query,change_deployment:existing.id}});return}
+    if(existing?.state==='running'||existing?.recovery||receiptDecision(existing)?.decision==='uncertain'){await router.push({path:route.path,query:{...route.query,change_deployment:existing.id}});return}
     const value=await post('/preview',spec.value)
     if(seq!==sequence)return
     if(value.original_task_id){await router.push({path:route.path,query:{...route.query,change_deployment:value.original_task_id}});return}
@@ -88,7 +89,8 @@ onBeforeUnmount(()=>{sequence++;clearTimeout(timer)})
   <section class="my-3 space-y-3 rounded-lg border p-4" aria-label="整次变更发布">
     <template v-if="taskId">
       <header class="flex items-center justify-between gap-3"><h3 class="font-semibold">发布进度</h3><Button variant="outline" :disabled="busy" @click="read">刷新状态</Button></header>
-      <p v-if="task" role="status">{{task.state==='blocked'?'发布待核对':task.state==='failed'?'发布失败':stages[task.stage]||task.stage}} · {{task.message}}</p>
+      <p v-if="task" role="status">{{serviceProgress(task,stages)}}<span v-if="task.delivery_context?.attempt"> · 第 {{task.delivery_context.attempt}} 次尝试</span> · {{task.message}}</p>
+      <p v-if="task?.recovery" class="text-sm">后续发布记录 ID {{task.recovery.release_id}} · {{task.recovery.summary}}</p>
       <p v-if="task" class="text-sm text-muted-foreground">{{task.grant.spec.environment}} <span v-if="task.grant.spec.change_id">· 变更 #{{task.grant.spec.change_id}}</span> <span v-if="task.preparation_id"> · 准备单 #{{task.preparation_id}}</span><span v-if="!task.artifacts && task.run_id"> · 构建记录 ID {{task.run_id}}</span><span v-if="!task.artifacts && task.artifact_id"> · 制品 #{{task.artifact_id}}</span><span v-if="!task.artifacts && task.release_id"> · 发布记录 ID {{task.release_id}}</span></p>
       <p v-for="(id,app) in task?.artifacts" :key="app">{{app}} · 制品 #{{id}} <span v-if="task.releases?.[app]">· 发布 #{{task.releases[app]}}</span></p>
       <div v-if="task?.preparation_id||task?.delivery_id" class="flex gap-2"><Button v-if="task.preparation_id" variant="outline" @click="router.push({path:route.path,query:{preparation:String(task.preparation_id)}})">查看准备单</Button><Button v-if="task.delivery_id" variant="outline" @click="router.push({path:route.path,query:{run:String(task.delivery_id)}})">查看执行单</Button></div>
