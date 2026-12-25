@@ -38,19 +38,7 @@ func deliveryContextFromRun(run map[string]any) *deliverycontext.Context {
 		}
 	}
 	state := stringArg(run, "status")
-	decision, next := "uncertain", "read_original_receipt"
-	switch state {
-	case "pending_approval", "awaiting_approval":
-		decision, next = "requires_approval", "wait_for_approval"
-	case "failed", "blocked", "interrupted", "cancelled", "canceled":
-		decision, next = "blocked", "inspect_original_receipt"
-	case "uncertain", "unknown", "":
-		decision, next = "uncertain", "read_original_receipt"
-	case "success", "completed":
-		decision, next = "complete", "none"
-	case "running", "waiting", "paused", "approved", "waiting_confirmation", "waiting_manual", "waiting_next_batch":
-		decision, next = "in_progress", "get_delivery_run"
-	}
+	decision := deliverycontext.DecisionForRunState(state)
 	refs := []deliverycontext.EvidenceRef{}
 	runID := deliveryContextID(run, "id")
 	if runID > 0 {
@@ -74,5 +62,10 @@ func deliveryContextFromRun(run map[string]any) *deliverycontext.Context {
 	for _, ref := range refs {
 		evidenceRefs = append(evidenceRefs, ref.Ref)
 	}
-	return &deliverycontext.Context{ProtocolVersion: "devops-delivery-context/v1", TaskRef: fmt.Sprintf("delivery:%d", runID), PlanRevision: deliveryContextID(run, "revision"), PlanDigest: stringArg(run, "digest"), State: state, SourceType: stringArg(mapValue(plan["scope"]), "type"), Environment: stringArg(mapValue(plan["environment"]), "name"), WorkItemIDs: workIDs, ChangeIDs: changeIDs, Services: services, Decision: deliverycontext.Decision{Decision: decision, NextAction: next, EvidenceRefs: evidenceRefs}, Evidence: refs}
+	taskRef := fmt.Sprintf("delivery:%d", runID)
+	if prep := deliveryContextID(plan, "preparation_run_id"); prep > 0 {
+		taskRef = fmt.Sprintf("delivery:%d", prep)
+	}
+	decision.EvidenceRefs = evidenceRefs
+	return &deliverycontext.Context{ProtocolVersion: "devops-delivery-context/v1", TaskRef: taskRef, PlanRevision: deliveryContextID(run, "revision"), PlanDigest: stringArg(run, "digest"), State: state, SourceType: stringArg(mapValue(plan["scope"]), "type"), Environment: stringArg(mapValue(plan["environment"]), "name"), WorkItemIDs: workIDs, ChangeIDs: changeIDs, Services: services, Decision: decision, Evidence: refs}
 }

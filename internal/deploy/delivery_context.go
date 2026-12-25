@@ -48,5 +48,9 @@ func deliveryContextFor(req DeliveryRequest, plan *DeliveryPlan) *deliverycontex
 	for _, item := range evidence {
 		refs = append(refs, item.Ref)
 	}
-	return &deliverycontext.Context{ProtocolVersion: deliveryContextProtocol, PlanDigest: plan.RequestDigest, State: state, SourceType: req.SourceType, Environment: plan.Environment.Name, WorkItemIDs: workItemIDs, ChangeIDs: changeIDs, Services: services, Decision: deliverycontext.Decision{Decision: decision, NextAction: nextAction, Reason: reason, EvidenceRefs: refs}, Evidence: evidence}
+	taskRef := ""
+	if plan.PreparationRunID > 0 {
+		taskRef = fmt.Sprintf("delivery:%d", plan.PreparationRunID)
+	}
+	return &deliverycontext.Context{ProtocolVersion: deliveryContextProtocol, TaskRef: taskRef, PlanDigest: plan.RequestDigest, State: state, SourceType: req.SourceType, Environment: plan.Environment.Name, WorkItemIDs: workItemIDs, ChangeIDs: changeIDs, Services: services, Decision: deliverycontext.Decision{Decision: decision, NextAction: nextAction, Reason: reason, EvidenceRefs: refs}, Evidence: evidence}
 }

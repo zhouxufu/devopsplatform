@@ -1,5 +1,7 @@
 package deliverycontext
 
+import "strings"
+
 // EvidenceRef identifies an auditable fact without embedding sensitive payloads.
 type EvidenceRef struct {
 	Ref         string `json:"ref"`
@@ -40,4 +42,20 @@ type Context struct {
 	Services        []string      `json:"services,omitempty"`
 	Decision        Decision      `json:"decision"`
 	Evidence        []EvidenceRef `json:"evidence,omitempty"`
+}
+
+func DecisionForRunState(value string) Decision {
+	state := strings.ToLower(strings.TrimSpace(value))
+	switch state {
+	case "pending_approval", "awaiting_approval":
+		return Decision{Decision: "requires_approval", NextAction: "wait_for_approval"}
+	case "failed", "blocked", "interrupted", "cancelled", "canceled":
+		return Decision{Decision: "blocked", NextAction: "inspect_original_receipt"}
+	case "success", "completed":
+		return Decision{Decision: "complete", NextAction: "none"}
+	case "running", "waiting", "paused", "approved", "waiting_confirmation", "waiting_manual", "waiting_next_batch":
+		return Decision{Decision: "in_progress", NextAction: "get_delivery_run"}
+	default:
+		return Decision{Decision: "uncertain", NextAction: "read_original_receipt"}
+	}
 }
