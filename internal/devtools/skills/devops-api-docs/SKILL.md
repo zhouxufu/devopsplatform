@@ -2,7 +2,7 @@
 name: devops-api-docs
 description: 通过研发效能平台 MCP 按应用和环境查询、整理、比较或上报 OpenAPI 接口文档，检查业务分组与接口标题，处理重复快照及确认回执。适用于接口文档同步、版本差异和文档上报请求；普通接口编码或接口测试不自动上传。
 metadata:
-  version: "1.6.0"
+  version: "1.7.0"
 ---
 
 # 接口文档维护
@@ -87,3 +87,7 @@ metadata:
 ## Dubbo 文档
 
 HTTP 为默认协议。查询 Dubbo 时对 `list_api_documents`、`search_api_operations` 明确传 `protocol: "dubbo"`，按返回的 `dubbo:` 方法 ID 读取，不把 Java 方法伪装成 HTTP 路径。导入与局部修改仍使用原上报／修订预览流程。原生格式与示例见 [Dubbo 文档](references/dubbo.md)。Nacos 服务注册只能证明接口发现，不提供完整业务字段说明；缺失的参数／返回结构从实际 Java 契约和注释整理，不凭注册信息臆造。
+
+
+## 统一交付回执
+发布、恢复、变更和测试相关结果优先读取平台返回的 `delivery_context` 或等价统一回执，版本为 `devops-delivery-context/v1`。使用 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids` 决定下一步；不要根据页面文案、工具名称或本地记忆自行推导状态。结果未知只查原证据，不重放写操作；未核实证据不得标记成功。

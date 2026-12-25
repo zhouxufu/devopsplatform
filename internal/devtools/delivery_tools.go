@@ -175,6 +175,11 @@ func (s *ToolService) deliveryPreview(ctx context.Context, t *AccessToken, phase
 			return nil, err
 		}
 	}
+	if context := plan["delivery_context"]; context != nil {
+		if response, ok := v.(map[string]any); ok {
+			response["delivery_context"] = context
+		}
+	}
 	return v, nil
 }
 

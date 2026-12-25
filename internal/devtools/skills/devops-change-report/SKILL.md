@@ -2,7 +2,7 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.18.0"
+  version: "2.19.0"
 ---
 
 # 研发变更登记
@@ -164,3 +164,7 @@ metadata:
 用户明确要求重试，先用 `get_platform_action`、`get_service_deployment` 找原操作和任务。原任务返回 `retry_preparation_digest` 时，核对原任务、修订及用户要重试的范围，直接执行其 `next_action`，从原准备单恢复只读分支预览。超时或结果未知时只查回执。发布预览返回 `revalidate_on_confirm` 时，未提交的原编号会在确认时自动重新预检。原发布指令仍有效且内容一致，直接沿用原编号，不因时间流逝再次询问。差异预览沿用返回的新编号，已同意同一差异时不再询问。旧版预览过期且确认从未提交时重新预览，比对之前冻结的提交、制品与摘要。出现实质变化时只询问差异及受影响的公共条件；批准后沿原完整批次继续。生产、受保护环境、他人审批和人工验收沿用指定人员的流程。
 
 只要求就绪时使用 `mark_independent_changes_ready`，只读核对用 `preview_delivery`。校验失败定位具体编号。收到 `difference` 后用新 `confirmation_id` 提交用户批准的差异，未变项保留。只有用户明确选择拆分时才缩小范围。
+
+
+## 统一交付回执
+发布、恢复、变更和测试相关结果优先读取平台返回的 `delivery_context` 或等价统一回执，版本为 `devops-delivery-context/v1`。使用 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids` 决定下一步；不要根据页面文案、工具名称或本地记忆自行推导状态。结果未知只查原证据，不重放写操作；未核实证据不得标记成功。

@@ -2,7 +2,7 @@
 name: devops-code-recovery
 description: 通过研发效能平台 MCP 读取原交付任务的冻结冲突上下文，在本地独立 Git 工作区解决冲突，预览冲突解决提交，经授权推送并恢复原任务。适用于用户明确要求处理交付代码冲突或恢复原代码准备；普通编码、变更登记不自动合并、推送或构建。
 metadata:
-  version: "1.1.1"
+  version: "1.2.0"
 ---
 
 # 原交付代码冲突恢复
@@ -25,3 +25,7 @@ metadata:
 3. 平台自行核验远端提交、冻结范围和构建配置；不能用 Agent 的“已解决”或测试回执替代。`stale` / 修订、目标提交变化时重新核对并生成新预览，不能只替换版本号继续旧确认。
 4. 确认后返回 `executing` / `uncertain`，或超时/断连时，使用同一 confirmation_id 调用 `get_platform_action`，并用 `get_code_preparation` 查询原任务。不得新建任务、重新推送或自动再次恢复。
 5. 报告原任务与构建状态、制品或下一人工节点及原交付地址。整次发布由后台沿用原授权继续；读取原发布回执报告结果。独立代码准备只报告构建回执。
+
+
+## 统一交付回执
+发布、恢复、变更和测试相关结果优先读取平台返回的 `delivery_context` 或等价统一回执，版本为 `devops-delivery-context/v1`。使用 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids` 决定下一步；不要根据页面文案、工具名称或本地记忆自行推导状态。结果未知只查原证据，不重放写操作；未核实证据不得标记成功。

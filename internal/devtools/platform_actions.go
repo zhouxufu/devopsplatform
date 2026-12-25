@@ -441,6 +441,9 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 		result["release_instruction_scope"] = scope
 		result["warning"] = "核对此预览与用户明确的本次发布指令。范围、环境、资源写入与顺序均获授权时，携带匹配的 release_instruction 调用 confirm_platform_action，无需再询问。仅登记、预览或有差异时不得沿用。"
 	}
+	if context := publicationDeliveryContext(a.Preview["plan"]); context != nil {
+		result["delivery_context"] = context
+	}
 	return describePublication(a, describeInstruction(a, result)), nil
 }
 func (s *TokenStore) addAction(a PlatformAction) error {
@@ -531,6 +534,11 @@ func (s *TokenStore) actionStatus(t *AccessToken, id string) (any, error) {
 				}
 			}
 			receipt := map[string]any{"confirmation_id": a.ID, "tool": a.Tool, "state": a.State, "expires_at": a.ExpiresAt, "result": a.Result, "error": a.Error, "reason": a.ConfirmationReason, "consent_source": a.ConsentSource, "message": "executing / uncertain 表示须先核对平台记录，不得重新发送写入；Bug 操作可使用同 ID 查询来源回写记录。"}
+			if run := mapValue(a.Result); run != nil && deliveryContextID(run, "id") > 0 && mapValue(run["plan"]) != nil && (a.Tool == "publish_delivery" || a.Tool == "create_delivery_run") {
+				receipt["delivery_context"] = deliveryContextFromRun(run)
+			} else if context := publicationDeliveryContext(a.Preview["plan"]); context != nil {
+				receipt["delivery_context"] = context
+			}
 			if a.State == "uncertain" && a.Path == "/api/service-deployments" && strings.Contains(a.Error, "不能另起流程") {
 				review := publicationReviewRows(publicationActionReview(a))
 				if len(review) == 1 {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -58,6 +59,13 @@ func TestPublicationFromMCPConfirmationToBackground(t *testing.T) {
 	}
 	req := map[string]any{"environment": "test", "source_change_ids": []any{float64(c.ID), float64(second.ID)}, "reason": "隔离验证", "order_confirmed": true}
 	preview := call("publish_delivery", map[string]any{"request": req})
+	context := mapValue(preview["delivery_context"])
+	if stringArg(context, "protocol_version") != "devops-delivery-context/v1" || stringArg(context, "environment") != "test" || stringArg(context, "state") != "preview" {
+		t.Fatal("发布预览缺少统一交付上下文", preview["delivery_context"])
+	}
+	if nested := publicationDeliveryContext(mapValue(preview["preview"])["plan"]); nested == nil {
+		t.Fatal("发布预览上下文应与原始计划一致")
+	}
 	id := stringArg(preview, "confirmation_id")
 	if id == "" || len(st.DeliveryRuns()) != 0 {
 		t.Fatal("preview created a run or missing confirmation")
@@ -93,11 +101,20 @@ func TestPublicationFromMCPConfirmationToBackground(t *testing.T) {
 	}
 	expirePublicationFixture(t, store, nextID)
 	confirm["confirmation_id"] = nextID
-	call("confirm_platform_action", confirm)
+	confirmed := call("confirm_platform_action", confirm)
 	call("confirm_platform_action", confirm)
 	runs := st.DeliveryRuns()
 	if len(runs) != 1 || len(st.DeliveryRun(runs[0].ID).Plan.Scope.Changes) != 2 || st.DeliveryControl(runs[0].ID).State != "running" {
 		t.Fatal("missing original coordinator", runs)
+	}
+	confirmedContext := mapValue(confirmed["delivery_context"])
+	if stringArg(confirmedContext, "task_ref") != fmt.Sprintf("delivery:%d", runs[0].ID) || stringArg(confirmedContext, "state") != "approved" || stringArg(mapValue(confirmedContext["decision"]), "next_action") != "get_delivery_run" {
+		t.Fatal("确认回执应引用实际运行状态，不得将已接收请求误报为完成", confirmed["delivery_context"])
+	}
+	receipt := call("get_delivery_run", map[string]any{"run_id": float64(runs[0].ID), "environment": "test"})
+	runContext := mapValue(receipt["delivery_context"])
+	if stringArg(runContext, "task_ref") != fmt.Sprintf("delivery:%d", runs[0].ID) || stringArg(runContext, "environment") != "test" || len(anySlice(runContext["change_ids"])) != 2 {
+		t.Fatal("执行单查询没有返回原范围的统一上下文", receipt["delivery_context"])
 	}
 	resp, e := http.NewRequest("GET", up.URL+"/api/delivery/publications", nil)
 	if e != nil {

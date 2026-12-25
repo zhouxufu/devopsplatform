@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strconv"
 	"time"
 )
 
@@ -59,7 +61,7 @@ func publicationReviewRows(review map[string]any) map[int64]map[string]any {
 	items, _ := review["items"].([]any)
 	for _, raw := range items {
 		item := mapValue(raw)
-		rows[intArg(item, "id", 0)] = item
+		rows[integerValue(item["id"])] = item
 	}
 	return rows
 }
@@ -71,7 +73,7 @@ func publicationChanges(previous, current map[string]any) map[string]any {
 	items, _ := current["items"].([]any)
 	for _, raw := range items {
 		after := mapValue(raw)
-		id := intArg(after, "id", 0)
+		id := integerValue(after["id"])
 		before := old[id]
 		if before == nil {
 			changed = append(changed, map[string]any{"status": "added", "after": after})
@@ -84,17 +86,111 @@ func publicationChanges(previous, current map[string]any) map[string]any {
 	}
 	items, _ = previous["items"].([]any)
 	for _, raw := range items {
-		id := intArg(mapValue(raw), "id", 0)
+		id := integerValue(mapValue(raw)["id"])
 		if old[id] != nil {
 			changed = append(changed, map[string]any{"status": "removed", "before": old[id]})
 		}
 	}
-	shared := previous["context"] == nil || previous["context"] != current["context"] || len(changed) == 0
+	shared := previous["context"] == nil || previous["context"] != current["context"]
 	result := map[string]any{"changed": changed, "unchanged_count": unchanged, "review_shared_conditions": shared}
+	changedIDs := []int64{}
+	changedSet := map[int64]bool{}
+	for _, row := range changed {
+		entry := mapValue(row)
+		item := mapValue(entry["after"])
+		if item == nil {
+			item = mapValue(entry["before"])
+		}
+		if id := integerValue(item["id"]); id > 0 {
+			changedIDs = append(changedIDs, id)
+			changedSet[id] = true
+		}
+	}
+	reusedIDs := []int64{}
+	if rows, ok := current["items"].([]any); ok {
+		for _, raw := range rows {
+			id := integerValue(mapValue(raw)["id"])
+			if id > 0 && !containsInt64(changedIDs, id) {
+				reusedIDs = append(reusedIDs, id)
+			}
+		}
+	}
+	byID := map[int64]map[string]any{}
+	for _, raw := range currentItems(current) {
+		item := mapValue(raw)
+		byID[integerValue(item["id"])] = item
+	}
+	affected := map[int64]bool{}
+	for id := range changedSet {
+		affected[id] = true
+	}
+	previousByID := map[int64]map[string]any{}
+	for _, raw := range anySlice(previous["items"]) {
+		item := mapValue(raw)
+		previousByID[integerValue(item["id"])] = item
+	}
+	for expanded := true; expanded; {
+		expanded = false
+		for _, graph := range []map[int64]map[string]any{previousByID, byID} {
+			for id, item := range graph {
+				if affected[id] {
+					continue
+				}
+				for _, raw := range anySlice(item["prerequisites"]) {
+					if affected[integerValue(raw)] {
+						affected[id], expanded = true, true
+						break
+					}
+				}
+			}
+		}
+	}
+	affectedIDs := make([]int64, 0, len(affected))
+	for id := range affected {
+		affectedIDs = append(affectedIDs, id)
+	}
+	sort.Slice(affectedIDs, func(i, j int) bool { return affectedIDs[i] < affectedIDs[j] })
+	sort.Slice(changedIDs, func(i, j int) bool { return changedIDs[i] < changedIDs[j] })
+	sort.Slice(reusedIDs, func(i, j int) bool { return reusedIDs[i] < reusedIDs[j] })
+	decision, next := "requires_delta", "confirm_changed_items"
+	if shared {
+		decision, next = "requires_shared_recheck", "review_shared_conditions"
+	}
+	result["decision"] = map[string]any{"decision": decision, "changed_ids": changedIDs, "affected_ids": affectedIDs, "reused_ids": reusedIDs, "next_action": next}
 	if shared && previous["shared"] != nil && current["shared"] != nil {
 		result["shared_before"], result["shared_after"] = previous["shared"], current["shared"]
 	}
 	return result
+}
+
+func currentItems(review map[string]any) []any { rows, _ := review["items"].([]any); return rows }
+func anySlice(value any) []any                 { rows, _ := value.([]any); return rows }
+func integerValue(value any) int64 {
+	switch number := value.(type) {
+	case int64:
+		return number
+	case int:
+		return int64(number)
+	case float64:
+		return int64(number)
+	case json.Number:
+		parsed, _ := number.Int64()
+		return parsed
+	case string:
+		parsed, _ := strconv.ParseInt(number, 10, 64)
+		return parsed
+	default:
+		return 0
+	}
+}
+
+func containsInt64(values []int64, wanted int64) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *ToolService) refreshPublication(ctx context.Context, t *AccessToken, old *PlatformAction) (any, bool, error) {
@@ -175,7 +271,30 @@ func publicationConfirmation(a PlatformAction) map[string]any {
 	if a.Tool == "advance_service_deployment" {
 		return map[string]any{"confirmation_id": a.ID, "tool": a.Tool, "state": a.State, "expires_at": a.ExpiresAt, "difference": a.Preview["difference"], "warning": "在原准备单继续。核对应用、环境、变更、源提交及目标分支的新旧基线。如果用户已明确同意这份相同差异，直接确认本编号；若有新差异，只询问该差异。"}
 	}
-	return describePublication(a, map[string]any{"confirmation_id": a.ID, "state": a.State, "tool": a.Tool, "environment": a.Query.Get("environment"), "expires_at": a.ExpiresAt, "preview": a.Preview, "difference": a.Preview["difference"], "warning": "展示变化项及变化的公共条件。用户同意后确认本编号，按完整范围执行本次操作。"})
+	result := map[string]any{"confirmation_id": a.ID, "state": a.State, "tool": a.Tool, "environment": a.Query.Get("environment"), "expires_at": a.ExpiresAt, "preview": a.Preview, "difference": a.Preview["difference"], "warning": "展示变化项及变化的公共条件。用户同意后确认本编号，按完整范围执行本次操作。"}
+	if context := publicationDeliveryContext(a.Preview["plan"]); context != nil {
+		result["delivery_context"] = context
+	}
+	return describePublication(a, result)
+}
+
+func publicationDeliveryContext(value any) any {
+	current := value
+	for depth := 0; depth < 4; depth++ {
+		plan := mapValue(current)
+		if plan == nil {
+			return nil
+		}
+		if context := plan["delivery_context"]; context != nil {
+			return context
+		}
+		if nested := plan["plan"]; nested != nil {
+			current = nested
+			continue
+		}
+		return nil
+	}
+	return nil
 }
 
 func readinessReview(action PlatformAction) map[string]any {

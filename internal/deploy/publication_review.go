@@ -6,14 +6,15 @@ import (
 )
 
 type publicationReviewItem struct {
-	ID        int64                   `json:"id"`
-	Service   string                  `json:"service,omitempty"`
-	Kind      string                  `json:"kind"`
-	Title     string                  `json:"title"`
-	Summary   string                  `json:"summary,omitempty"`
-	Digest    string                  `json:"digest"`
-	MarkReady bool                    `json:"mark_ready,omitempty"`
-	Details   []publicationDifference `json:"details,omitempty"`
+	ID            int64                   `json:"id"`
+	Service       string                  `json:"service,omitempty"`
+	Kind          string                  `json:"kind"`
+	Title         string                  `json:"title"`
+	Summary       string                  `json:"summary,omitempty"`
+	Digest        string                  `json:"digest"`
+	MarkReady     bool                    `json:"mark_ready,omitempty"`
+	Details       []publicationDifference `json:"details,omitempty"`
+	Prerequisites []int64                 `json:"prerequisites,omitempty"`
 }
 
 type publicationReview struct {
@@ -131,7 +132,7 @@ func reviewPublication(plan *DeliveryPlan, shared any, repositories ...PreparedR
 			}
 			review.Items = append(review.Items, publicationReviewItem{
 				ID: change.ID, Service: change.Service, Kind: change.Kind, Title: change.Title, Summary: change.Summary,
-				Digest: digestJSON([]any{change, parts[change.ID]}), Details: details[change.ID], MarkReady: markReady,
+				Digest: digestJSON([]any{change, parts[change.ID]}), Details: details[change.ID], MarkReady: markReady, Prerequisites: prerequisiteIDs(change),
 			})
 			delete(parts, change.ID)
 		}
@@ -143,4 +144,13 @@ func reviewPublication(plan *DeliveryPlan, shared any, repositories ...PreparedR
 	}
 	review.Context = digestJSON([]any{common, shared, parts})
 	return review
+}
+
+func prerequisiteIDs(change Change) []int64 {
+	ids := make([]int64, 0, len(change.Prerequisites))
+	for _, prerequisite := range change.Prerequisites {
+		ids = append(ids, prerequisite.ChangeID)
+	}
+	slices.Sort(ids)
+	return ids
 }

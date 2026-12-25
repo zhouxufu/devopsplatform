@@ -584,6 +584,7 @@ func (s *ToolService) callPlatform(ctx context.Context, t *AccessToken, name str
 				return nil, fmt.Errorf("执行单与准备单关联不一致")
 			}
 			execution["preparation_steps"] = run["steps"]
+			execution["delivery_context"] = deliveryContextFromRun(execution)
 			return execution, nil
 		}
 		if parent := intArg(mapValue(run["plan"]), "preparation_run_id", 0); parent > 0 {
@@ -596,6 +597,7 @@ func (s *ToolService) callPlatform(ctx context.Context, t *AccessToken, name str
 			}
 			run["preparation_steps"] = preparation["steps"]
 		}
+		run["delivery_context"] = deliveryContextFromRun(run)
 		return run, nil
 	}
 	return nil, fmt.Errorf("未实现的工具")

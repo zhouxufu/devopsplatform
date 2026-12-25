@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"logplatform/pkg/deliverycontext"
 	"logplatform/pkg/workflownode"
 	"maps"
 	"net/http"
@@ -93,6 +94,7 @@ type DeliveryService struct {
 	DestinationDigest string             `json:"destination_digest"`
 }
 type DeliveryPlan struct {
+	DeliveryContext           *deliverycontext.Context `json:"delivery_context,omitempty"`
 	ReadyOnConfirm            publicationDrafts        `json:"mark_ready_on_confirm,omitempty"`
 	ExecutionMode             string                   `json:"execution_mode,omitempty"`
 	MaxActiveNodes            int                      `json:"max_active_nodes,omitempty"`
@@ -507,6 +509,7 @@ func (s *Store) resolveDelivery(req DeliveryRequest, manager *ReleaseManager, be
 		}
 	}
 	p := &DeliveryPlan{RequestDigest: deliveryRequestDigest(req), StrategyKind: draft.StrategyKind, StrategyVersion: draft.StrategyVersion, PolicySnapshot: &draft.PolicySnapshot, PolicyDigest: draft.PolicyDigest, CodePreparationID: req.CodePreparationID, Template: *tpl, Environment: *env, Reason: strings.TrimSpace(req.Reason), Nodes: nodes, Services: []DeliveryService{}, Blockers: []string{}, Warnings: []string{}}
+	defer func() { p.DeliveryContext = deliveryContextFor(req, p) }()
 	p.Scene, p.PreparationRunID = req.Scene, req.PreparationRunID
 	p.ReadyOnConfirm = req.readyDrafts
 	if err := configureDeliverySchedule(p, req); err != nil {

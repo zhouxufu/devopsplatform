@@ -1,6 +1,7 @@
 package devtools
 
 import (
+	"encoding/json"
 	"net/url"
 	"testing"
 )
@@ -31,5 +32,33 @@ func TestPublicationRenewalKeepsUncertainAndRejectsOtherTools(t *testing.T) {
 	}
 	if _, claimed, err := store.claimAction(tok, next.ID); err == nil || claimed {
 		t.Fatal("unrelated confirmation renewed")
+	}
+}
+
+func TestPublicationChangesDecisionIncludesAffectedAndReusedIDs(t *testing.T) {
+	before := map[string]any{"context": "same", "items": []any{map[string]any{"id": "1", "digest": "a", "prerequisites": []any{}}, map[string]any{"id": "2", "digest": "b", "prerequisites": []any{"1"}}, map[string]any{"id": "3", "digest": "c", "prerequisites": []any{"2"}}}}
+	after := map[string]any{"context": "same", "items": []any{map[string]any{"id": "1", "digest": "changed", "prerequisites": []any{}}, map[string]any{"id": "2", "digest": "b", "prerequisites": []any{"1"}}, map[string]any{"id": "3", "digest": "c", "prerequisites": []any{"2"}}}}
+	delta := publicationChanges(before, after)
+	decision := mapValue(delta["decision"])
+	if stringArg(decision, "decision") != "requires_delta" {
+		t.Fatalf("unexpected decision: %#v", decision)
+	}
+	for key, expected := range map[string][]int64{"changed_ids": {1}, "affected_ids": {1, 2, 3}, "reused_ids": {2, 3}} {
+		encoded, err := json.Marshal(decision[key])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		if err = json.Unmarshal(encoded, &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(expected) {
+			t.Fatalf("%s: got %v want %v", key, got, expected)
+		}
+		for index := range got {
+			if got[index] != expected[index] {
+				t.Fatalf("%s: got %v want %v", key, got, expected)
+			}
+		}
 	}
 }

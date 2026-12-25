@@ -2,7 +2,7 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.17.0"
+  version: "1.18.0"
 ---
 
 # 需求与 Bug 跟进
@@ -82,3 +82,7 @@ metadata:
 ## 范围变化与续授权
 
 使用 `reauthorize_work_loop(task_id, revision, spec)` 读取原授权与新范围差异，展示具体预览后调用 `confirm_platform_action`。结构变化只在未冻结开发阶段或旧轮次安全收敛后生效，必要时自动进入新轮次。续授权不解除未知操作保护、不代签审批、不重放原资源写入。原授权历史和每轮授权摘要保留；仅刷新任务修订不能替代确认。
+
+
+## 统一交付回执
+发布、恢复、变更和测试相关结果优先读取平台返回的 `delivery_context` 或等价统一回执，版本为 `devops-delivery-context/v1`。使用 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids` 决定下一步；不要根据页面文案、工具名称或本地记忆自行推导状态。结果未知只查原证据，不重放写操作；未核实证据不得标记成功。
