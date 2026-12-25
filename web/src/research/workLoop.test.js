@@ -12,6 +12,7 @@ test('工作项范围保留每个原编号，跟进只可选择本人授权应�
 test('自动推进只处理仍有效的运行中任务',()=>{
  const task={state:'running',stage:'delivery',paused:false,revoked:false}
  assert.equal(loopCanAdvance(task),true)
+ assert.equal(loopCanAdvance({...task,delivery_context:{decision:{decision:'uncertain'}}}),false)
  for(const state of ['blocked','waiting_human','developing','awaiting_acceptance','completed'])assert.equal(loopCanAdvance({...task,state}),false)
  assert.equal(loopCanAdvance({...task,paused:true}),false)
  assert.equal(loopCanAdvance({...task,revoked:true}),false)

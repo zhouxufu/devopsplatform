@@ -8,6 +8,24 @@ import (
 	"logplatform/pkg/deliverycontext"
 )
 
+func directStepOwners(items []designItem) map[string]string {
+	// Only an unambiguous direct declaration can fill an omitted step.
+	owners := map[string]string{}
+	for _, step := range items {
+		if step.Kind != "step" {
+			continue
+		}
+		for _, id := range step.Related {
+			if previous, seen := owners[id]; seen && previous != step.ID {
+				owners[id] = ""
+			} else {
+				owners[id] = step.ID
+			}
+		}
+	}
+	return owners
+}
+
 // Step ownership is explicit. A reference to an application alone never proves
 // that every change in that application implements this step.
 func designGroups(items []designItem) (map[string][]designItem, []string) {
@@ -15,6 +33,7 @@ func designGroups(items []designItem) (map[string][]designItem, []string) {
 	for _, item := range items {
 		index[item.ID] = item
 	}
+	owners := directStepOwners(items)
 	groups := map[string][]designItem{}
 	var unassigned []string
 	for _, item := range items {
@@ -22,6 +41,8 @@ func designGroups(items []designItem) (map[string][]designItem, []string) {
 		switch {
 		case item.Kind == "step":
 			step = item.ID
+		case (item.Kind == "test" || item.Kind == "change") && step == "":
+			step = owners[item.ID]
 		case item.Kind == "field" && step == "":
 			step = index[item.Table].Step
 		case item.Kind == "config" && step == "" && len(item.Related) == 1:
@@ -42,6 +63,7 @@ func stepFingerprints(items []designItem) map[string]string {
 	hashes := map[string]string{}
 	for _, item := range items {
 		item.Views = nil
+		item.Order = 0
 		hashes[item.ID] = digestJSON(item)
 	}
 	result := map[string]string{}
@@ -56,6 +78,16 @@ func stepFingerprints(items []designItem) map[string]string {
 				if key != "" {
 					facts[key] = hashes[key]
 				}
+			}
+		}
+		// A shared table may have no step of its own. Its fields and schema
+		// declarations still participate in every referencing step's baseline.
+		for _, item := range items {
+			if item.Kind == "field" && facts[item.Table] != "" {
+				facts[item.ID] = hashes[item.ID]
+			}
+			if item.Kind == "config" && strings.HasPrefix(item.Ref, "schema:") && facts[strings.TrimPrefix(item.Ref, "schema:")] != "" {
+				facts[item.ID] = hashes[item.ID]
 			}
 		}
 		result[step] = digestJSON(facts)
@@ -92,6 +124,12 @@ func designProgress(doc *workDesign) *deliverycontext.DesignProgress {
 	for _, env := range environments {
 		progress.Environments = append(progress.Environments, deliverycontext.DesignSummary{Environment: env})
 	}
+	codeServices := map[string]string{}
+	for _, change := range links.inventory {
+		if change.Kind == "code" {
+			codeServices[change.Ref] = change.Service
+		}
+	}
 	assigned := map[string]bool{}
 	for _, item := range doc.Items {
 		if item.Kind != "step" {
@@ -108,6 +146,9 @@ func designProgress(doc *workDesign) *deliverycontext.DesignProgress {
 				assigned[node.Ref] = true
 			case "test":
 				step.Tests = append(step.Tests, node.ID)
+				if node.Ref == "" {
+					step.MissingScenarios = append(step.MissingScenarios, node.ID)
+				}
 			}
 		}
 		if len(step.Changes) > 0 {
@@ -122,7 +163,7 @@ func designProgress(doc *workDesign) *deliverycontext.DesignProgress {
 			}
 		}
 		for i, env := range environments {
-			cell := stepProgress(doc, step, env)
+			cell := stepProgress(doc, step, env, codeServices)
 			step.Environments = append(step.Environments, cell)
 			summary := &progress.Environments[i]
 			if cell.Delivery == "covered" {
@@ -142,10 +183,27 @@ func designProgress(doc *workDesign) *deliverycontext.DesignProgress {
 		}
 	}
 	slices.Sort(progress.UnmappedChanges)
+	bindingOptions(doc, progress)
+	if links.comparison != nil {
+		current := links.baselines[doc.Revision]
+		for _, step := range progress.Steps {
+			if links.comparison[step.ID] != current[step.ID] {
+				progress.AffectedSteps = append(progress.AffectedSteps, step.ID)
+				progress.RegressionItems = append(progress.RegressionItems, step.Tests...)
+			}
+		}
+		for id := range links.comparison {
+			if _, ok := current[id]; !ok {
+				progress.AffectedSteps = append(progress.AffectedSteps, id)
+			}
+		}
+		slices.Sort(progress.AffectedSteps)
+		slices.Sort(progress.RegressionItems)
+	}
 	return progress
 }
 
-func stepProgress(doc *workDesign, step deliverycontext.DesignStep, env string) deliverycontext.DesignEnvironment {
+func stepProgress(doc *workDesign, step deliverycontext.DesignStep, env string, codeServices map[string]string) deliverycontext.DesignEnvironment {
 	links := doc.Links
 	cell := deliverycontext.DesignEnvironment{Environment: env, Delivery: "covered", Verification: "passed"}
 	if len(step.Changes) == 0 {
@@ -184,18 +242,15 @@ func stepProgress(doc *workDesign, step deliverycontext.DesignStep, env string) 
 				status = "unverified"
 			}
 			ended = max(ended, frozen.ended)
-			for _, change := range links.inventory {
-				if change.Ref != ref || change.Kind != "code" {
-					continue
-				}
-				artifact := frozen.artifacts[change.Service]
-				if prior, ok := artifacts[change.Service]; ok && (prior.ID != artifact.ID || prior.Digest != artifact.Digest) {
+			if service, ok := codeServices[ref]; ok {
+				artifact := frozen.artifacts[service]
+				if prior, ok := artifacts[service]; ok && (prior.ID != artifact.ID || prior.Digest != artifact.Digest) {
 					status = "conflict"
 				}
 				if artifact.ID <= 0 || artifact.Digest == "" {
 					status = "unverified"
 				}
-				artifacts[change.Service] = artifact
+				artifacts[service] = artifact
 			}
 			break
 		}

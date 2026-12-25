@@ -87,7 +87,7 @@ func (s *ToolService) agentCapabilities(t *AccessToken) any {
 		scopeConfirmation = "confirm_delivery_scope: assigned Key owner only, frozen preview then explicit user confirmation; no build/deployment"
 	}
 	return map[string]any{
-		"delivery_context_protocol": map[string]any{"version": "devops-delivery-context/v1", "fields": []string{"task_ref", "attempt", "plan_revision", "state", "evidence", "decision", "decision.next_action", "decision.evidence_refs", "decision.changed_ids", "decision.affected_ids", "decision.reused_ids", "design.steps", "design.environments", "design.unmapped_changes"}, "rule": "平台生成上下文、决策和证据摘要；MCP 原样透传，Skill 不自行推导状态。"},
+		"delivery_context_protocol": map[string]any{"version": "devops-delivery-context/v1", "fields": []string{"task_ref", "attempt", "plan_revision", "state", "evidence", "decision", "decision.next_action", "decision.evidence_refs", "decision.changed_ids", "decision.affected_ids", "decision.reused_ids", "design.steps", "design.environments", "design.unmapped_changes", "design.change_options", "design.steps.missing_scenarios", "design.affected_steps", "design.regression_items"}, "rule": "平台生成上下文、决策和证据摘要；MCP 原样透传，Skill 不自行推导状态。"},
 		"operation_instructions":    map[string]any{"preview_field": "operation_instruction_scope", "confirm_field": "operation_instruction", "compare_only": "operation_review_digest", "rule": "explicit matching user instruction, no additional chat approval; no replay, no production, no protected targets; saving never authorizes execution"},
 		"independent_session":       map[string]any{"restricted": requiresSessionRef(t), "readback": "list_development_sessions(ref)", "write": "save_work_loop_changes(session, content)"},
 		"tool_manifest_digest":      fingerprint(visible),

@@ -42,7 +42,12 @@ func (s *Store) workLoopResearchTask(t *WorkLoop) ResearchTask {
 		stage = t.Stage
 	}
 	task := ResearchTask{ID: "work-loop:" + t.ID, WorkLoopID: t.ID, SourceKind: "work-loop", Kind: "work-loop", WorkItemID: t.Grant.Spec.WorkItemID, Title: title, Owner: t.Owner, Status: t.State, Stage: stage, NextAction: t.Message, Environment: t.Grant.Spec.Environment, Services: t.Grant.Spec.Applications, Revision: t.Revision, UpdatedAt: t.UpdatedAt, At: t.UpdatedAt, ReadOnly: true, Assignees: []string{t.Owner}, Progress: fmt.Sprintf("第 %d 轮", len(t.Iterations))}
-	if t.State == "blocked" {
+	task.DeliveryContext = workLoopReceipt(t).Context
+	if task.DeliveryContext.Decision.Decision == "uncertain" {
+		task.Status = "blocked"
+		task.NextAction = task.DeliveryContext.Decision.Reason
+		task.BlockedReason = task.NextAction
+	} else if t.State == "blocked" {
 		task.BlockedReason = t.Message
 	}
 	return task
@@ -59,7 +64,7 @@ func (s *Store) workLoopAttentionTarget(actor, id string) (attentionTarget, erro
 	task.AttentionKey = task.ID
 	// Polling and CAS revisions do not resurrect dismissed events. A new state
 	// transition/iteration/authorization does, even if its eventual text is equal.
-	task.AttentionEvent = digestJSON([]any{t.ID, t.State, t.Stage, t.Message, len(t.Events), len(t.Iterations), t.Grant.Digest})
+	task.AttentionEvent = digestJSON([]any{t.ID, task.Status, t.Stage, task.NextAction, len(t.Events), len(t.Iterations), t.Grant.Digest})
 	canIgnore := t.State == "blocked" && (s.workLoopMayIterate(t) || t.Stage == "development" && t.current().PreparationID == 0 && t.current().DeliveryID == 0)
 	if t.Intent != nil && t.Intent.State == "dispatching" {
 		canIgnore = false
@@ -100,7 +105,7 @@ func (s *Store) projectWorkLoopTasks(actor, view string, tasks []ResearchTask, t
 		if !tracking && (view == "done") != terminal {
 			continue
 		}
-		if !tracking && view != "done" && loops[i].State == "running" {
+		if !tracking && view != "done" && task.Status == "running" {
 			continue
 		}
 		out = append(out, task)

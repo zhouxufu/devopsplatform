@@ -1,16 +1,29 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { ClipboardCheck } from '@lucide/vue'
-import { Button, Popover, PopoverTrigger, PopoverContent } from '../../shared/shadcn-ui.js'
+import OptionPicker from '../../shared/components/OptionPicker.vue'
+import { Button, Input, Popover, PopoverTrigger, PopoverContent } from '../../shared/shadcn-ui.js'
 import { matrixStatus } from '../developmentReport.js'
-import { designStatus, designAction } from '../designEvidence.js'
+import { designStatus, designAction, designBindings } from '../designEvidence.js'
 
-const props = defineProps({ progress: {type: Object, required: true}, items: Array })
-const emit = defineEmits(['locate'])
+const props = defineProps({ progress: {type: Object, required: true}, items: Array, review: Object, editable: Boolean, busy: Boolean, issue: String, stale: Boolean })
+const emit = defineEmits(['locate','bind','refresh'])
 const open = ref(false)
 const environment = ref('')
 const pendingOnly = ref(false)
 const index = computed(() => new Map(props.items.map(item => [item.id,item])))
+const editing = ref(false)
+const changes = ref(Object.create(null))
+const scenarios = ref(Object.create(null))
+const missing = computed(() => props.progress.steps.flatMap(step => step.missing_scenarios || []))
+const bindings = computed(() => designBindings(props.progress, changes.value, scenarios.value))
+function stepOptions(change) {
+  return props.progress.steps.map(step => {
+    const candidate = change.candidate_steps?.includes(step.id)
+    const name = index.value.get(step.id)?.title || step.id
+    return {value:step.id, label:candidate ? name + ' · 同应用' : name}
+  })
+}
 const summary = computed(() => props.progress.environments?.find(row => row.environment === environment.value) || props.progress.environments?.[0])
 const rows = computed(() => props.progress.steps.filter(step => !pendingOnly.value || !summary.value || summary.value.pending?.includes(step.id)).map(step => ({
   step, cell: step.environments?.find(cell => cell.environment === summary.value?.environment)
@@ -38,8 +51,29 @@ function locate(id) {
         <span>已交付 {{summary.delivered}} · 已验证 {{summary.verified}} · 待核对 {{summary.pending?.length || 0}}</span>
       </div>
       <p v-else class="text-muted-foreground">暂无可核对的环境记录</p>
+      <p v-if="review?.unavailable">本人研发记录暂时无法核对</p>
+      <p v-else-if="review">本人关联会话 · 待登记 {{review.missing || 0}} · 待复核 {{review.review || 0}}</p>
       <p v-if="progress.unmapped_changes?.length" class="break-words text-muted-foreground">待关联步骤的变更 {{progress.unmapped_changes.join('、')}}</p>
       <p v-if="progress.unassigned?.length" class="text-muted-foreground">{{progress.unassigned.length}} 项未分配步骤，单独核对</p>
+      <template v-if="editable && (missing.length || progress.change_options?.length)">
+        <Button variant="outline" size="sm" :aria-expanded="editing" @click="editing = !editing">
+          {{editing ? '收起关联' : '补充关联'}} · 变更 {{progress.change_options?.length || 0}} · 场景 {{missing.length}}
+        </Button>
+        <div v-if="editing" class="space-y-3 border-t pt-3">
+          <div v-for="change in progress.change_options" :key="change.ref" class="grid items-center gap-2 sm:grid-cols-2">
+            <span class="break-words">{{change.ref}} · {{change.title}}<span class="block text-xs text-muted-foreground">{{change.service}}</span></span>
+            <OptionPicker v-model="changes[change.ref]" :aria-label="change.ref+' 对应步骤'" :options="stepOptions(change)" all-label="选择业务步骤" :disabled="busy || stale"/>
+          </div>
+          <label v-for="item in missing" :key="item" class="grid items-center gap-2 sm:grid-cols-2">
+            {{index.get(item)?.title || item}}
+            <Input v-model="scenarios[item]" inputmode="numeric" placeholder="已有场景编号" :disabled="busy || stale"/>
+          </label>
+          <p v-if="!bindings" class="text-destructive" role="alert">请输入有效的场景编号</p>
+          <p v-if="issue" class="text-destructive" role="alert">{{issue}}</p>
+          <Button v-if="stale" size="sm" :disabled="busy" @click="emit('refresh')">重新读取设计</Button>
+          <Button v-else size="sm" :disabled="busy || !bindings?.length" @click="emit('bind',bindings)">保存关联 · {{bindings?.length || 0}} 项</Button>
+        </div>
+      </template>
       <p v-if="!rows.length">{{progress.steps.length ? '该环境下的步骤均已验证' : '暂无业务步骤'}}</p>
       <section v-for="{step,cell} in rows" :key="step.id" class="space-y-1 border-t pt-2">
         <div class="flex flex-wrap justify-between gap-2 items-baseline">

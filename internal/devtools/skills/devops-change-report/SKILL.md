@@ -2,7 +2,7 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.19.2"
+  version: "2.19.3"
 ---
 
 # 研发变更登记
@@ -170,3 +170,5 @@ metadata:
 按 `devops-delivery-context/v1` 读取 `delivery_context.task_ref`、`attempt` 和 `evidence`，使用 `delivery_context.decision` 对象里的 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids`。差异只核对变化项、受影响项和共同条件。accepted 表示请求已接收，prepared 表示准备完成。referenced 要查子回执，recovery_release 仅覆盖原目标。等待人工或审批时跟踪原单。uncertain 只查原编号，禁止重放。按变更、环境与原执行单核对证据，人工处置单列，沿用原授权和权限校验。
 
 在有工作项且具备读取权限时，get_task_context(design=true) 的 change_registration.design.delivery_context.design 按 steps 返回登记状态、分环境发布和测试证据。按各环境 decision.next_action 处理，verified 只适用于该步骤和环境。按明确的业务步骤绑定 change 条目。unmapped_changes 逐项核实归属，保留排除项。同一身份、范围、目标、内容和基线已获明确授权时复用原任务及确认编号，使用服务端提供的指令范围。只核对新增差异，审批和人工验收按原角色执行。
+
+核对 change_options 与 links.development_review。相同应用只提供候选步骤。归属已有明确依据时用 `save_work_design` 的 base_revision 和 bindings 批量关联 step、change_id，回读确认。

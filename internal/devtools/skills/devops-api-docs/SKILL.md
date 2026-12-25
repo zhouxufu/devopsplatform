@@ -2,7 +2,7 @@
 name: devops-api-docs
 description: 通过研发效能平台 MCP 按应用和环境查询、整理、比较或上报 OpenAPI 接口文档，检查业务分组与接口标题，处理重复快照及确认回执。适用于接口文档同步、版本差异和文档上报请求；普通接口编码或接口测试不自动上传。
 metadata:
-  version: "1.7.2"
+  version: "1.7.3"
 ---
 
 # 接口文档维护
@@ -93,3 +93,5 @@ HTTP 为默认协议。查询 Dubbo 时对 `list_api_documents`、`search_api_op
 按 `devops-delivery-context/v1` 读取 `delivery_context.task_ref`、`attempt` 和 `evidence`，使用 `delivery_context.decision` 对象里的 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids`。差异只核对变化项、受影响项和共同条件。accepted 表示请求已接收，prepared 表示准备完成。referenced 要查子回执，recovery_release 仅覆盖原目标。等待人工或审批时跟踪原单。uncertain 只查原编号，禁止重放。按变更、环境与原执行单核对证据，人工处置单列，沿用原授权和权限校验。
 
 在有工作项且具备读取权限时，get_task_context(design=true) 的 change_registration.design.delivery_context.design 按 steps 返回登记状态、分环境发布和测试证据。按各环境 decision.next_action 处理，verified 只适用于该步骤和环境。按 api.step 和 operation 核对当前契约与需求快照，契约变化时定位受影响步骤。同一身份、范围、目标、内容和基线已获明确授权时复用原任务及确认编号，使用服务端提供的指令范围。只核对新增差异，审批和人工验收按原角色执行。
+
+设计更新后用 `get_work_design(links=true,since=上次修订)` 读取 affected_steps 和 regression_items，按原接口、环境及文档修订核对影响，沿用有效确认。

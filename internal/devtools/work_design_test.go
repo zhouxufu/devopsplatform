@@ -96,6 +96,22 @@ func TestDesignMCPRealRoutes(t *testing.T) {
 	if !reflect.DeepEqual(original["items"], hist["items"]) || len(read()["items"].([]any)) != 2 {
 		t.Fatal("history or preserved entries lost")
 	}
+	change := &deploy.Change{Owner: "bob", Kind: "code", Title: "申请", Service: "shop", Reference: "feature/demo"}
+	if err := st.CreateChange(change); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetChangeWorkItems(change.ID, []int64{item.ID}); err != nil {
+		t.Fatal(err)
+	}
+	bindings := map[string]any{"base_revision": 2, "bindings": []any{map[string]any{"step": "a", "change_id": change.ID}}}
+	tok.Scopes = tok.Scopes[:2]
+	call(save, bindings, "变更读取权限")
+	tok.Scopes = append(tok.Scopes, "changes:read")
+	call(save, bindings, "")
+	progress := mapValue(mapValue(call(get, map[string]any{"links": true, "since": 2}, "")["delivery_context"])["design"])
+	if !reflect.DeepEqual(progress["affected_steps"], []any{"a"}) {
+		t.Fatal(progress)
+	}
 	tok.Applications = []string{"one"}
 	call(get, map[string]any{}, "跨应用")
 	tok.Applications = []string{"*"}

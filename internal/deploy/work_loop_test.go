@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -146,6 +148,44 @@ func TestWorkLoopWritebackIsAtomicForBugAndRequirement(t *testing.T) {
 		})
 	}
 }
+func TestWorkLoopProcessExitAfterDispatch(t *testing.T) {
+	const key = "DEVOPS_TEST_LOOP_EXIT_DIR"
+	id := strings.Repeat("b", 32)
+	if dir := os.Getenv(key); dir != "" {
+		store, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task := &WorkLoop{ID: id, Owner: "alice", Stage: "preparation", Iterations: []WorkLoopIteration{{Number: 1}},
+			Intent: &WorkLoopIntent{Name: "start_code", State: "dispatching", Body: json.RawMessage(`{"expected_revision":1}`)}}
+		if err := store.saveWorkLoop(task); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(17) // Deliberately bypass Store.Close and all cleanup.
+	}
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWorkLoopProcessExitAfterDispatch$")
+	cmd.Env = append(os.Environ(), key+"="+dir)
+	out, err := cmd.CombinedOutput()
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 17 {
+		t.Fatalf("%v %s", err, out)
+	}
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	task, err := store.workLoop(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(http.ResponseWriter, *http.Request) { t.Fatal("replayed after process exit") })
+	if err := store.advanceWorkLoop(mux, httptest.NewRequest("POST", "/", nil), task, nil, nil); err == nil || workLoopReceipt(task).Context.Decision.NextAction != "read_original_receipt" {
+		t.Fatal(err, task)
+	}
+}
+
 func TestWorkLoopLostDispatchDoesNotReplay(t *testing.T) {
 	s, _, task, _ := workLoopFixture(t, "bug")
 	task.Stage = "preparation"
@@ -459,5 +499,55 @@ func TestPausedDeliveryRecordsDraftWithoutResuming(t *testing.T) {
 	req["revision"] = after.Revision
 	if w := loopRequest(h, "POST", path, "alice", req); w.Code == 200 {
 		t.Fatal("revoked grant admitted a draft")
+	}
+}
+
+func TestWorkLoopReconcileNeverConfusesParallelProgress(t *testing.T) {
+	run := &DeliveryRun{Owner: "alice", Revision: 3, Digest: "d", Steps: []DeliveryStep{{NodeID: "ship", Service: "orders", Status: "pending"}, {NodeID: "ship", Service: "other", Status: "success"}, {NodeID: "approve", Reviews: []ApprovalDecision{{Actor: "bob", Approved: true, WorkItemIDs: []int64{28}}}}}}
+	check := func() bool { return loopNodeReceipt(run, "alice", "advance_delivery", "d", 2, "ship", "orders", nil) }
+	approved := func() bool { return loopNodeReceipt(run, "alice", "confirm_scope", "d", 2, "approve", "", []int64{28}) }
+	if check() || approved() {
+		t.Fatal("other target accepted")
+	}
+	run.Steps[0].Status = "success"
+	run.Steps[2].Reviews[0].Actor = "alice"
+	if !check() || !approved() {
+		t.Fatal("original receipt lost")
+	}
+	run.Steps[2].Reviews[0].WorkItemIDs = []int64{29}
+	if approved() {
+		t.Fatal("other scope accepted")
+	}
+	run.Digest = "new"
+	if check() {
+		t.Fatal("digest drift")
+	}
+}
+
+func TestWorkLoopPendingReceiptVisibleAndReadOnly(t *testing.T) {
+	s, h, task, _ := workLoopFixture(t, "requirement")
+	task.State = "running"
+	task.Intent = &WorkLoopIntent{Name: "start_code", State: "dispatching", Body: json.RawMessage(`{"expected_revision":1}`)}
+	if err := s.saveWorkLoop(task); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := s.projectWorkLoopTasks("alice", "active", nil, false)
+	if err != nil || len(tasks) != 1 || tasks[0].Status != "blocked" || tasks[0].DeliveryContext.Decision.Decision != "uncertain" {
+		t.Fatal(err, tasks)
+	}
+	path := "/api/work-loops/" + task.ID
+	for action, want := range map[string]int{"resume": 409, "next_iteration": 409, "reconcile": 200} {
+		out := loopRequest(h, "POST", path+"/control", "alice", map[string]any{"revision": task.Revision, "action": action})
+		if out.Code != want {
+			t.Fatal(action, out.Code, out.Body.String())
+		}
+	}
+	out := loopRequest(h, "POST", path+"/start", "alice", map[string]any{"revision": task.Revision, "summary": "test", "change_ids": task.current().ChangeIDs})
+	if out.Code != 409 {
+		t.Fatal(out.Code)
+	}
+	current, err := s.workLoop(task.ID)
+	if err != nil || current.Revision != task.Revision || current.Intent.State != "dispatching" {
+		t.Fatal(err, current)
 	}
 }

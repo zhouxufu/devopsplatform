@@ -51,6 +51,13 @@ func TestDesignBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	change := &deploy.Change{Kind: "code", Title: "新增认领校验", Service: "zfb-house", Reference: "feature/claim", Owner: "alice"}
+	if err := st.CreateChange(change); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetChangeWorkItems(change.ID, []int64{item.ID}); err != nil {
+		t.Fatal(err)
+	}
 	second := &deploy.WorkItem{Title: "重复提交时认领记录重复", Kind: "bug", Owner: "alice"}
 	if err := st.CreateWorkItem(second); err != nil {
 		t.Fatal(err)

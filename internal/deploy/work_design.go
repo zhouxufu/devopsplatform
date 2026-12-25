@@ -34,10 +34,11 @@ type designItem struct {
 	Order   int      `json:"order,omitempty"`
 }
 type designPatch struct {
-	Base   *int64       `json:"base_revision"`
-	Upsert []designItem `json:"upsert"`
-	Remove []string     `json:"remove"`
-	Note   string       `json:"note"`
+	Bindings []designBinding `json:"bindings,omitempty"`
+	Base     *int64          `json:"base_revision"`
+	Upsert   []designItem    `json:"upsert"`
+	Remove   []string        `json:"remove"`
+	Note     string          `json:"note"`
 }
 type designMeta struct {
 	Revision int64  `json:"revision"`
@@ -197,7 +198,7 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 			if write {
 				dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 				dec.DisallowUnknownFields()
-				if dec.Decode(&patch) != nil || dec.Decode(new(any)) != io.EOF || patch.Base == nil || *patch.Base < 0 || len(patch.Upsert)+len(patch.Remove) == 0 || utf8.RuneCountInString(patch.Note) > 500 {
+				if dec.Decode(&patch) != nil || dec.Decode(new(any)) != io.EOF || patch.Base == nil || *patch.Base < 0 || len(patch.Upsert)+len(patch.Remove)+len(patch.Bindings) == 0 || utf8.RuneCountInString(patch.Note) > 500 {
 					deliveryWriteError(w, 400, "需提供 base_revision 和增量条目，请检查结构、说明长度（500 字）及请求大小（1 MiB）")
 					return
 				}
@@ -312,6 +313,9 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 					s.checkDesign(&snapshot, actor, r.Header.Get("X-Role") == "admin", query)
 					s.loadDesignBaselines(&snapshot)
 					doc.Context = designContext(&snapshot)
+					if doc.Links.Changes != nil && doc.Context != nil {
+						doc.Links.Development = s.developmentReview(r.Context(), actor, doc.Context.ChangeIDs)
+					}
 					if r.Header.Get("X-Role") == "admin" && (query.Get("links") == "true" || query.Get("schema_env") != "") {
 						if err := s.liveDesign(r, &snapshot, query, actor); err != nil {
 							deliveryWriteError(w, 400, err)
@@ -325,6 +329,18 @@ func registerWorkDesign(mux *http.ServeMux, s *Store) {
 			if *patch.Base != doc.Revision {
 				deliveryWriteError(w, 409, fmt.Sprintf("设计已更新至 v%d，请读取差异后再保存，原草稿保留", doc.Revision))
 				return
+			}
+			if len(patch.Bindings) > 0 {
+				if len(patch.Upsert)+len(patch.Remove) > 0 {
+					deliveryWriteError(w, 400, "批量关联需独立提交")
+					return
+				}
+				rows, err := s.bindingRows(tx, &doc, actor, patch.Bindings)
+				if err != nil {
+					deliveryWriteError(w, 400, err)
+					return
+				}
+				patch.Upsert = rows
 			}
 			out, changed, warnings, e := mergeDesign(doc.Items, patch)
 			if e != nil {

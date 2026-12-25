@@ -315,7 +315,21 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 			deliveryWriteError(w, 409, "草稿登记只支持暂停、恢复或撤销")
 			return
 		}
+		if t.Intent != nil && t.Intent.State == "dispatching" && req.Action != "reconcile" && req.Action != "pause" && req.Action != "revoke" {
+			deliveryWriteError(w, 409, "原派发结果待核对，请先核对原回执")
+			return
+		}
 		switch req.Action {
+		case "reconcile":
+			// Read the original receipt only, including the source status for writeback.
+			if t.Intent != nil && t.Intent.State == "dispatching" {
+				if err := s.reconcilePendingWorkLoop(mux, r, t); err != nil {
+					deliveryWriteError(w, 409, err)
+					return
+				}
+			}
+			deliveryJSON(w, workLoopReceipt(t))
+			return
 		case "pause":
 			t.Paused = true
 			t.setState("paused", t.Stage, "已暂停新步骤派发；在途操作继续按原执行记录核对")
@@ -452,6 +466,10 @@ func registerWorkLoopRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, m 
 			Summary   string  `json:"summary"`
 		}
 		if !decode(w, r, &req) {
+			return
+		}
+		if t.Intent != nil && t.Intent.State == "dispatching" {
+			deliveryWriteError(w, 409, "请先核对原派发结果")
 			return
 		}
 		if t.Revision != req.Revision || t.Stage != "development" || strings.TrimSpace(req.Summary) == "" || len(req.Summary) > 4000 {

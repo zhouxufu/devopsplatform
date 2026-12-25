@@ -60,6 +60,9 @@ func TestDesignClosureFromFrozenRunAndPersonalRegression(t *testing.T) {
 	report := func(status, digest string, index bool) {
 		t.Helper()
 		r := apiTestRun{Scenario: true, CaseID: c.ID, CaseRevision: c.Revision, Owner: "alice", Status: status, Environment: "test", StartedAt: 20, EndedAt: 21, Targets: []apiScenarioRunTarget{{Service: "orders", Environment: "test", Target: apiTestTarget{ArtifactID: 21, ArtifactDigest: digest}}}}
+		if digest == "other-work" {
+			r.BugID = w.ID + 99
+		}
 		raw, _ := json.Marshal(r)
 		enc, err := st.encryptSecret(string(raw))
 		if err != nil {
@@ -90,6 +93,8 @@ func TestDesignClosureFromFrozenRunAndPersonalRegression(t *testing.T) {
 	report("success", "sha256:two", true)
 	expect("target_mismatch", "observe")
 	report("success", "sha256:one", true)
+	expect("passed", "verified")
+	report("failed", "other-work", true)
 	expect("passed", "verified")
 	if err := st.checkLoopDesign(task); err != nil {
 		t.Fatal(err)

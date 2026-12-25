@@ -25,6 +25,9 @@ type handoffReference struct {
 }
 
 type designEvidence struct {
+	Development *developmentReview `json:"development_review,omitempty"`
+
+	comparison    map[string]string
 	environments  []string
 	contracts     map[string]string
 	boundTests    map[string]bool

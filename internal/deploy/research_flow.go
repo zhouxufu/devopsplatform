@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"logplatform/pkg/deliverycontext"
 )
 
 func validateResearchNodes(nodes []DeliveryNode) error {
@@ -731,6 +733,8 @@ func (s *Store) advanceFrozenResearchFlow(ctx context.Context, v *DeliveryRun, a
 }
 
 type ResearchTask struct {
+	DeliveryContext *deliverycontext.Context `json:"delivery_context,omitempty"`
+
 	Recovering              bool               `json:"recovering,omitempty"`
 	Recovery                *attentionRecovery `json:"recovery,omitempty"`
 	CodeIssue               string             `json:"code_issue,omitempty"`

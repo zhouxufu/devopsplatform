@@ -41,18 +41,13 @@ func (s *Store) advanceWorkLoop(mux *http.ServeMux, r *http.Request, t *WorkLoop
 		return nil
 	}
 	if t.Intent != nil && t.Intent.State == "dispatching" {
-		if t.Intent.Name == "write_source" && t.current().SourceOperation != "" {
-			var op ResearchOperation
-			if e := loopCall(mux, r, "/api/research/operations/"+t.current().SourceOperation+"/reconcile", map[string]any{}, &op); e != nil {
-				return e
-			}
-		}
-		if e := s.reconcileWorkLoopIntent(t); e != nil {
+		if e := s.reconcilePendingWorkLoop(mux, r, t); e != nil {
 			return e
 		}
 		if t.Intent.State == "dispatching" {
 			return fmt.Errorf("上次 %s 结果待核对；保留原操作，不重复执行", t.Intent.Name)
 		}
+		return nil
 	}
 	if t.Stage == "development" {
 		return nil
@@ -381,6 +376,17 @@ func (s *Store) workLoopEvidence(t *WorkLoop) error {
 	return nil
 }
 
+// Consult the original source operation and persist its receipt without dispatching another action.
+func (s *Store) reconcilePendingWorkLoop(mux *http.ServeMux, r *http.Request, t *WorkLoop) error {
+	if t.Intent.Name == "write_source" && t.current().SourceOperation != "" {
+		var op ResearchOperation
+		if e := loopCall(mux, r, "/api/research/operations/"+t.current().SourceOperation+"/reconcile", map[string]any{}, &op); e != nil {
+			return e
+		}
+	}
+	return s.reconcileWorkLoopIntent(t)
+}
+
 func (s *Store) reconcileWorkLoopIntent(t *WorkLoop) error {
 	i := t.Intent
 	it := t.current()
@@ -405,45 +411,84 @@ func (s *Store) reconcileWorkLoopIntent(t *WorkLoop) error {
 	}
 	var run *DeliveryRun
 	var body struct {
-		ClientRequestID  string `json:"client_request_id"`
-		Revision         int64  `json:"revision"`
-		ExpectedRevision int64  `json:"expected_revision"`
+		Digest           string  `json:"digest"`
+		NodeID           string  `json:"node_id"`
+		Service          string  `json:"service"`
+		WorkItemIDs      []int64 `json:"work_item_ids"`
+		ClientRequestID  string  `json:"client_request_id"`
+		Revision         int64   `json:"revision"`
+		ExpectedRevision int64   `json:"expected_revision"`
 	}
-	_ = json.Unmarshal(i.Body, &body)
+	if json.Unmarshal(i.Body, &body) != nil {
+		return fmt.Errorf("原任务派发记录无法核实")
+	}
 	switch i.Name {
 	case "create_preparation":
 		var id int64
 		if s.db.QueryRow(`SELECT run_id FROM research_flow_uses WHERE owner=? AND request_id=?`, t.Owner, body.ClientRequestID).Scan(&id) == nil {
-			it.PreparationID = id
 			run = s.DeliveryRun(id)
 		}
 	case "create_delivery":
 		var req DeliveryRequest
 		_ = json.Unmarshal(i.Body, &req)
 		run, _ = s.submittedPreflightRun(req, t.Owner)
-		if run != nil {
-			it.DeliveryID = run.ID
+		if run != nil && run.Plan.PreparationRunID != it.PreparationID {
+			return fmt.Errorf("交付回执与原准备单不匹配")
 		}
 	case "advance_preparation", "confirm_scope":
 		run = s.DeliveryRun(it.PreparationID)
-		if run != nil && run.Revision <= body.Revision {
-			run = nil
+		if !loopNodeReceipt(run, t.Owner, i.Name, body.Digest, body.Revision, body.NodeID, body.Service, body.WorkItemIDs) {
+			return nil
 		}
 	case "advance_delivery":
 		run = s.DeliveryRun(it.DeliveryID)
-		if run != nil && run.Revision <= body.Revision {
-			run = nil
+		if !loopNodeReceipt(run, t.Owner, i.Name, body.Digest, body.Revision, body.NodeID, body.Service, body.WorkItemIDs) {
+			return nil
 		}
 	case "start_code":
-		if p := s.CodePreparation(it.CodeID); p != nil && p.Revision > body.ExpectedRevision && p.State != "preview" {
+		if p := s.CodePreparation(it.CodeID); p != nil && p.Owner == t.Owner && p.ID == it.CodeID && loopPreparedScope(t, p) == nil && body.ExpectedRevision > 0 && p.Revision > body.ExpectedRevision && p.State != "preview" && p.State != "" {
 			i.State = "received"
 			return s.saveWorkLoop(t)
 		}
 	}
 	if run != nil {
+		if run.Owner != t.Owner || loopPlanScope(t, &run.Plan) != nil {
+			return fmt.Errorf("原回执与本轮授权范围不匹配")
+		}
+		switch i.Name {
+		case "create_preparation":
+			it.PreparationID = run.ID
+		case "create_delivery":
+			it.DeliveryID = run.ID
+		}
 		i.State = "received"
 		i.Result, _ = json.Marshal(run)
 		return s.saveWorkLoop(t)
 	}
 	return nil
+}
+
+// Another reviewer or a parallel node can also increment the run revision.
+func loopNodeReceipt(run *DeliveryRun, owner, action, digest string, revision int64, node, service string, work []int64) bool {
+	if run == nil || run.Owner != owner || revision <= 0 || run.Revision <= revision || digest == "" || run.Digest != digest || node == "" {
+		return false
+	}
+	for _, step := range run.Steps {
+		if step.NodeID != node || step.Service != service {
+			continue
+		}
+		if action == "confirm_scope" {
+			for _, review := range step.Reviews {
+				if review.Actor == owner && review.Approved && slices.Equal(review.WorkItemIDs, work) {
+					return true
+				}
+			}
+			return false
+		}
+		switch step.Status {
+		case "success", "failed", "running", "waiting", "manual_done":
+			return true
+		}
+	}
+	return false
 }

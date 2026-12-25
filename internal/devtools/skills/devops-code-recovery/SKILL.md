@@ -2,7 +2,7 @@
 name: devops-code-recovery
 description: 通过研发效能平台 MCP 读取原交付任务的冻结冲突上下文，在本地独立 Git 工作区解决冲突，预览冲突解决提交，经授权推送并恢复原任务。适用于用户明确要求处理交付代码冲突或恢复原代码准备；普通编码、变更登记不自动合并、推送或构建。
 metadata:
-  version: "1.2.2"
+  version: "1.2.3"
 ---
 
 # 原交付代码冲突恢复
@@ -31,3 +31,5 @@ metadata:
 按 `devops-delivery-context/v1` 读取 `delivery_context.task_ref`、`attempt` 和 `evidence`，使用 `delivery_context.decision` 对象里的 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids`。差异只核对变化项、受影响项和共同条件。accepted 表示请求已接收，prepared 表示准备完成。referenced 要查子回执，recovery_release 仅覆盖原目标。等待人工或审批时跟踪原单。uncertain 只查原编号，禁止重放。按变更、环境与原执行单核对证据，人工处置单列，沿用原授权和权限校验。
 
 在有工作项且具备读取权限时，get_task_context(design=true) 的 change_registration.design.delivery_context.design 按 steps 返回登记状态、分环境发布和测试证据。按各环境 decision.next_action 处理，verified 只适用于该步骤和环境。只在原任务和原轮次核对冻结设计、源提交、制品及失败节点。遇到 uncertain 只读原回执。同一身份、范围、目标、内容和基线已获明确授权时复用原任务及确认编号，使用服务端提供的指令范围。只核对新增差异，审批和人工验收按原角色执行。
+
+原跟进任务派发结果未知时用 `control_work_loop(action="reconcile",task_id,revision)` 核对原节点回执。核对后重读原任务决策，保留暂停状态。

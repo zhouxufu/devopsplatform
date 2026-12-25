@@ -26,6 +26,7 @@ const work=ref(null),latest=ref(null),history=ref(null),compare=ref(false),view=
 import DesignProgress from '../components/DesignProgress.vue'
 import DesignGaps from '../components/DesignGaps.vue'
 import { evidenceLabel } from '../designEvidence.js'
+const impact=ref(null)
 const doc=computed(()=>history.value||latest.value)
 const items=computed(()=>sorted(doc.value?.items||[]))
 const current=computed(()=>items.value.find(x=>x.id===selected.value))
@@ -154,12 +155,35 @@ function jump(s){
  show(view.value)
 }
 function reset(){view.value='doc';search.value='';stepId.value='';selected.value='';selectedBranch.value='';pick(items.value.find(x=>x.kind==='section')||items.value[0])}
+const bindingIssue = ref('')
+const bindingStale = ref(false)
+async function saveBindings(bindings) {
+  if (busy.value || bindingStale.value || !bindings?.length || history.value) return
+  const ticket = ++seq
+  busy.value = true
+  bindingIssue.value = ''
+  try {
+    const result = await post(path.value, {base_revision:latest.value.revision, bindings, note:'补充交付关联'}, 'PATCH')
+    if (ticket !== seq) return
+    bindingStale.value = true
+    info.value = '已保存关联 · 设计 v' + result.revision
+    await load(true)
+  } catch (e) {
+    if (ticket !== seq) return
+    bindingIssue.value = e.message
+    bindingStale.value = !e.status || e.status === 409 || e.status >= 500
+  } finally {
+    if (ticket === seq) busy.value = false
+  }
+}
 async function load(preserve=false){
  const ticket=++seq,prev=selected.value
  busy.value=true;error.value='';history.value=null;compare.value=false
  try{
  const [item,data]=await Promise.all([api('work-items/'+id.value),api(path.value+'?history=true&links=true')])
  if(ticket!==seq)return
+ bindingStale.value = false
+ bindingIssue.value = ''
  work.value=item;latest.value=data;reset()
  if(preserve)pick(items.value.find(x=>x.id===prev))
  else if(fromLibrary.value&&data.revision===0&&data.can_edit)edit()
@@ -170,8 +194,15 @@ async function compareWith(revision){
  const ticket=++seq
  busy.value=true;error.value=''
  try{
- const prior=await api(path.value+'?revision='+revision)
- if(ticket===seq){history.value=prior;compare.value=true;reset()}
+ const [prior,current]=await Promise.all([
+   api(path.value+'?revision='+revision),
+   api(path.value+'?links=true&compact=true&since='+revision).catch(()=>null)
+ ])
+ if(ticket!==seq)return
+ impact.value=current?.revision===latest.value.revision ? current.delivery_context?.design : null
+ history.value=prior
+ compare.value=true
+ reset()
  }catch(e){if(ticket===seq)error.value=e.message}finally{if(ticket===seq)busy.value=false}
 }
 function edit(x){
@@ -254,12 +285,16 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 <div v-else-if="compare" class="writing history">
 <nav><button v-for="h in latest.history.slice(1)" :key="h.revision" class="row" :class="{active:h.revision===history.revision}" :disabled="busy" @click="compareWith(h.revision)">v{{h.revision}} · {{h.actor}} · {{stamp(h.created_at)}}<br>{{h.note}}</button></nav>
 <div><div class="flex gap-3 items-center flex-wrap"><h2>v{{history.revision}} → v{{latest.revision}} · {{changes.length}} 项变化</h2><Button variant="outline" @click="compare=false">阅读此版本</Button></div>
+<p v-if="impact" class="break-words text-muted-foreground">影响步骤 {{impact.affected_steps?.join('、') || '无'}} · 回归条目 {{impact.regression_items?.join('、') || '无'}}</p>
+<p v-else class="text-muted-foreground">影响范围待核对，请刷新最新版</p>
 <div v-for="d in changes" :key="d.id" class="diff"><h3>{{d.id}} · {{!d.old?'新增':!d.next?'移除':'修改'}}</h3><pre v-if="d.old" class="bg-red-500/10">{{detail(d.old)}}</pre><pre v-if="d.next" class="bg-emerald-500/10">{{detail(d.next)}}</pre></div></div>
 </div>
 <div v-else-if="doc&&!items.length" class="empty"><BookOpen/><h2>此工作项还没有设计文档</h2><p>让 Agent 为工作项 #{{id}} 生成技术设计，或从一段说明开始。</p><Button v-if="doc.can_edit" :disabled="busy" @click="edit()">新建设计文档</Button></div>
 <template v-else-if="items.length">
 <div class="design-nav">
-<DesignProgress v-if="!history && doc.delivery_context?.design" :key="doc.work_item_id" :progress="doc.delivery_context.design" :items="items" @locate="inspectReference"/>
+<DesignProgress v-if="!history && doc.delivery_context?.design" :key="doc.work_item_id+'-'+doc.revision"
+  :review="doc.links?.development_review" :progress="doc.delivery_context.design" :items="items" :editable="doc.can_edit && !draft" :busy="busy"
+  :issue="bindingIssue" :stale="bindingStale" @bind="saveBindings" @refresh="load(true)" @locate="inspectReference"/>
 <Popover v-model:open="outlineOpen">
 <PopoverTrigger as-child><Button variant="ghost" size="sm" class="shrink-0" title="搜索目录和流程步骤"><ListTree/>目录</Button></PopoverTrigger>
 <PopoverContent align="start" :side-offset="8" :collision-padding="12" aria-label="设计目录" class="w-80 max-h-[min(65dvh,var(--reka-popover-content-available-height))] p-3">

@@ -28,3 +28,24 @@ export function designAction(decision) {
   if (decision?.decision === 'verified' && decision.next_action === 'none') return '已验证'
   return actions[decision?.next_action] || '核对原回执'
 }
+
+// Only submit deliberate choices from the current revision.
+export function designBindings(progress, changes, scenarios) {
+  const bindings = []
+  for (const option of progress.change_options || []) {
+    const step = changes[option.ref]
+    if (!step || !progress.steps.some(row => row.id === step)) continue
+    const id = Number(option.ref.match(/^change:([1-9][0-9]*)$/)?.[1])
+    if (!Number.isSafeInteger(id)) return null
+    bindings.push({ step, change_id: id })
+  }
+  for (const step of progress.steps) {
+    for (const item of step.missing_scenarios || []) {
+      const value = String(scenarios[item] ?? '').trim()
+      if (!value) continue
+      if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(Number(value))) return null
+      bindings.push({ item, scenario_id: Number(value) })
+    }
+  }
+  return bindings
+}

@@ -41,3 +41,5 @@
 ## 从设计到交付
 
 各业务步骤使用稳定的 step ID。变更条目的 step 指向实现步骤，ref 使用已登记的 change:编号。场景条目使用相同 step 和 scenario:编号。当前版 get_work_design(links=true) 返回 delivery_context.design。核对 steps[].items、changes、tests 及 environments[].decision.evidence_refs。修改设计后按 review_design_delta 核对影响范围，旧报告保留原身份。unassigned 单独复核，交付证据以当前用户可见范围为准。
+
+有上次修订时传 `since`，核对 `affected_steps` 与 `regression_items`。`change_options[].candidate_steps` 仅表示应用相关。已有明确归属且授权覆盖时，可单独提交 `save_work_design` 参数 `{"work_item_id":42,"base_revision":3,"bindings":[{"step":"buy","change_id":7},{"item":"test_buy","scenario_id":18}]}`。读取最新修订核对结果。遇到版本冲突或回执未知，先比较原条目，已有相同关联直接复用。

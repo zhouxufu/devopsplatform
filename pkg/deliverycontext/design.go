@@ -2,21 +2,33 @@ package deliverycontext
 
 // DesignProgress is a read model. Only visible receipts participate in each environment.
 type DesignProgress struct {
-	Revision        int64           `json:"revision"`
-	ItemCount       int             `json:"item_count"`
-	Steps           []DesignStep    `json:"steps"`
-	Unassigned      []string        `json:"unassigned,omitempty"`
-	UnmappedChanges []string        `json:"unmapped_changes,omitempty"`
-	Environments    []DesignSummary `json:"environments,omitempty"`
+	ChangeOptions   []DesignChangeOption `json:"change_options,omitempty"`
+	AffectedSteps   []string             `json:"affected_steps,omitempty"`
+	RegressionItems []string             `json:"regression_items,omitempty"`
+	Revision        int64                `json:"revision"`
+	ItemCount       int                  `json:"item_count"`
+	Steps           []DesignStep         `json:"steps"`
+	Unassigned      []string             `json:"unassigned,omitempty"`
+	UnmappedChanges []string             `json:"unmapped_changes,omitempty"`
+	Environments    []DesignSummary      `json:"environments,omitempty"`
+}
+
+type DesignChangeOption struct {
+	Ref     string   `json:"ref"`
+	Kind    string   `json:"kind"`
+	Title   string   `json:"title"`
+	Service string   `json:"service,omitempty"`
+	Steps   []string `json:"candidate_steps,omitempty"`
 }
 
 type DesignStep struct {
-	ID           string              `json:"id"`
-	Items        []string            `json:"items"`
-	Changes      []string            `json:"changes,omitempty"`
-	Tests        []string            `json:"tests,omitempty"`
-	Development  string              `json:"development"`
-	Environments []DesignEnvironment `json:"environments,omitempty"`
+	MissingScenarios []string            `json:"missing_scenarios,omitempty"`
+	ID               string              `json:"id"`
+	Items            []string            `json:"items"`
+	Changes          []string            `json:"changes,omitempty"`
+	Tests            []string            `json:"tests,omitempty"`
+	Development      string              `json:"development"`
+	Environments     []DesignEnvironment `json:"environments,omitempty"`
 }
 
 type DesignEnvironment struct {

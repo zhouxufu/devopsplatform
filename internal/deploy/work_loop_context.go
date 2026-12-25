@@ -38,6 +38,7 @@ func workLoopReceipt(t *WorkLoop) loopReceipt {
 	switch {
 	case t.Intent != nil && t.Intent.State == "dispatching":
 		d.Reason = "上次派发结果待核对，请读取原任务"
+		c.AddEvidence(deliverycontext.EvidenceRef{Ref: fmt.Sprintf("%s/iteration:%d/intent:%s", c.TaskRef, c.Attempt, t.Intent.Name), Kind: "dispatch", State: "uncertain", Attempt: c.Attempt})
 	case t.Revoked || t.Paused || t.State == "blocked" || t.State == "canceled":
 		d = deliverycontext.DecisionForRunState("blocked")
 	case t.State == "developing":
