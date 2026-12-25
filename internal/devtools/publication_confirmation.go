@@ -149,6 +149,13 @@ func publicationChanges(previous, current map[string]any) map[string]any {
 	for id := range affected {
 		affectedIDs = append(affectedIDs, id)
 	}
+	reusable := reusedIDs[:0]
+	for _, id := range reusedIDs {
+		if !affected[id] {
+			reusable = append(reusable, id)
+		}
+	}
+	reusedIDs = reusable
 	sort.Slice(affectedIDs, func(i, j int) bool { return affectedIDs[i] < affectedIDs[j] })
 	sort.Slice(changedIDs, func(i, j int) bool { return changedIDs[i] < changedIDs[j] })
 	sort.Slice(reusedIDs, func(i, j int) bool { return reusedIDs[i] < reusedIDs[j] })
@@ -166,6 +173,12 @@ func publicationChanges(previous, current map[string]any) map[string]any {
 func currentItems(review map[string]any) []any { rows, _ := review["items"].([]any); return rows }
 func anySlice(value any) []any                 { rows, _ := value.([]any); return rows }
 func integerValue(value any) int64 {
+	if row := mapValue(value); row != nil {
+		if id := integerValue(row["change_id"]); id > 0 {
+			return id
+		}
+		return integerValue(row["id"])
+	}
 	switch number := value.(type) {
 	case int64:
 		return number
