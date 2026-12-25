@@ -71,6 +71,7 @@ function setConfig(key, value, numeric = false) {
       <OptionPicker :model-value="config.scheduleType" :options="options('scheduleType')" :all-label="model.action==='update'?'保留原值':'请选择'" :disabled="disabled"
         @update:model-value="value => setConfig('scheduleType',value || undefined)"/>
     </Field>
+    <p v-if="config.scheduleType === 'NONE'" class="self-center text-sm text-muted-foreground">仅支持手动触发。周期任务可先配置 Cron 或固定频率，创建后保持停用。</p>
     <Field v-if="config.scheduleType !== 'NONE'" data-field="scheduleConf">
       <FieldLabel :for="fieldId+'-schedule'">{{ config.scheduleType === 'FIX_RATE' ? '间隔秒数' : '调度规则' }}</FieldLabel>
       <Input :id="fieldId+'-schedule'" :model-value="config.scheduleConf" :placeholder="model.action==='update'?'保留原值':'0 0 2 * * ?'" :disabled="disabled"

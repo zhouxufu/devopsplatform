@@ -1,12 +1,12 @@
 <script setup>
 import { computed } from 'vue'
 import { ArrowRight, GitBranch, MoveRight, Workflow } from '@lucide/vue'
-import MarkdownContent from '../../shared/components/MarkdownContent.vue'
+import { activePath } from '../designGraph.js'
 
 const props = defineProps({ decision: Object })
 defineEmits(['inspect', 'openFlow'])
 const chosen = defineModel({ type: String, default: '' })
-const active = computed(() => props.decision.paths.find(path => path.edge.id === chosen.value) || props.decision.paths[0])
+const active = computed(() => activePath(props.decision, chosen.value))
 </script>
 
 <template>
@@ -26,9 +26,8 @@ const active = computed(() => props.decision.paths.find(path => path.edge.id ===
         </template>
       </button>
     </div>
-    <div class="reason" aria-live="polite">
-      <MarkdownContent v-if="active.result.text" :content="active.result.text" label="分支说明" />
-      <button @click="$emit('inspect',active.result)">查看依据<ArrowRight :size="15" /></button>
+    <div class="reason">
+      <button @click="$emit('inspect',active.result)">查看{{active.result.title}}<ArrowRight :size="15" /></button>
     </div>
   </figure>
 </template>
@@ -59,7 +58,7 @@ button:hover {text-decoration:underline}
 .branch strong {font-weight:650}
 .branch b {font-weight:500}
 .follow {font-size:13px;opacity:.82}
-.reason {min-height:44px;gap:20px}
+.reason {min-height:24px}
 @container (max-width:560px) {
   .branch {grid-template-columns:1.5fr 1fr;font-size:13px;padding:10px;gap:5px}
   .reason {flex-wrap:wrap;gap:6px}

@@ -97,6 +97,8 @@ def inventory(path, root, head, service, preexisting):
         key = hashlib.sha256(os.fsencode(token)).hexdigest()[:24]
         item = {"key": key, "label": label, "kind": kind, "state": "review",
                 "reason": "开发前已有修改，需区分本轮范围" if preexisting else "需对照实际差异确认交付意图"}
+        if kind == "xxl_job":
+            item["reason"] += "，核对 Handler 和执行周期，明确手动任务才用 NONE"
         if service:
             item["service"] = service
         findings.append(item)

@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {columnDisplay,decisionFor,fieldDictionary,tableStructure} from './designGraph.js'
+import {activePath,designDetails,columnDisplay,decisionFor,fieldDictionary,tableStructure} from './designGraph.js'
 import {resourceLink,changesBetween,contextStep,layout,locate,peers,viewKeys} from './designGraph.js'
 const step={id:'s',kind:'step',title:'绑定'}
 test('a chapter presents only explicit business branches with unambiguous outcomes',()=>{
@@ -108,4 +108,18 @@ test('resource links are typed, internal, encoded and do not initiate actions',(
  assert.deepEqual(resourceLink({kind:'api',ref:'api:foo:dev:43:GET /x?a=1&action=write'}),['api-center','#/documents?service=foo&environment=dev&snapshot=43&operation=GET+%2Fx%3Fa%3D1%26action%3Dwrite'])
  assert.equal(resourceLink({kind:'test',ref:'scenario:20'})[1],'#/test-cases?scope=scenario&case=20')
  assert.equal(resourceLink({kind:'app',ref:'zfb-house'})[1],'#/svc/zfb-house')
+})
+
+test('切换分支只显示当前路径和共用规则，排除无关变更与结构快照', () => {
+ const chapter = {id:'chapter',kind:'section',related:['s','fee','reward','clock','draft','snapshot']}
+ const items = [chapter,step,{id:'fee',kind:'rule',related:['feeApi']},
+  {id:'reward',kind:'rule',related:['rewardApi']},{id:'clock',kind:'rule'},
+  {id:'feeApi',kind:'api'},{id:'rewardApi',kind:'api'},
+  {id:'draft',kind:'change'},{id:'snapshot',kind:'config',ref:'schema:t'},
+  ...['fee','reward'].map(to=>({kind:'edge',id:'to_'+to,from:'s',to,views:['flow']}))]
+ const decision = decisionFor(items, chapter)
+ assert.equal(activePath(decision, 'missing').result.id, 'fee')
+ const ids = key => designDetails(items,chapter,decision,key).map(item=>item.id)
+ assert.deepEqual(ids(''), ['clock','feeApi'])
+ assert.deepEqual(ids('to_reward'), ['clock','rewardApi'])
 })

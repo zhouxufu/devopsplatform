@@ -138,6 +138,16 @@ func TestDevelopmentSessionOfflineReadback(t *testing.T) {
 	if entries := scan(); len(entries) != 1 || mapValue(mapValue(entries[0])["finding"])["kind"] != "nacos" {
 		t.Fatal("expected only the edited configuration")
 	}
+	if err := os.WriteFile(filepath.Join(repo, "SyncJob.java"), []byte(`@XxlJob("syncIndexJob")`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range scan() {
+		finding := mapValue(mapValue(entry)["finding"])
+		if finding["kind"] == "xxl_job" && finding["state"] == "review" && strings.Contains(stringArg(finding, "reason"), "执行周期") {
+			return
+		}
+	}
+	t.Fatal("调度任务需要单独核对周期")
 }
 
 func TestDevelopmentSessionRegistration(t *testing.T) {

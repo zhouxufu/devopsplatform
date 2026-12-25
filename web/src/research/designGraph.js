@@ -24,6 +24,43 @@ export function decisionFor(items, section){
  })
  return {source:byId.get(root), paths}
 }
+export function activePath(decision, selected) {
+  return decision?.paths.find(path => path.edge.id === selected) || decision?.paths[0]
+}
+
+// The chapter supplies shared rules. Only the active route supplies branch-specific details.
+export function designDetails(items, current, decision, selected) {
+  const path = activePath(decision, selected)
+  const index = new Map(items.map(item => [item.id, item]))
+  const related = new Set()
+  const excluded = new Set([current.id])
+  if (path) {
+    excluded.add(decision.source.id)
+    for (const route of decision.paths) {
+      for (const node of [route.edge, route.result, route.follow, route.end]) {
+        if (node) excluded.add(node.id)
+      }
+    }
+    for (const node of [path.edge, path.result, path.follow, path.end]) {
+      for (const id of node?.related || []) related.add(id)
+    }
+  }
+  for (const id of current.related || []) related.add(id)
+  for (const item of items) {
+    if (item.related?.includes(current.id) || item.step === current.id) related.add(item.id)
+  }
+  const multipleSteps = current.related?.filter(key => index.get(key)?.kind === 'step').length > 1
+  const details = []
+  for (const id of related) {
+    const item = index.get(id)
+    if (!item || excluded.has(id) || ['change','section','edge'].includes(item.kind)) continue
+    if (item.kind === 'config' && item.ref?.startsWith('schema:')) continue
+    if (item.kind === 'step' && (path || multipleSteps)) continue
+    details.push(item)
+  }
+  return details.sort((a,b) => Number(b.kind === 'rule') - Number(a.kind === 'rule'))
+}
+
 function definitions(ddl, name){
  const start = ddl.match(/^CREATE\s+TABLE\s+(?:IF NOT EXISTS\s+)?(?:`?\w+`?\.)?`?([\w$]+)`?\s*\(/i)
  if(!start || start[1] !== name)return []

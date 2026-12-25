@@ -49,6 +49,6 @@
 ## XXL-JOB 定时任务
 
 - `kind: "xxl_job"`，`xxl_job.resource_alias` 为应用已声明的执行器别名。
-- `action: "create"` 的 `config` 至少提供 `jobDesc`、`author`、`executorHandler`、`scheduleType`。`CRON` 和 `FIX_RATE` 还需 `scheduleConf`，固定频率用秒数字符串。创建后调度保持停用。
+- `action: "create"` 的 `config` 至少提供 `jobDesc`、`author`、`executorHandler`、`scheduleType`。`CRON` 和 `FIX_RATE` 还需 `scheduleConf`，固定频率用秒数字符串。创建后调度保持停用。`NONE` 仅表示明确手动触发。周期未确认时在原会话提交 `review` 线索，并写明 Handler 与待核对原因。
 - `action: "update"` 用 `target_title` 和 `target_handler` 唯一定位已有任务，`config` 只提供修改项。省略字段保留原值，`executorParam: ""` 显式清空。参数不得包含密钥。
 - `action: "enable"` 或 `"disable"` 不带 `config`。启用本次新建任务时改用 `created_by_change_id` 引用本次创建变更，并在 `prerequisites` 写入该编号。若需等新版服务，在同一 `prerequisites` 加入实际提供 Handler 的代码变更。

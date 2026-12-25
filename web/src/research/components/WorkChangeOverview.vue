@@ -12,7 +12,7 @@ import {Badge,Button,Input,Spinner,Empty,EmptyHeader,EmptyTitle,EmptyDescription
 import OptionPicker from '../../shared/components/OptionPicker.vue'
 import {applicationOption} from '../../shared/applicationName.js'
 import {sourcePerson} from '../issueFields.js'
-import {changeBlocker,changeKinds,overviewGroups} from '../workChangeOverview.js'
+import {changeBlocker,changeKinds,overviewGroups,jobDetails} from '../workChangeOverview.js'
 const sessionsOpen=ref(false),matrixOpen=ref(false)
 const props=defineProps({workItemId:[Number,String],changes:{type:Array,default:()=>[]},services:{type:Array,default:()=>[]},people:{type:Object,default:()=>({})},loading:Boolean,error:String})
 const emit=defineEmits(['retry','edit','handoff'])
@@ -53,7 +53,7 @@ function clear(){application.value='';kind.value='';query.value='';state.value='
   <DevelopmentSessions v-if="sessionsOpen" :key="'sessions-'+workItemId" :work-item-id="workItemId"/>
   <ChangeEventList :key="workItemId" :work-item-id="workItemId" :request="debugRequest" :changes="changes" @promoted="emit('retry')"/>
   <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(150px,220px)_minmax(130px,170px)]">
-   <Input v-model="query" aria-label="搜索变更内容" placeholder="搜索标题、分支、SQL 或配置项"/>
+   <Input v-model="query" aria-label="搜索变更内容" placeholder="搜索标题、Job、周期、分支或配置"/>
    <OptionPicker v-model="application" :options="applications" all-label="全部应用" aria-label="筛选变更应用"/>
    <OptionPicker v-model="kind" :options="kinds" all-label="全部类型" aria-label="筛选变更类型"/>
   </div>
@@ -66,7 +66,14 @@ function clear(){application.value='';kind.value='';query.value='';state.value='
    <section v-for="group in groups" :key="group.service" class="min-w-0 space-y-4" :aria-label="appLabel(group.service)">
     <h4 class="border-b pb-3 text-base font-semibold break-words">{{appLabel(group.service)}} <span class="font-normal text-muted-foreground">· {{group.changes.length}} 项</span></h4>
     <article v-for="change in group.changes" :key="change.id" class="min-w-0 space-y-4 border-b pb-6 last:border-b-0" :aria-label="'变更 #'+change.id+' '+change.title">
-     <header class="space-y-2"><div class="flex flex-wrap items-center gap-2"><Badge variant="secondary">{{changeKinds[change.kind]||change.kind}}</Badge><h5 class="min-w-0 break-words font-medium">#{{change.id}} · {{change.title}}</h5><Badge variant="secondary">{{change.status==='ready'?'已就绪':change.status==='draft'?'草稿':change.status}}</Badge></div><p class="text-sm text-muted-foreground break-words">提交人 {{person(change.owner)}}<span v-if="change.risk_level"> · {{risk[change.risk_level]||change.risk_level}}</span><span v-if="change.delivery_ownership?.mode==='follow'"> · 随工作项 #{{change.delivery_ownership.work_item_id||change.delivery_ownership.delivery_work_item_id}} 交付</span></p></header>
+     <header class="space-y-2"><div class="flex flex-wrap items-center gap-2"><Badge variant="secondary">{{changeKinds[change.kind]||change.kind}}</Badge><h5 class="min-w-0 break-words font-medium">#{{change.id}} · {{change.title}}</h5><Badge variant="secondary">{{change.status==='ready'?'已就绪':change.status==='draft'?'草稿':change.status}}</Badge></div>
+      <dl v-if="change.kind==='xxl_job'" class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+       <div v-for="[label,value] in jobDetails(change)" :key="label" class="flex min-w-0 items-baseline gap-2">
+        <dt class="shrink-0 text-muted-foreground">{{label}}</dt>
+        <dd class="min-w-0 break-all font-medium" :class="{'font-mono':label==='Job 名称'||value.startsWith('Cron ')}">{{value}}</dd>
+       </div>
+      </dl>
+      <p class="text-sm text-muted-foreground break-words">提交人 {{person(change.owner)}}<span v-if="change.risk_level"> · {{risk[change.risk_level]||change.risk_level}}</span><span v-if="change.delivery_ownership?.mode==='follow'"> · 随工作项 #{{change.delivery_ownership.work_item_id||change.delivery_ownership.delivery_work_item_id}} 交付</span></p></header>
      <MarkdownContent v-if="change.summary" :content="change.summary"/>
      <p v-if="changeBlocker(change)" class="text-sm font-medium">{{changeBlocker(change)}}</p>
      <WorkChangeEnvironments :work-item-id="workItemId" :change="change"/>

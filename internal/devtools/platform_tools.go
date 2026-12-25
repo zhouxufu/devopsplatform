@@ -620,10 +620,12 @@ func changeMaintenancePatchSchema() map[string]any {
 func changeDraftSchema() map[string]any {
 	str := map[string]any{"type": "string"}
 	taskConfig := map[string]any{}
-	for _, field := range []string{"jobDesc", "author", "alarmEmail", "scheduleType", "scheduleConf",
+	for _, field := range []string{"jobDesc", "author", "alarmEmail",
 		"misfireStrategy", "executorRouteStrategy", "executorHandler", "executorParam", "executorBlockStrategy"} {
 		taskConfig[field] = str
 	}
+	taskConfig["scheduleType"] = map[string]any{"type": "string", "enum": []string{"CRON", "FIX_RATE", "NONE"}, "description": "新建时必填。周期任务即使初始停用也需配置周期。NONE 仅用于明确手动触发的任务。周期待定时在研发线索中标为 review。"}
+	taskConfig["scheduleConf"] = map[string]any{"type": "string", "description": "新建 CRON 填实际表达式，FIX_RATE 填间隔秒数字符串。修改时省略表示沿用。"}
 	for _, field := range []string{"executorTimeout", "executorFailRetryCount"} {
 		taskConfig[field] = map[string]any{"type": "integer", "minimum": 0}
 	}

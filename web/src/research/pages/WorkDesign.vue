@@ -9,7 +9,7 @@ import DesignCanvas from '../components/DesignCanvas.vue'
 import DesignSplit from '../components/DesignSplit.vue'
 import DesignTableDetails from '../components/DesignTableDetails.vue'
 import DesignDecision from '../components/DesignDecision.vue'
-import {decisionFor} from '../designGraph.js'
+import {decisionFor, activePath, designDetails, tableStructure} from '../designGraph.js'
 import {api,openWorkspace,post,stamp,operationId} from '../api.js'
 import {resourceLink,names,kinds,sorted,peers,locate,contextStep,viewKeys,keyOf,changesBetween,diagram} from '../designGraph.js'
 
@@ -24,7 +24,6 @@ function goBack(){
 const id=computed(()=>route.params.id),path=computed(()=>'research/work-items/'+id.value+'/design')
 const work=ref(null),latest=ref(null),history=ref(null),compare=ref(false),view=ref('doc'),selected=ref(''),search=ref(''),busy=ref(false),error=ref(''),info=ref(''),draft=ref(null),note=ref(''),stale=ref(false),conflict=ref(null)
 import DesignProgress from '../components/DesignProgress.vue'
-import DesignGaps from '../components/DesignGaps.vue'
 import { evidenceLabel } from '../designEvidence.js'
 const impact=ref(null)
 const doc=computed(()=>history.value||latest.value)
@@ -49,7 +48,6 @@ const paragraphs = computed(() => {
  const splitAt = decision.value ? text.search(/\n\n#{2,3} /) : -1
  return splitAt > 0 ? [text.slice(0,splitAt),text.slice(splitAt)] : [text]
 })
-const references = computed(() => links.value.filter(item => !['section','step'].includes(item.kind) && !item.views?.includes('flow') && !decision.value?.paths.some(path => [path.result.id,path.end?.id].includes(item.id))))
 function openFlow(item){
  pick(item)
  show('flow')
@@ -58,6 +56,10 @@ const stepId=ref(''),outlineOpen=ref(false)
 watch(outlineOpen,open=>{if(!open)search.value=''})
 const chapterSteps = computed(() => steps.value.filter(step => current.value?.related?.includes(step.id)))
 const selectedBranch = ref('')
+const branch = computed(() => activePath(decision.value, selectedBranch.value))
+const details = computed(() => designDetails(items.value, current.value, decision.value, selectedBranch.value).map(item => ({
+ item, description: item.kind === 'table' ? tableStructure(items.value, item).purpose : item.text
+})))
 const currentStep = computed(() => steps.value.find(step => step.id === stepId.value))
 const businessNotes = computed(() => {
  const step = currentStep.value
@@ -131,7 +133,7 @@ onBeforeRouteLeave(leave)
 onBeforeRouteUpdate((to,from)=>to.params.id===from.params.id||leave())
 function pick(x){
  if(!x)return
- if(x.kind==='section')chapterId.value=x.id
+ if(x.kind==='section'){if(chapterId.value!==x.id)selectedBranch.value='';chapterId.value=x.id}
  selected.value=x.id
  stepId.value=contextStep(items.value,x,stepId.value)
  if(!candidates.value.some(c=>c.id===x.id))view.value='doc'
@@ -292,7 +294,7 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 <div v-else-if="doc&&!items.length" class="empty"><BookOpen/><h2>此工作项还没有设计文档</h2><p>让 Agent 为工作项 #{{id}} 生成技术设计，或从一段说明开始。</p><Button v-if="doc.can_edit" :disabled="busy" @click="edit()">新建设计文档</Button></div>
 <template v-else-if="items.length">
 <div class="design-nav">
-<DesignProgress v-if="!history && doc.delivery_context?.design" :key="doc.work_item_id+'-'+doc.revision"
+<DesignProgress v-if="!history && doc.delivery_context?.design" :links="doc.links" :key="doc.work_item_id+'-'+doc.revision"
   :review="doc.links?.development_review" :progress="doc.delivery_context.design" :items="items" :editable="doc.can_edit && !draft" :busy="busy"
   :issue="bindingIssue" :stale="bindingStale" @bind="saveBindings" @refresh="load(true)" @locate="inspectReference"/>
 <Popover v-model:open="outlineOpen">
@@ -338,30 +340,24 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 <template #inspector>
 <DesignTableDetails v-if="selectedTable" :targets="doc.links?.targets" :path="path" :revision="doc.revision" :check="doc.links?.checks?.[selectedTable.id]" :key="selectedTable.id" :table="selectedTable" :items="items"
  :selected="selected" @locate="inspectReference"/>
-<aside v-else-if="reading" class="inspector">
- <p v-if="doc.links?.delivery" class="text-sm font-medium">交接依据 · 设计 v{{doc.revision}} · {{Object.keys(doc.links.delivery).length}} 项环境跟踪</p>
- <Collapsible v-if="doc.links?.handoffs?.length" class="my-2">
-  <CollapsibleTrigger class="flex items-center gap-2 text-sm">接口对接清单 · {{doc.links.handoffs.length}}{{doc.links.more_handoffs?'+':''}} <ChevronRight :size="14"/></CollapsibleTrigger>
-  <CollapsibleContent><p v-for="entry in doc.links.handoffs" :key="entry.id" class="text-sm">清单 #{{entry.id}} · 修订 {{entry.revision}}</p></CollapsibleContent>
- </Collapsible>
- <Collapsible v-if="doc.links?.auto?.length" :default-open="true" class="my-3">
-  <CollapsibleTrigger class="flex items-center gap-2 text-sm font-medium">按应用自动归属 · {{doc.links.auto.length}} <ChevronRight :size="14"/></CollapsibleTrigger>
-  <Button v-for="entry in doc.links.auto" :key="entry.ref" variant="ghost" class="h-auto w-full justify-start whitespace-normal py-2 text-left" @click="openWorkspace(...resourceLink({kind:'change',ref:entry.ref}))"><span><span class="block text-xs text-muted-foreground">#{{entry.ref.slice(7)}} · {{entry.service}}</span>{{entry.title}}</span></Button>
- </Collapsible>
- <DesignGaps :gaps="doc.links?.gaps"/>
- <p v-if="doc.links?.changes" class="text-sm text-muted-foreground">本需求已登记 {{Object.keys(doc.links.changes).length}} 项变更<span v-if="doc.links.operations"> · {{Object.keys(doc.links.operations).length}} 条接口修订</span></p>
-<nav aria-label="章节导航">
- <h3>本篇设计</h3>
- <button v-for="chapter in chapters" :key="chapter.id" class="row" :aria-current="chapter.id===selected?'location':null" @click="pick(chapter)">{{chapter.title}}</button>
-</nav>
-<template v-if="references.length">
- <h3>实现依据</h3>
- <button v-for="item in references" :key="item.id" class="row" @click="inspectReference(item)"><small>{{kinds[item.kind]}}</small> {{item.title}}</button>
-</template>
-<template v-if="steps.length && (decision || chapterSteps.length < 2)">
- <h3>流程导览</h3>
- <button v-for="step in steps" :key="step.id" class="row" @click="jump(step)">{{step.title}}</button>
-</template>
+<aside v-else-if="reading" :key="branch?.edge.id || current.id" class="inspector" aria-label="章节详情">
+ <section v-if="branch" aria-live="polite">
+  <p>{{branch.edge.title}}</p>
+  <h2>{{branch.result.title}}</h2>
+  <MarkdownContent v-if="branch.edge.text" :content="branch.edge.text" label="判定条件"/>
+  <MarkdownContent v-if="branch.result.text" :content="branch.result.text" label="分支说明"/>
+  <template v-if="branch.end">
+   <h3>{{branch.follow.title}} · {{branch.end.title}}</h3>
+   <MarkdownContent v-if="branch.follow.text" :content="branch.follow.text" label="后续条件"/>
+   <MarkdownContent v-if="branch.end.text" :content="branch.end.text" label="后续处理"/>
+  </template>
+ </section>
+ <section v-for="{item, description} in details" :key="item.id" class="detail-item">
+  <button @click="inspectReference(item)">{{item.title}}<ChevronRight :size="15"/></button>
+  <code v-if="item.ref && item.ref!==item.title && ['method','api','field','table'].includes(item.kind)">{{item.ref}}</code>
+  <MarkdownContent v-if="description" :content="description" :label="item.title"/>
+ </section>
+ <p v-if="!branch && !details.length">本节暂无补充说明</p>
 </aside>
 <aside v-else-if="current" :key="current.id" class="inspector">
  <p v-if="doc.links?.checks?.[current.id]" class="text-sm font-medium">{{doc.links.checks[current.id]}}</p>
@@ -404,7 +400,7 @@ function detail(x){return Object.entries(x||{}).filter(([k])=>!['id','kind'].inc
 .viewtabs{order:2;overflow:auto;gap:18px}
 .viewtabs button{height:40px;white-space:nowrap;cursor:pointer;border-bottom:2px solid transparent;padding:0 5px;font-size:14px;color:var(--muted-foreground)}
 .viewtabs button[aria-current]{border-color:var(--accent-ink);color:var(--accent-ink)}.viewtabs button:hover{color:var(--accent-ink)}
-.panes{background:var(--card);display:grid;grid-template-columns:minmax(0,1fr) clamp(220px,20%,288px);min-height:420px;flex:1;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.panes{background:var(--card);display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,28%,420px);min-height:420px;flex:1;border:1px solid var(--border);border-radius:12px;overflow:hidden}
 .surface{min-width:0;min-height:0;display:flex;flex-direction:column}
 .guide{overflow:auto;flex:none;font-size:13px;padding:7px 12px;border-bottom:1px solid var(--border)}
 .guide button,.back{display:flex;align-items:center;color:var(--muted-foreground);cursor:pointer}
@@ -448,10 +444,15 @@ small,aside p,article p,.empty p{color:var(--muted-foreground);font-size:13px;ma
 .history{grid-template-columns:230px minmax(0,1fr)}
 .diff{margin-top:25px}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;font:13px/1.75 monospace}
 @media(max-width:930px){.panes{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(380px,1fr) auto;overflow:auto}.inspector{grid-column:1/-1;max-height:210px;border-top:1px solid var(--border)}}
-.reading .inspector{background:color-mix(in srgb,var(--muted) 42%,var(--card));padding:22px 14px}
-.reading .inspector h3{margin:0 6px 9px;color:var(--muted-foreground);font-size:13px}
-.reading .inspector>h3{margin-top:16px;padding-top:16px;border-top:1px solid var(--border)}
-.reading .row[aria-current]{background:color-mix(in srgb,var(--accent-ink) 9%,transparent);color:var(--accent-ink);font-weight:600}
+.reading .inspector{background:color-mix(in srgb,var(--muted) 26%,var(--card));padding:22px;overscroll-behavior:contain}
+.reading .inspector p{margin-bottom:4px;font-size:14px}
+.reading .inspector h3{margin:18px 0 6px;font-size:15px}
+.reading .inspector section+section{margin-top:18px;padding-top:16px;border-top:1px solid var(--border)}
+.detail-item button{display:flex;align-items:center;gap:5px;text-align:left;font-weight:600;font-size:15px;margin-bottom:6px;cursor:pointer}
+.detail-item button:hover{color:var(--accent-ink)}
+.detail-item svg{flex:none;color:var(--muted-foreground)}
+.detail-item code{display:block;margin-bottom:6px;overflow-wrap:anywhere;color:var(--muted-foreground);font-size:13px}
+.reading .inspector :deep(.description-body){font-size:14px;line-height:1.8}
 .reading article{padding:clamp(20px,2.4vw,36px) clamp(22px,4.2vw,72px);width:100%;max-width:1020px;margin:0 auto}
 .reading article h2{margin:0 0 12px;font-size:clamp(22px,2vw,30px);letter-spacing:-.03em;line-height:1.35}
 .reading article :deep(.description-body){font-size:15px;line-height:1.85}
@@ -461,12 +462,9 @@ small,aside p,article p,.empty p{color:var(--muted-foreground);font-size:13px;ma
 .reading article :deep(td){font-size:14px;vertical-align:top}
 .reading article :deep(code){font-size:90%;background:var(--muted);padding:2px 4px;border-radius:4px}
 @media(max-width:930px){
- .panes.reading{display:flex;flex-direction:column-reverse}
+ .panes.reading{display:flex;flex-direction:column}
  .reading .surface{flex:1;min-height:300px}
- .reading .inspector{flex:none;max-height:140px;padding:8px;border:0;border-bottom:1px solid var(--border)}
- .reading nav{display:flex;overflow:auto}
- .reading nav .row{width:auto;white-space:nowrap;margin:0}
- .reading .inspector>button,.reading .inspector h3{display:none}
+ .reading .inspector{flex:none;max-height:38dvh;padding:16px;border-left:0;border-top:1px solid var(--border)}
 }
 @media(max-width:650px){.panes:not(.reading),.writing{display:flex;flex-direction:column}.panes:not(.reading) .surface{height:480px;flex:none}.inspector{max-height:none}.viewtabs{gap:8px}.reading article{padding:16px}.reading article :deep(table){display:block}}
 </style>

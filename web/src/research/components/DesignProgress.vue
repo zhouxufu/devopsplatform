@@ -1,12 +1,15 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { ClipboardCheck } from '@lucide/vue'
+import { ClipboardCheck, ChevronRight } from '@lucide/vue'
+import DesignGaps from './DesignGaps.vue'
+import { resourceLink } from '../designGraph.js'
+import { openWorkspace } from '../api.js'
 import OptionPicker from '../../shared/components/OptionPicker.vue'
-import { Button, Input, Popover, PopoverTrigger, PopoverContent } from '../../shared/shadcn-ui.js'
+import { Button, Input, Collapsible, CollapsibleTrigger, CollapsibleContent, Popover, PopoverTrigger, PopoverContent } from '../../shared/shadcn-ui.js'
 import { matrixStatus } from '../developmentReport.js'
 import { designStatus, designAction, designBindings } from '../designEvidence.js'
 
-const props = defineProps({ progress: {type: Object, required: true}, items: Array, review: Object, editable: Boolean, busy: Boolean, issue: String, stale: Boolean })
+const props = defineProps({ progress: {type: Object, required: true}, items: Array, links: Object, review: Object, editable: Boolean, busy: Boolean, issue: String, stale: Boolean })
 const emit = defineEmits(['locate','bind','refresh'])
 const open = ref(false)
 const environment = ref('')
@@ -53,7 +56,7 @@ function locate(id) {
       <p v-else class="text-muted-foreground">暂无可核对的环境记录</p>
       <p v-if="review?.unavailable">本人研发记录暂时无法核对</p>
       <p v-else-if="review">本人关联会话 · 待登记 {{review.missing || 0}} · 待复核 {{review.review || 0}}</p>
-      <p v-if="progress.unmapped_changes?.length" class="break-words text-muted-foreground">待关联步骤的变更 {{progress.unmapped_changes.join('、')}}</p>
+      <p v-if="progress.unmapped_changes?.length" class="break-words text-muted-foreground">待关联步骤的变更 {{progress.unmapped_changes.length}} 项</p>
       <p v-if="progress.unassigned?.length" class="text-muted-foreground">{{progress.unassigned.length}} 项未分配步骤，单独核对</p>
       <template v-if="editable && (missing.length || progress.change_options?.length)">
         <Button variant="outline" size="sm" :aria-expanded="editing" @click="editing = !editing">
@@ -74,6 +77,16 @@ function locate(id) {
           <Button v-else size="sm" :disabled="busy || !bindings?.length" @click="emit('bind',bindings)">保存关联 · {{bindings?.length || 0}} 项</Button>
         </div>
       </template>
+      <Collapsible v-if="links?.auto?.length || links?.gaps?.length || links?.handoffs?.length" class="border-t pt-2">
+        <CollapsibleTrigger class="flex items-center gap-1 font-medium">变更与接口对接清单<ChevronRight :size="15"/></CollapsibleTrigger>
+        <CollapsibleContent class="space-y-2 py-2">
+          <p v-if="links.changes">已登记 {{Object.keys(links.changes).length}} 项变更 · {{Object.keys(links.operations || {}).length}} 条接口修订</p>
+          <p v-for="entry in links.handoffs" :key="entry.id">对接清单 #{{entry.id}} · 修订 {{entry.revision}}</p>
+          <p v-if="links.more_handoffs">还有更多对接清单</p>
+          <Button v-for="entry in links.auto" :key="entry.ref" variant="link" class="h-auto w-full justify-start whitespace-normal text-left" @click="openWorkspace(...resourceLink({kind:'change',ref:entry.ref}))">#{{entry.ref.slice(7)}} · {{entry.title}}</Button>
+          <DesignGaps :gaps="links.gaps"/>
+        </CollapsibleContent>
+      </Collapsible>
       <p v-if="!rows.length">{{progress.steps.length ? '该环境下的步骤均已验证' : '暂无业务步骤'}}</p>
       <section v-for="{step,cell} in rows" :key="step.id" class="space-y-1 border-t pt-2">
         <div class="flex flex-wrap justify-between gap-2 items-baseline">
