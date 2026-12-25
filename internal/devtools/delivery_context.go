@@ -38,15 +38,18 @@ func deliveryContextFromRun(run map[string]any) *deliverycontext.Context {
 		}
 	}
 	state := stringArg(run, "status")
-	decision, next := "allow", "get_delivery_run"
-	if state == "pending_approval" {
+	decision, next := "uncertain", "read_original_receipt"
+	switch state {
+	case "pending_approval", "awaiting_approval":
 		decision, next = "requires_approval", "wait_for_approval"
-	} else if state == "failed" || state == "blocked" {
+	case "failed", "blocked", "interrupted", "cancelled", "canceled":
 		decision, next = "blocked", "inspect_original_receipt"
-	} else if state == "uncertain" {
+	case "uncertain", "unknown", "":
 		decision, next = "uncertain", "read_original_receipt"
-	} else if state == "success" {
+	case "success", "completed":
 		decision, next = "complete", "none"
+	case "running", "waiting", "paused", "approved", "waiting_confirmation", "waiting_manual", "waiting_next_batch":
+		decision, next = "in_progress", "get_delivery_run"
 	}
 	refs := []deliverycontext.EvidenceRef{}
 	runID := deliveryContextID(run, "id")
@@ -59,14 +62,11 @@ func deliveryContextFromRun(run map[string]any) *deliverycontext.Context {
 	if rows, ok := run["steps"].([]any); ok {
 		for _, raw := range rows {
 			step := mapValue(raw)
-			ref := stringArg(step, "evidence_ref")
-			if ref == "" {
-				if id := deliveryContextID(step, "release_id"); id > 0 {
-					ref = fmt.Sprintf("release:%d", id)
-				}
+			if runID > 0 && stringArg(step, "node_id") != "" {
+				refs = append(refs, deliverycontext.EvidenceRef{Ref: fmt.Sprintf("delivery:%d/node:%s", runID, stringArg(step, "node_id")), Kind: "delivery_step", OperationID: fmt.Sprintf("%d/%s", runID, stringArg(step, "node_id")), Environment: stringArg(mapValue(plan["environment"]), "name"), State: stringArg(step, "status"), Digest: stringArg(run, "digest")})
 			}
-			if ref != "" {
-				refs = append(refs, deliverycontext.EvidenceRef{Ref: ref, Kind: stringArg(step, "kind"), OperationID: ref, Environment: stringArg(mapValue(plan["environment"]), "name"), State: stringArg(step, "status")})
+			if id := deliveryContextID(step, "release_id"); id > 0 {
+				refs = append(refs, deliverycontext.EvidenceRef{Ref: fmt.Sprintf("release:%d", id), Kind: "application_release", OperationID: fmt.Sprint(id), Environment: stringArg(mapValue(plan["environment"]), "name"), State: stringArg(step, "status"), Digest: stringArg(run, "digest")})
 			}
 		}
 	}
