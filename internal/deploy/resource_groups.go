@@ -278,7 +278,8 @@ func (s *Store) normalizeApplicationResources(service string, resources *Applica
 			return nil, fmt.Errorf("资源绑定的环境不存在")
 		}
 		c := s.GetConnection(b.Connection)
-		if c == nil || c.Kind != req.Kind {
+		derived := req.Kind == esKind && c != nil && c.Kind == "nacos" && validESReference(*resources, *b)
+		if c == nil || c.Kind != req.Kind && !derived {
 			return nil, fmt.Errorf("资源 %s 必须绑定 %s 类型连接", b.Alias, req.Kind)
 		}
 		if req.Kind == "nacos" {
@@ -291,7 +292,7 @@ func (s *Store) normalizeApplicationResources(service string, resources *Applica
 				return nil, fmt.Errorf("资源 %s：%w", b.Alias, err)
 			}
 			b.Config = map[string]string{"database": target.Config["database"]}
-		} else if req.Kind == esKind {
+		} else if req.Kind == esKind && !derived {
 			if err := validateESBinding(c, *b); err != nil {
 				return nil, err
 			}
@@ -299,7 +300,7 @@ func (s *Store) normalizeApplicationResources(service string, resources *Applica
 			if err := validateXXLBinding(c, *b); err != nil {
 				return nil, err
 			}
-		} else if len(b.Config) > 0 {
+		} else if !derived && len(b.Config) > 0 {
 			return nil, fmt.Errorf("Redis 目标参数在连接中指定，不支持绑定覆盖")
 		}
 		key := b.Environment + "\x00" + b.Alias

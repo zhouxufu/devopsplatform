@@ -82,7 +82,7 @@ func esHTTP(ctx context.Context, c *ResourceConnection, path string, payload any
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	client := http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Transport: c.esSourceTransport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("ES 连接失败，若已派发请先核对原索引")
@@ -238,13 +238,12 @@ func esAdditions(snapshot esSnapshot, mode string, fields []esField) (map[string
 	return props, nil
 }
 
-func (s *Store) esTarget(service, env, alias string) (*ResourceConnection, ApplicationEnvironmentResource, error) {
+func (s *Store) esTarget(ctx context.Context, service, env, alias string) (*ResourceConnection, ApplicationEnvironmentResource, error) {
 	resources := s.ApplicationResources(service)
 	if resources.Error == "" && s.hasResourceApplication(service) && s.GetEnvironment(env) != nil {
 		for _, b := range resources.Bindings {
 			if b.Alias == alias && b.Environment == env {
-				c := s.GetConnection(b.Connection)
-				return c, b, validateESBinding(c, b)
+				return s.resolveES(ctx, service, resources, b)
 			}
 		}
 	}

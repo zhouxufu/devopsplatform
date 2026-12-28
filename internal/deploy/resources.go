@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,18 +19,19 @@ import (
 )
 
 type ResourceConnection struct {
-	Revision         string            `json:"revision,omitempty"`
-	LastCheck        *ResourceCheck    `json:"last_check,omitempty"`
-	Name             string            `json:"name"`
-	Kind             string            `json:"kind"` // git | maven | docker | aliyun-sae | mysql | zentao
-	Endpoint         string            `json:"endpoint"`
-	Config           map[string]string `json:"config,omitempty"`
-	Username         string            `json:"username,omitempty"`
-	Password         string            `json:"password,omitempty"`
-	PrivateKey       string            `json:"private_key,omitempty"`
-	Passphrase       string            `json:"passphrase,omitempty"`
-	SecretConfigured bool              `json:"secret_configured"`
-	UpdatedAt        int64             `json:"updated_at"`
+	esSourceTransport http.RoundTripper
+	Revision          string            `json:"revision,omitempty"`
+	LastCheck         *ResourceCheck    `json:"last_check,omitempty"`
+	Name              string            `json:"name"`
+	Kind              string            `json:"kind"` // git | maven | docker | aliyun-sae | mysql | zentao
+	Endpoint          string            `json:"endpoint"`
+	Config            map[string]string `json:"config,omitempty"`
+	Username          string            `json:"username,omitempty"`
+	Password          string            `json:"password,omitempty"`
+	PrivateKey        string            `json:"private_key,omitempty"`
+	Passphrase        string            `json:"passphrase,omitempty"`
+	SecretConfigured  bool              `json:"secret_configured"`
+	UpdatedAt         int64             `json:"updated_at"`
 }
 
 type HostGroup struct {

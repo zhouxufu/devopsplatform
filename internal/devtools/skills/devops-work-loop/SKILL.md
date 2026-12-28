@@ -2,7 +2,7 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.18.6"
+  version: "1.18.7"
 ---
 
 # 需求与 Bug 跟进
@@ -102,6 +102,8 @@ metadata:
 用 `get_task_context(design=true,design_since=上次修订)` 核对 affected_steps、regression_items、missing_scenarios 和 change_options。授权与基线有效时接续原任务。跟进任务派发结果未知时用 `control_work_loop(action="reconcile",task_id,revision)` 核对原回执，再读取当前决策。
 
 ## 绑定资源操作
+
+ES 优先复用应用已有绑定。缺少绑定时从需求或代码取得精确索引或别名，discover_application_resources 传 service、environment、es_target，自动复用 Nacos。仅多来源或非标准文件才补 es_source。用户已明确要求绑定时，将唯一匹配项的声明和绑定按 configure_application_resources 参数预览，并按 operation_instruction_scope 确认一次。保存后 get_es_mapping 回读。不新建共享连接，不收集账号密码，不凭前缀猜索引。只读请求只展示候选，未匹配、歧义和已有冲突不覆盖。
 
 仅在用户明确要求该次操作时，按应用、环境和已绑定资源别名操作。先用 get_es_mapping 核对物理索引、别名和字段，apply_es_mapping 仅创建缺失索引或增加全新字段。先用 list_xxl_job_tasks 核对任务编号与 Handler，trigger_xxl_job_once 仅触发一次，不改调度。明确参数，空字符串表示接受任务默认参数。受理不等于执行成功，按原字符串 run_id 用 get_xxl_job_run 回读，未返回编号先查 list_xxl_job_runs，无法唯一对应时停下核对。
 

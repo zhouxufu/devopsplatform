@@ -83,3 +83,12 @@ test('source observations classify only unbound targets and survive draft merge 
  const local=structuredClone(merged);local.requirements[1].sources.dev={state:'not_applicable'}
  assert.equal(rebaseResourceDraft(merged,local,remote).conflicts.length,1)
 })
+
+test('ES discovery keeps the existing Nacos reference and never replaces a draft',()=>{
+ const item={kind:'elasticsearch',environment:'dev',alias:'orders_read',applyable:true,requirement:{alias:'orders_read',kind:'elasticsearch'},binding:{alias:'orders_read',environment:'dev',connection:'config-dev',config:{index:'orders_v1',index_alias:'orders_read',nacos_alias:'nacos_easy_es',source_digest:'digest'}}}
+ const original=draft()
+ const result=mergeDiscoveredResources(original,[item])
+ assert.deepEqual(result.bindings.at(-1),item.binding)
+ assert.equal(original.bindings.length,2)
+ assert.throws(()=>mergeDiscoveredResources(result,[item]),/已有 ES 绑定/)
+})

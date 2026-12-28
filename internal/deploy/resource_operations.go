@@ -33,7 +33,7 @@ func registerBoundOperations(mux *http.ServeMux, s *Store) {
 			return
 		}
 		q := r.URL.Query()
-		c, b, err := s.esTarget(q.Get("service"), q.Get("environment"), q.Get("alias"))
+		c, b, err := s.esTarget(r.Context(), q.Get("service"), q.Get("environment"), q.Get("alias"))
 		if err != nil {
 			deliveryWriteError(w, 400, err)
 			return
@@ -127,7 +127,7 @@ func (s *Store) esOperation(r *http.Request, in boundOperation, execute bool) (a
 	if in.TaskID != 0 || in.Handler != "" || in.Parameters != nil {
 		return nil, fmt.Errorf("ES 核验不接受任务参数")
 	}
-	c, b, err := s.esTarget(in.Service, in.Environment, in.Alias)
+	c, b, err := s.esTarget(r.Context(), in.Service, in.Environment, in.Alias)
 	if err != nil {
 		return nil, err
 	}

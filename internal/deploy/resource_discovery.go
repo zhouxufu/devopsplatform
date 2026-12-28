@@ -19,6 +19,8 @@ import (
 )
 
 type resourceDiscoveryRequest struct {
+	ESTarget                string            `json:"es_target,omitempty"`
+	ESSource                string            `json:"es_source,omitempty"`
 	RuntimeName             string            `json:"runtime_name,omitempty"`
 	SourceName              string            `json:"source_name,omitempty"`
 	SourceFormat            string            `json:"source_format,omitempty"`
@@ -302,6 +304,9 @@ func (s *Store) discoverApplicationResources(ctx context.Context, service string
 	out := resourceDiscoveryResult{Items: []resourceCandidate{}, Warnings: []string{}}
 	if len(req.Environments) == 0 || len(req.Environments) > 10 {
 		return out, fmt.Errorf("请显式选择要识别的环境，最多 10 个")
+	}
+	if req.ESTarget != "" {
+		return s.discoverES(ctx, service, req)
 	}
 	req.XXLJobAddressKey = strings.TrimSpace(req.XXLJobAddressKey)
 	if req.XXLJobAddressKey != "" && !xxlJobPropertyKey.MatchString(req.XXLJobAddressKey) {
@@ -656,6 +661,10 @@ func (s *Store) discoverApplicationResources(ctx context.Context, service string
 			path []string
 		}{{"redis", []string{"spring", "redis"}}, {"redis", []string{"spring", "data", "redis"}}, {"elasticsearch", []string{"spring", "elasticsearch"}}, {"elasticsearch", []string{"easy-es"}}, {"kafka", []string{"spring", "kafka"}}} {
 			if resourcePath(merged, dependency.path...) != nil {
+				if dependency.kind == esKind {
+					appendItem(resourceCandidate{Environment: environment, Alias: esKind, Kind: esKind, Source: "Nacos 依赖识别", Supported: true, State: "needs_scope", Message: "可复用已绑定的 Nacos 配置，选择 Elasticsearch 并按索引或别名识别，无需另建连接"})
+					continue
+				}
 				appendItem(resourceCandidate{Environment: environment, Alias: dependency.kind, Kind: dependency.kind, Source: "Nacos 依赖识别", Supported: dependency.kind == "redis", State: "needs_scope", Message: map[bool]string{true: "Redis 需另选 DB 和精确 Key 范围，不自动开放操作", false: "由 Nacos 引用管理，尚不支持独立连接执行"}[dependency.kind == "redis"]})
 			}
 		}

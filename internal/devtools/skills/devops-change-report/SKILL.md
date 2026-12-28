@@ -2,7 +2,7 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.19.7"
+  version: "2.19.8"
 ---
 
 # 研发变更登记
@@ -186,6 +186,8 @@ metadata:
 核对 change_options 与 links.development_review。相同应用只提供候选步骤。归属已有明确依据时用 `save_work_design` 的 base_revision 和 bindings 批量关联 step、change_id，回读确认。
 
 ## 绑定资源操作
+
+ES 优先复用应用已有绑定。缺少绑定时从需求或代码取得精确索引或别名，discover_application_resources 传 service、environment、es_target，自动复用 Nacos。仅多来源或非标准文件才补 es_source。用户已明确要求绑定时，将唯一匹配项的声明和绑定按 configure_application_resources 参数预览，并按 operation_instruction_scope 确认一次。保存后 get_es_mapping 回读。不新建共享连接，不收集账号密码，不凭前缀猜索引。只读请求只展示候选，未匹配、歧义和已有冲突不覆盖。
 
 仅在用户明确要求该次操作时，按应用、环境和已绑定资源别名操作。先用 get_es_mapping 核对物理索引、别名和字段，apply_es_mapping 仅创建缺失索引或增加全新字段。先用 list_xxl_job_tasks 核对任务编号与 Handler，trigger_xxl_job_once 仅触发一次，不改调度。明确参数，空字符串表示接受任务默认参数。受理不等于执行成功，按原字符串 run_id 用 get_xxl_job_run 回读，未返回编号先查 list_xxl_job_runs，无法唯一对应时停下核对。
 

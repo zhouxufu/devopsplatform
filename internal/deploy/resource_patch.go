@@ -89,7 +89,8 @@ func (s *Store) prepareResourceBindingPatch(service string, patch resourceBindin
 		}
 		seen[binding.Alias] = true
 		c := s.GetConnection(binding.Connection)
-		if c == nil || c.Kind != own[binding.Alias] {
+		derived := own[binding.Alias] == esKind && c != nil && c.Kind == "nacos" && validESReference(current, binding)
+		if c == nil || c.Kind != own[binding.Alias] && !derived {
 			return result, fmt.Errorf("连接不存在或类型不匹配")
 		}
 		if verifyConnections && patch.ConnectionRevisions[c.Name] != s.connectionCheckFingerprint(c) {
@@ -136,6 +137,36 @@ func registerResourcePatchRoutes(mux *http.ServeMux, s *Store) {
 			if decoder.Decode(&patch) != nil {
 				deliveryWriteError(w, 400, "资源绑定参数无效")
 				return
+			}
+			if len(patch.Bindings) > 100 {
+				deliveryWriteError(w, 400, "绑定过多")
+				return
+			}
+			for _, b := range patch.Bindings {
+				if b.Config["nacos_alias"] == "" {
+					continue
+				}
+				current := s.ApplicationResources(service)
+				if b.Environment != patch.Environment || !validESReference(current, b) || !s.allowsBoundResourceWrite(service, b.Environment) {
+					deliveryWriteError(w, 403, "ES 自动绑定限开发和测试环境")
+					return
+				}
+				for _, old := range current.Bindings {
+					if old.Environment == b.Environment && old.Alias == b.Alias {
+						deliveryWriteError(w, 409, "已有绑定不自动覆盖")
+						return
+					}
+				}
+				c, physical, err := s.resolveES(r.Context(), service, current, b)
+				if err != nil {
+					deliveryWriteError(w, 409, err)
+					return
+				}
+				snapshot, err := s.readES(r.Context(), c, physical)
+				if err != nil || !snapshot.Exists || snapshot.Alias != "" && !snapshot.AliasBound {
+					deliveryWriteError(w, 409, "ES 目标无法回读，请重新识别")
+					return
+				}
 			}
 			s.resourceConnectionMu.Lock()
 			defer s.resourceConnectionMu.Unlock()

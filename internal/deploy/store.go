@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"logplatform/internal/appcatalog"
 	"logplatform/pkg/apidoc"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,7 @@ import (
 
 // Store deploy 数据（服务配置/构建历史/构建日志/制品）
 type Store struct {
+	esSourceTransport       http.RoundTripper
 	deploymentAgentOnce     sync.Once
 	javaRecheckOnce         sync.Once
 	deploymentAgentStopOnce sync.Once

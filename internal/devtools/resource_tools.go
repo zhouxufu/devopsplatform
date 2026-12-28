@@ -19,7 +19,7 @@ func resourceTools() []Tool {
 		}
 		return Tool{Name: name, Title: title, Description: title + "。仅管理员本人显式资源权限可用；不返回凭据，不执行 SQL、Redis 变更或发布配置。", Scope: scope, InputSchema: objectSchema(p, required...), Annotations: annotations}
 	}
-	config := map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Elasticsearch 使用 index 物理索引和可选 index_alias 精确别名。仅公开目标参数，不接受密码、Token、私钥"}
+	config := map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "ES 可直接使用识别返回的 binding.config（含 nacos_alias、source_digest），不手填连接凭据。仅公开目标参数，不接受密码、Token、私钥"}
 	declaration := objectSchema(map[string]any{"alias": str("逻辑资源别名"), "kind": map[string]any{"type": "string", "enum": []string{"mysql", "nacos", "redis", "xxl_job", "elasticsearch"}}, "required": map[string]any{"type": "boolean"}, "description": str("资源用途")}, "alias", "kind")
 	declaration["properties"].(map[string]any)["sources"] = map[string]any{"type": "object", "additionalProperties": objectSchema(map[string]any{"state": map[string]any{"type": "string", "enum": []string{"declared", "not_applicable", "pending_source", "missing_config"}}, "file": str("源文件相对路径"), "digest": str("来源摘要，不是执行凭证"), "runtime_name": str("源码运行名"), "profile": str("识别profile"), "repository": str("来源仓库，不含认证信息"), "artifact": str("配置的产物路径")}, "state")}
 	binding := objectSchema(map[string]any{"alias": str("已有或本次声明的自有别名"), "environment": str("必须与所选环境相同"), "connection": str("已有连接名"), "config": config}, "alias", "environment", "connection")
@@ -28,6 +28,8 @@ func resourceTools() []Tool {
 	patch["requirements"] = map[string]any{"type": "array", "maxItems": 100, "items": declaration}
 	patch["bindings"] = map[string]any{"type": "array", "minItems": 0, "maxItems": 100, "items": binding}
 	discovery := props()
+	discovery["es_target"] = str("按需求或源码中的精确索引名或别名识别现有 ES 绑定，自动复用本应用该环境的 Nacos。无需配置连接、地址和密码，不创建索引")
+	discovery["es_source"] = str("仅有多个来源或配置文件名非标准时指定已有 Nacos 逻辑别名")
 	discovery["connection"] = str("可选已保存 Nacos 连接名")
 	discovery["profile"] = str("源码配置 profile")
 	discovery["bootstrap_path"] = str("可选受管理工作区内 bootstrap 相对路径；不能读取任意文件")
@@ -80,7 +82,7 @@ func resourceTools() []Tool {
 		makeTool("check_configuration_keys", "只读核对绑定配置中的白名单键存在性及类型，不返回任何值", "resources:read", keys, "service", "environment", "alias", "format", "keys"),
 		makeTool("list_resource_connections", "查询连接元数据；指定应用和环境时仅返回已登记到该环境的Nacos接入候选；全局列表仍需全部应用和环境授权", "resources:read", props()),
 		makeTool("check_application_resources", "只读批量核验应用在指定环境的已保存资源", "resources:read", props(), "service", "environment"),
-		makeTool("discover_application_resources", "从受管理源码和指定环境 Nacos 识别依赖候选，不自动保存", "resources:read", discovery, "service", "environment"),
+		makeTool("discover_application_resources", "从源码和 Nacos 识别依赖。es_target 只需精确索引名或别名，自动复用已绑定的当前环境配置，不自动保存", "resources:read", discovery, "service", "environment"),
 		makeTool("configure_application_resources", "预览所选环境的自有资源绑定；保留其他环境和共享资源", "resources:write", patch, "service", "environment", "revision", "bindings"),
 		makeTool("configure_resource_connection", "预览接入资源连接并复用已保存凭据（需全部应用和环境授权）", "resources:write", connection, "name", "kind", "endpoint", "revision", "credential_connection"),
 	}
@@ -182,6 +184,16 @@ func (s *ToolService) callResourceRead(ctx context.Context, t *AccessToken, name
 	case "check_application_resources":
 		return s.platformRequest(ctx, t, "POST", path+"/check", nil, map[string]any{"environments": []string{environment}})
 	case "discover_application_resources":
+		if target := stringArg(args, "es_target"); target != "" {
+			for k := range args {
+				switch k {
+				case "service", "environment", "es_target", "es_source":
+				default:
+					return nil, fmt.Errorf("识别 ES 直接复用应用配置，不接受其他来源参数")
+				}
+			}
+			return s.platformRequest(ctx, t, "POST", path+"/discover", nil, map[string]any{"environments": []string{environment}, "es_target": target, "es_source": stringArg(args, "es_source")})
+		}
 		initial := false
 		// A token limited to one environment cannot use a different environment's
 		// global connection just by supplying its name or a different source profile.

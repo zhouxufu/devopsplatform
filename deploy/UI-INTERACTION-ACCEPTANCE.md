@@ -4724,3 +4724,7 @@ P1 · #28 使用中，外部资源核验、配置风险和 SQL 结构回读曾�
 ### Elasticsearch 资源绑定
 
 隔离浏览器样例同时提供 test 和 prod 两个连接。展开 search 后，test 环境只显示 es-test。输入 orders_* 提示准确物理索引名，改为 orders_v1 和 orders_read 后通过绑定验证。未提交真实环境配置。另在临时 Elasticsearch 7.17.5 容器验证创建索引、写别名、对象子字段和 IK 分词器回读、追加布尔字段及拒绝覆盖。
+
+### Nacos 识别 ES
+
+隔离浏览器使用模拟候选，选择 Elasticsearch 复用 Nacos 后隐藏源码和其他适配器输入。选 test，输入 orders_read，识别唯一候选并加入本地草稿。展开后显示 orders_read → orders_v1 及引用来源，表单验证通过，不要求再次选择连接或填写账号。未提交真实配置。

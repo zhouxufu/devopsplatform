@@ -99,3 +99,68 @@ func TestScopedResourceOnboardingListsOnlyEnvironmentCandidatesAndForcesSourcePr
 		t.Fatal("scoped onboarding remains undiscoverable")
 	}
 }
+
+func TestESSourceMCPScopedBinding(t *testing.T) {
+	store, _ := OpenTokenStore(t.TempDir())
+	tok := workflowToken(t, store)
+	tok.role = "admin"
+	tok.Applications = []string{"orders"}
+	tok.Scopes = append(tok.Scopes, "resources:read", "resources:write")
+	var writes atomic.Int32
+	digest := strings.Repeat("a", 64)
+	binding := map[string]any{"environment": "test", "alias": "orders_read", "connection": "nacos-test", "config": map[string]any{"index": "orders_v1", "index_alias": "orders_read", "nacos_alias": "nacos_easy_es", "source_digest": digest}}
+	req := map[string]any{"alias": "orders_read", "kind": "elasticsearch"}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		out := json.NewEncoder(w)
+		switch r.URL.Path {
+		case "/api/services/orders/resources/discover":
+			if body["es_target"] != "orders_read" || body["connections"] != nil || body["environments"].([]any)[0] != "test" {
+				t.Error(body)
+			}
+			out.Encode(map[string]any{"items": []any{map[string]any{"binding": binding, "requirement": req}}})
+		case "/api/environments":
+			out.Encode([]any{map[string]any{"name": "test", "purpose": "test", "protected": false}})
+		case "/api/services/orders/resources/bindings/preview":
+			out.Encode(map[string]any{"request": body, "before": []any{}, "no_execution": true})
+		case "/api/services/orders/resources":
+			out.Encode(map[string]any{"revision": 7})
+		case "/api/services/orders/resources/bindings":
+			writes.Add(1)
+			out.Encode(map[string]any{"saved": true})
+		default:
+			t.Error(r.URL.Path)
+			w.WriteHeader(400)
+		}
+	}))
+	defer up.Close()
+	svc := NewToolService(Upstreams{Deploy: up.URL})
+	svc.actions = store
+	args := map[string]any{"service": "orders", "environment": "test", "es_target": "orders_read"}
+	found := mapValue(docCall(t, svc, tok, "discover_application_resources", args))
+	candidate := mapValue(found["items"].([]any)[0])
+	if mapValue(mapValue(candidate["binding"])["config"])["source_digest"] != digest {
+		t.Fatal("lost source digest")
+	}
+	args["connection"] = "another"
+	if _, _, _, err := svc.Call(context.Background(), tok, "discover_application_resources", args); err == nil {
+		t.Fatal("connection override")
+	}
+	patch := map[string]any{"service": "orders", "environment": "test", "revision": 7, "requirements": []any{req}, "bindings": []any{candidate["binding"]}}
+	p := mapValue(docCall(t, svc, tok, "configure_application_resources", patch))
+	if p["operation_instruction_scope"] == nil || writes.Load() != 0 {
+		t.Fatal(p)
+	}
+	action := map[string]any{"confirmation_id": p["confirmation_id"], "confirm": true, "operation_instruction": p["operation_instruction_scope"]}
+	for range 2 {
+		docCall(t, svc, tok, "confirm_platform_action", action)
+	}
+	if writes.Load() != 1 {
+		t.Fatal(writes.Load())
+	}
+	req["required"] = true
+	if mapValue(docCall(t, svc, tok, "configure_application_resources", patch))["operation_instruction_scope"] != nil {
+		t.Fatal("broadened scope")
+	}
+}

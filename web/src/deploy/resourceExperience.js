@@ -66,6 +66,7 @@ export function mergeDiscoveredResources(draft,candidates){
   if(!requirement)next.requirements.push({...item.requirement,sources:{...item.requirement.sources}})
   else if(item.requirement.sources)requirement.sources={...requirement.sources,...item.requirement.sources}
   if(!item.applyable||!item.binding)continue
+  if(item.kind==='elasticsearch'&&next.bindings.some(b=>b.environment===item.environment&&b.alias===item.alias))throw Error('已有 ES 绑定，保留原草稿，请核对后再识别')
   next.bindings=next.bindings.filter(b=>!(b.environment===item.environment&&b.alias===item.alias));next.bindings.push({...item.binding,config:{...item.binding.config}})
  }
  return next

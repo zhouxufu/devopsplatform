@@ -479,7 +479,7 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 	runDigest := ""
 	// Creates with identical content may express different intent. Only reuse
 	// previews for immutable documents or updates to a known resource.
-	reusable := boundOperationPath(a.Tool) != "" || a.Method == "PUT" || a.Tool == "report_api_document" || a.Tool == "patch_api_document" || a.Tool == "maintain_change"
+	reusable := a.Tool == "configure_application_resources" && isNewESReference(a) || boundOperationPath(a.Tool) != "" || a.Method == "PUT" || a.Tool == "report_api_document" || a.Tool == "patch_api_document" || a.Tool == "maintain_change"
 	if a.Tool == "execute_api_test" || (reusable && operationInstruction(a) != "") {
 		runDigest = operationReviewDigest(a)
 	}

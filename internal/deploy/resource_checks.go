@@ -217,7 +217,12 @@ func (s *Store) probeResourceBinding(ctx context.Context, kind string, b Applica
 		message = "认证、DB 选择和 PING 通过；未验证维护权限，未执行写操作"
 	case esKind:
 		var mapping esSnapshot
-		mapping, err = s.readES(ctx, c, b)
+		if b.Config["nacos_alias"] != "" {
+			c, b, err = s.resolveES(ctx, b.Service, s.ApplicationResources(b.Service), b)
+		}
+		if err == nil {
+			mapping, err = s.readES(ctx, c, b)
+		}
 		if err == nil && (!mapping.Exists || mapping.Alias != "" && !mapping.AliasBound) {
 			err = fmt.Errorf("绑定索引或别名不存在")
 		}
@@ -328,7 +333,8 @@ func (s *Store) checkApplicationResources(ctx context.Context, service, actor st
 			check.Kind = it.r.Kind
 			check.Actor = actor
 			check.CheckedAt = time.Now().Unix()
-			if b.Connection != "" {
+			if b.Connection != "" && b.Config["nacos_alias"] == "" {
+				// Never cache a successful remote credential check against a static Nacos reference.
 				current := s.ApplicationResources(service)
 				for _, saved := range current.Bindings {
 					if saved.Environment == b.Environment && saved.Alias == b.Alias && s.bindingCheckFingerprint(saved) == fingerprint {

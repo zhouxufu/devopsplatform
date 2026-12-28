@@ -69,6 +69,10 @@ func operationInstruction(a PlatformAction) string {
 		if env == "" || a.Preview["manual_receipt"] != true || stringArg(mapValue(a.Body["readback"]), "outcome") != "matched" || a.Preview["readback"] == nil {
 			return ""
 		}
+	case "configure_application_resources":
+		if !isNewESReference(a) {
+			return ""
+		}
 	case "apply_es_mapping", "trigger_xxl_job_once":
 		if env == "" || env != a.Body["environment"] || a.Query.Get("service") != a.Body["service"] || a.Body["expected_digest"] != a.Baseline || stringArg(a.Body, "request_id") == "" {
 			return ""
@@ -119,4 +123,17 @@ func validateOperationInstruction(a PlatformAction, value any) error {
 		return fmt.Errorf("本次操作指令与冻结预览不匹配或操作不支持复用授权")
 	}
 	return nil
+}
+
+func isNewESReference(a PlatformAction) bool {
+	env := a.Query.Get("environment")
+	bindings, _ := a.Body["bindings"].([]any)
+	reqs, _ := a.Body["requirements"].([]any)
+	before, ok := a.Preview["before"].([]any)
+	if env == "" || a.Body["environment"] != env || !ok || len(before) != 0 || len(bindings) != 1 || len(reqs) != 1 || a.Preview["no_execution"] != true {
+		return false
+	}
+	b, r := mapValue(bindings[0]), mapValue(reqs[0])
+	cfg := mapValue(b["config"])
+	return r["kind"] == "elasticsearch" && r["alias"] == b["alias"] && r["required"] != true && r["sources"] == nil && b["environment"] == env && stringArg(cfg, "index") != "" && stringArg(cfg, "nacos_alias") != "" && len(stringArg(cfg, "source_digest")) == 64
 }
