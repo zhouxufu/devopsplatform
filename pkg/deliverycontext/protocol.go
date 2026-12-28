@@ -24,13 +24,16 @@ type EvidenceRef struct {
 
 // Decision is the only action contract consumed by the page, MCP and Skill.
 type Decision struct {
-	Decision     string   `json:"decision"`
-	NextAction   string   `json:"next_action,omitempty"`
-	Reason       string   `json:"reason,omitempty"`
-	ChangedIDs   []int64  `json:"changed_ids,omitempty"`
-	AffectedIDs  []int64  `json:"affected_ids,omitempty"`
-	ReusedIDs    []int64  `json:"reused_ids,omitempty"`
-	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	// Only set on a frozen, unsubmitted MCP release. The client must still
+	// match an actual user request and the server rechecks the environment.
+	OnMatchingReleaseInstruction string   `json:"on_matching_release_instruction,omitempty"`
+	Decision                     string   `json:"decision"`
+	NextAction                   string   `json:"next_action,omitempty"`
+	Reason                       string   `json:"reason,omitempty"`
+	ChangedIDs                   []int64  `json:"changed_ids,omitempty"`
+	AffectedIDs                  []int64  `json:"affected_ids,omitempty"`
+	ReusedIDs                    []int64  `json:"reused_ids,omitempty"`
+	EvidenceRefs                 []string `json:"evidence_refs,omitempty"`
 }
 
 // Context is the stable cross-entry contract for one delivery attempt.

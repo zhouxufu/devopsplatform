@@ -2,10 +2,14 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.19.8"
+  version: "2.19.9"
 ---
 
 # 研发变更登记
+
+「发开发」「发测试」就是发布当前明确范围的指令。按应用已有的环境用途和绑定解析目标，复用原工作项、变更清单和分支策略。只要与非受保护开发或测试环境的冻结预览一致，Agent 直接调用 confirm_platform_action，把 release_instruction_scope 原值传给 release_instruction。不要弹窗、列发布选项、要求再次回复或单独确认就绪、合并和构建。confirmation_id 是接口参数。恢复会话用 get_platform_action 回读原编号，decision.on_matching_release_instruction 为 submit_without_prompt 且原指令匹配时直接继续。已提交或结果未知只查原回执。
+
+仅问缺失的目标、无法确定的范围或新增差异。不把可选的启用调度、额外数据写入与已授权发布捆绑询问，不为推进发布擅自删除原批次依赖。已明确授权同一项启用时沿用原决定。单纯说测试、排查或看预览不代表发布。生产、保护环境、审批、人工验收仍按原流程。
 
 联合交付按 sql_write_review 核对 SQL 写入审核。no_write 表示本次无需写入目标库，development_exempt 表示按开发环境设置免除写入审核。整单仍按 requires_review 和审批节点执行。SQL_REVIEWER_REQUIRED 指向目标环境的审核人员配置。保留原 SQL 变更、前置依赖及核对依据。建表按每条语句的 skip 和 reason 区分一致、兼容跳过与待执行。SQL_SCHEMA_COMPATIBLE 保留现表及差异记录。SQL_SCHEMA_DRIFT 仍需处理，禁止自动删列、删索引或跳过整个节点。
 
@@ -29,7 +33,7 @@ metadata:
 
 ## 复用当前指令
 
-先核对平台冻结预览。仅在用户已明确要求对应操作、目标和实际内容一致、涉及环境时限于非受保护开发或测试环境，并且回执包含 `operation_instruction_scope` 时，直接调用 `confirm_platform_action(confirmation_id, confirm=true, operation_instruction=原值)`，无需再询问。只读、仅预览、歧义或超范围不提交。没有该字段时按原预览明确确认。保存不授权执行，执行测试和构建分别需要明确指令。发布单独使用 `release_instruction`，不能混用。
+先核对平台冻结预览。仅在用户已明确要求对应操作、目标和实际内容一致、涉及环境时限于非受保护开发或测试环境，并且回执包含 `operation_instruction_scope` 时，直接调用 `confirm_platform_action(confirmation_id, confirm=true, operation_instruction=原值)`，无需再询问。只读、仅预览、歧义或超范围不提交。普通操作未返回该字段时按原预览明确确认。发布单独核对 release_instruction_scope，不因缺少普通操作字段而询问。保存不授权执行，执行测试和构建分别需要明确指令。发布单独使用 `release_instruction`，不能混用。
 
 从未提交的预览过期时重新预览。两次 `operation_review_digest` 非空且一致、原指令仍有效才用新编号和新指令摘要继续。变化只核对差异及共同条件。已提交、超时或结果未知时只读原编号核对，禁止重放。
 

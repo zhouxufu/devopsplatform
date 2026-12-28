@@ -121,6 +121,18 @@ func attachPreviewContext(a PlatformAction, out map[string]any) {
 			c.Decide(d)
 		}
 	}
+	// This hint is derived locally for the exact stored action. Never inherit
+	// it from the embedded platform plan or from a superseding difference.
+	c.Decision.OnMatchingReleaseInstruction = ""
+	if a.State == "preview" {
+		if scope := releaseInstructionScope(a); scope != nil {
+			out["release_instruction_scope"] = scope
+			out["warning"] = releaseInstructionGuidance
+			c.Decision.Decision = "allow"
+			c.Decision.NextAction = "confirm_platform_action"
+			c.Decision.OnMatchingReleaseInstruction = "submit_without_prompt"
+		}
+	}
 	out["delivery_context"] = c
 }
 

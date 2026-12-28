@@ -2,10 +2,14 @@
 name: devops-code-recovery
 description: 通过研发效能平台 MCP 读取原交付任务的冻结冲突上下文，在本地独立 Git 工作区解决冲突，预览冲突解决提交，经授权推送并恢复原任务。适用于用户明确要求处理交付代码冲突或恢复原代码准备；普通编码、变更登记不自动合并、推送或构建。
 metadata:
-  version: "1.2.4"
+  version: "1.2.5"
 ---
 
 # 原交付代码冲突恢复
+
+「发开发」「发测试」就是发布当前明确范围的指令。按应用已有的环境用途和绑定解析目标，复用原工作项、变更清单和分支策略。只要与非受保护开发或测试环境的冻结预览一致，Agent 直接调用 confirm_platform_action，把 release_instruction_scope 原值传给 release_instruction。不要弹窗、列发布选项、要求再次回复或单独确认就绪、合并和构建。confirmation_id 是接口参数。恢复会话用 get_platform_action 回读原编号，decision.on_matching_release_instruction 为 submit_without_prompt 且原指令匹配时直接继续。已提交或结果未知只查原回执。
+
+仅问缺失的目标、无法确定的范围或新增差异。不把可选的启用调度、额外数据写入与已授权发布捆绑询问，不为推进发布擅自删除原批次依赖。已明确授权同一项启用时沿用原决定。单纯说测试、排查或看预览不代表发布。生产、保护环境、审批、人工验收仍按原流程。
 
 优先直接调用已列出的工具。精简模式下，未列出的工具先用 `find_platform_tools(name=原工具名)` 获取参数定义。按返回的 `via` 使用 `query_platform_tool` 或 `run_platform_tool`，传 `name` 和原参数对象 `arguments`。沿用原权限、确认和回执，结果不明不换入口重试。只有按需查找后仍不可用或老版本确实缺失，才报告缺项。
 

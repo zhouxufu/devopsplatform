@@ -55,8 +55,23 @@ func TestServiceDeploymentMCPConfirmOnceAndNarrowApplication(t *testing.T) {
 	if scope["branch"] != "shared-test" || scope["environment"] != "test" {
 		t.Fatal("发布预览应给出核对原指令所需的分支和环境", scope)
 	}
-	confirmation := map[string]any{"confirmation_id": mapValue(p)["confirmation_id"], "confirm": true, "release_instruction": scope}
+	original := mapValue(p)["confirmation_id"]
+	assertReleasePromptPolicy(t, mapValue(p))
+	get := func() map[string]any {
+		return mapValue(docCall(t, svc, tok, "get_platform_action", map[string]any{"confirmation_id": original}))
+	}
+	restricted := *tok
+	restricted.Applications = []string{"other"}
+	if _, _, _, err := svc.Call(context.Background(), &restricted, "get_platform_action", map[string]any{"confirmation_id": original}); err == nil {
+		t.Fatal("preview visible after losing application access")
+	}
+	confirmation := map[string]any{"confirmation_id": original, "confirm": true, "release_instruction": scope}
 	expirePublicationFixture(t, store, stringArg(mapValue(p), "confirmation_id"))
+	resumed := get()
+	assertReleasePromptPolicy(t, resumed)
+	if fingerprint(resumed["release_instruction_scope"]) != fingerprint(scope) || resumed["preview"] == nil || resumed["confirmation_id"] != original || creates.Load() != 0 {
+		t.Fatal("lost original preview", resumed)
+	}
 	protected.Store(true)
 	if _, _, _, err := svc.Call(context.Background(), tok, "confirm_platform_action", confirmation); err == nil || creates.Load() != 0 {
 		t.Fatal("protected target accepted empty reason")
@@ -75,6 +90,9 @@ func TestServiceDeploymentMCPConfirmOnceAndNarrowApplication(t *testing.T) {
 	if creates.Load() != 1 {
 		t.Fatal("duplicate confirmation dispatched")
 	}
+	if status := get(); status["release_instruction_scope"] != nil || status["preview"] != nil {
+		t.Fatal("completed release offered again", status)
+	}
 	r := docCall(t, svc, tok, "advance_service_deployment", map[string]any{"task_id": id, "revision": 1})
 	if advances.Load() != 1 || mapValue(r)["confirmation_id"] != nil {
 		t.Fatal("repeated confirmation")
@@ -82,7 +100,7 @@ func TestServiceDeploymentMCPConfirmOnceAndNarrowApplication(t *testing.T) {
 	stale := docCall(t, svc, tok, "deploy_service", spec)
 	digest = "changed"
 	candidate := docCall(t, svc, tok, "confirm_platform_action", map[string]any{"confirmation_id": mapValue(stale)["confirmation_id"], "confirm": true, "reason": "confirmed"})
-	if mapValue(candidate)["difference"] == nil || mapValue(candidate)["confirmation_id"] == mapValue(stale)["confirmation_id"] {
+	if mapValue(candidate)["release_instruction_scope"] != nil || mapValue(candidate)["difference"] == nil || mapValue(candidate)["confirmation_id"] == mapValue(stale)["confirmation_id"] {
 		t.Fatal("发生变化应返回差异预览", candidate)
 	}
 	confirmation["confirmation_id"] = mapValue(candidate)["confirmation_id"]

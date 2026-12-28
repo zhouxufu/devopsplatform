@@ -65,7 +65,7 @@ func platformTools() []Tool {
 		makeTool("get_code_conflict", "读取本人原任务的冻结冲突上下文供本地Agent处理；不克隆、不合并、不构建", "builds:read", map[string]any{"preparation_id": str("原代码准备ID"), "environment": str("明确的任务环境"), "publication_task_id": str("冲突所属的整次发布任务ID")}, "preparation_id", "environment"),
 		makeTool("get_code_preparation", "查询本人代码合并、冲突、冻结提交和构建准备状态", "builds:read", map[string]any{"preparation_id": str("代码准备 ID")}, "preparation_id"),
 		makeTool("get_delivery_run", "按准备单或执行单编号查询同一次交付。已有后续执行时返回该执行单、准备编号和各步骤回执；按 record.next_action 跟踪原任务，仅 can_continue_preparation 为真时提示人工接续。", "delivery:read", map[string]any{"run_id": id, "environment": str("实际目标环境")}, "run_id", "environment"),
-		makeTool("get_platform_action", "读取 MCP 写操作确认状态；结果不确定时不得自动重试", "", map[string]any{"confirmation_id": str("预览返回的 ID")}, "confirmation_id"),
+		makeTool("get_platform_action", "读取原操作回执。未提交的发布可按原指令和返回的 release_instruction_scope 直接继续，不重复询问。结果不确定时不得自动重试", "", map[string]any{"confirmation_id": str("预览返回的 ID")}, "confirmation_id"),
 	}
 	for _, t := range []Tool{
 		makeTool("mark_independent_changes_ready", "用于只要求校验并就绪、暂不发布时，按应用批量校验本人的独立草稿。用户要求发布时直接用 publish_delivery 携带整批原编号，草稿就绪包含在发布授权中", "changes:write", map[string]any{"service": str("应用稳定标识"), "change_ids": map[string]any{"type": "array", "items": id, "minItems": 1, "maxItems": 50}}, "service", "change_ids"),

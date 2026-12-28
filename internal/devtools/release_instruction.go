@@ -37,9 +37,42 @@ func (scope *releaseInstruction) sort() {
 	slices.Sort(scope.ResourceChangeIDs)
 }
 
+func releasePreviewAccess(t *AccessToken, a PlatformAction) error {
+	if !t.HasScope(a.Scope) {
+		return fmt.Errorf("当前令牌没有原发布权限")
+	}
+	if a.Tool == "publish_delivery" {
+		if err := publicationAccess(t, a.Query.Get("environment")); err != nil {
+			return err
+		}
+	}
+	if a.Path == "/api/service-deployments" {
+		return deploymentGrantAccess(t, a.Preview)
+	}
+	return nil
+}
+
 func releaseInstructionScope(action PlatformAction) *releaseInstruction {
 	if (action.Tool != "publish_delivery" && action.Tool != "deploy_service") || action.Preview["difference"] != nil || action.Baseline == "" {
 		return nil
+	}
+	if action.Body["confirm_protected"] == true || action.PriorUncertainID != "" {
+		return nil
+	}
+	if raw := mapValue(cloneJSON(publicationDeliveryContext(action.Preview))); raw != nil {
+		decision := mapValue(raw["decision"])
+		if state := stringArg(raw, "state"); state != "" && state != "preview" {
+			return nil
+		}
+		if choice := stringArg(decision, "decision"); choice != "" && choice != "allow" {
+			return nil
+		}
+		if next := stringArg(decision, "next_action"); next != "" && next != "confirm_platform_action" {
+			return nil
+		}
+		if env := stringArg(raw, "environment"); env != "" && env != action.Query.Get("environment") {
+			return nil
+		}
 	}
 	env := action.Query.Get("environment")
 	if env == "" {
@@ -47,7 +80,17 @@ func releaseInstructionScope(action PlatformAction) *releaseInstruction {
 	}
 	scope := &releaseInstruction{Environment: env, Digest: action.Baseline}
 	plan := publicationSnapshot(action)
+	target := mapValue(plan["environment"])
+	if name := stringArg(target, "name"); name != "" && name != env {
+		return nil
+	}
+	if target["protected"] == true || target["purpose"] == "production" || plan["can_submit"] == false || action.Preview["can_submit"] == false {
+		return nil
+	}
 	spec := mapValue(plan["spec"])
+	if actual := stringArg(spec, "environment"); actual != "" && actual != env {
+		return nil
+	}
 	if service := stringArg(spec, "service"); service != "" {
 		scope.Services = append(scope.Services, service)
 	}

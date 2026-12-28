@@ -455,10 +455,6 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 		service = stringArg(a.Preview, "service")
 	}
 	result := map[string]any{"confirmation_id": a.ID, "tool": name, "state": "preview", "expires_at": a.ExpiresAt, "actor": a.Owner, "request": a.Body, "preview": a.Preview, "service": service, "environment": a.Query.Get("environment"), "warning": "尚未执行。请向用户展示此操作与目标，明确同意后调用 confirm_platform_action；不自动重放未知结果。"}
-	if scope := releaseInstructionScope(a); scope != nil {
-		result["release_instruction_scope"] = scope
-		result["warning"] = "核对此预览与用户明确的本次发布指令。范围、环境、资源写入与顺序均获授权时，携带匹配的 release_instruction 调用 confirm_platform_action，无需再询问。仅登记、预览或有差异时不得沿用。"
-	}
 	attachPreviewContext(a, result)
 	return describePublication(a, describeInstruction(a, result)), nil
 }
@@ -553,11 +549,26 @@ func (s *TokenStore) actionStatus(t *AccessToken, id string) (any, error) {
 			if a.State == "superseded" {
 				for _, replacement := range s.data.Actions {
 					if replacement.ID == stringArg(mapValue(a.Result), "confirmation_id") && replacement.Owner == a.Owner && replacement.TokenID == a.TokenID && replacement.State == "preview" {
+						if replacement.Tool == "deploy_service" || replacement.Tool == "publish_delivery" {
+							if err := releasePreviewAccess(t, replacement); err != nil {
+								return nil, err
+							}
+						}
 						return map[string]any{"confirmation_id": a.ID, "state": a.State, "result": publicationConfirmation(replacement)}, nil
 					}
 				}
 			}
 			receipt := map[string]any{"confirmation_id": a.ID, "tool": a.Tool, "state": a.State, "expires_at": a.ExpiresAt, "result": a.Result, "error": a.Error, "reason": a.ConfirmationReason, "consent_source": a.ConsentSource, "message": "executing / uncertain 表示须先核对平台记录，不得重新发送写入；Bug 操作可使用同 ID 查询来源回写记录。"}
+			if a.State == "preview" && (a.Tool == "deploy_service" || a.Tool == "publish_delivery") {
+				if err := releasePreviewAccess(t, a); err != nil {
+					return nil, err
+				}
+				receipt["preview"] = a.Preview
+				receipt["environment"] = a.Query.Get("environment")
+				if a.Preview["difference"] != nil {
+					return publicationConfirmation(a), nil
+				}
+			}
 			attachActionContext(t, a, receipt)
 			if a.State == "uncertain" && a.Path == "/api/service-deployments" && strings.Contains(a.Error, "不能另起流程") {
 				review := publicationReviewRows(publicationActionReview(a))

@@ -1,11 +1,15 @@
 ---
 name: devops-work-loop
-description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
+description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。收到发开发、发测试等明确指令时直接推进对应发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.18.7"
+  version: "1.18.8"
 ---
 
 # 需求与 Bug 跟进
+
+「发开发」「发测试」就是发布当前明确范围的指令。按应用已有的环境用途和绑定解析目标，复用原工作项、变更清单和分支策略。只要与非受保护开发或测试环境的冻结预览一致，Agent 直接调用 confirm_platform_action，把 release_instruction_scope 原值传给 release_instruction。不要弹窗、列发布选项、要求再次回复或单独确认就绪、合并和构建。confirmation_id 是接口参数。恢复会话用 get_platform_action 回读原编号，decision.on_matching_release_instruction 为 submit_without_prompt 且原指令匹配时直接继续。已提交或结果未知只查原回执。
+
+仅问缺失的目标、无法确定的范围或新增差异。不把可选的启用调度、额外数据写入与已授权发布捆绑询问，不为推进发布擅自删除原批次依赖。已明确授权同一项启用时沿用原决定。单纯说测试、排查或看预览不代表发布。生产、保护环境、审批、人工验收仍按原流程。
 
 联合交付按 sql_write_review 核对 SQL 写入审核。no_write 表示本次无需写入目标库，development_exempt 表示按开发环境设置免除写入审核。整单仍按 requires_review 和审批节点执行。SQL_REVIEWER_REQUIRED 指向目标环境的审核人员配置。保留原 SQL 变更、前置依赖及核对依据。建表按每条语句的 skip 和 reason 区分一致、兼容跳过与待执行。SQL_SCHEMA_COMPATIBLE 保留现表及差异记录。SQL_SCHEMA_DRIFT 仍需处理，禁止自动删列、删索引或跳过整个节点。
 
@@ -39,7 +43,7 @@ metadata:
 
 ## 复用当前指令
 
-先核对平台冻结预览。仅在用户已明确要求对应操作、目标和实际内容一致、涉及环境时限于非受保护开发或测试环境，并且回执包含 `operation_instruction_scope` 时，直接调用 `confirm_platform_action(confirmation_id, confirm=true, operation_instruction=原值)`，无需再询问。只读、仅预览、歧义或超范围不提交。没有该字段时按原预览明确确认。保存不授权执行，执行测试和构建分别需要明确指令。发布单独使用 `release_instruction`，不能混用。
+先核对平台冻结预览。仅在用户已明确要求对应操作、目标和实际内容一致、涉及环境时限于非受保护开发或测试环境，并且回执包含 `operation_instruction_scope` 时，直接调用 `confirm_platform_action(confirmation_id, confirm=true, operation_instruction=原值)`，无需再询问。只读、仅预览、歧义或超范围不提交。普通操作未返回该字段时按原预览明确确认。发布单独核对 release_instruction_scope，不因缺少普通操作字段而询问。保存不授权执行，执行测试和构建分别需要明确指令。发布单独使用 `release_instruction`，不能混用。
 
 从未提交的预览过期时重新预览。两次 `operation_review_digest` 非空且一致、原指令仍有效才用新编号和新指令摘要继续。变化只核对差异及共同条件。已提交、超时或结果未知时只读原编号核对，禁止重放。
 
@@ -62,7 +66,7 @@ metadata:
 
 用户明确指令将指定范围发布到非受保护开发/测试环境时，Agent 核对预览中的目标、提交/制品、资源写入和顺序与该指令一致，携带 `release_instruction_scope` 作为 `confirm_platform_action.release_instruction` 直接推进。已有明确发布指令即可执行，无须逐阶段再问。仅登记、回写或预览各按自身授权。原任务有回执时沿用原编号；明确重试且返回 `retry_preparation_digest` 时按原任务 `next_action` 恢复只读阶段。对差异只询问变化项和公共条件，保留全批编号；遇到冲突使用代码恢复流程。未知结果先查原回执，生产审批及人工节点交由指定人员。
 
-用户要求交付并回归时，在本人开发记录上用 `reauthorize_work_loop` 预览交付范围；没有开发记录时用 `create_work_loop`。本次操作预览列出应用、环境、分支策略、回归测试和回写目标，明确同意一次后执行 `confirm_platform_action`。后续读取原任务；新旧任务均按工作项进度继续，历史天数和轮次字段仅作审计。
+仅要求发开发或发测试时，优先沿用现有交付授权或直接走上述发布工具，不额外创建跟进授权。要求另建持续跟进、回归和来源回写时，在本人开发记录上用 `reauthorize_work_loop` 预览交付范围；没有开发记录时用 `create_work_loop`。本次操作预览列出应用、环境、分支策略、回归测试和回写目标，已有明确授权且范围一致时直接执行 `confirm_platform_action`，只对未授权的新增范围询问。后续读取原任务；新旧任务均按工作项进度继续，历史天数和轮次字段仅作审计。
 
 支持平台自建需求、平台自建 Bug、禅道 Bug，以及来源编辑表单明确提供开发完成阶段的禅道需求。查询外部需求使用 `list_work_items(kind=requirement)`，首次登记按上节处理，保留同号 Bug 与需求的类型身份。禅道 Bug 授权前调用 `get_work_item_action_options(action=resolve)`，从真实选项选择 `resolution`、`resolved_build` 和 `assigned_to`；不能猜解决版本或接收人。需求使用来源的 developed 开发阶段并保持原需求状态，不能使用 Bug resolve 或自动关闭。来源未暴露可验证的阶段选项时，预览会阻塞。没有有效回归配置也不能启动。
 
