@@ -35,6 +35,10 @@ func operationInstruction(a PlatformAction) string {
 				return ""
 			}
 		}
+	case "sync_api_handoff":
+		if env == "" || a.Body["environment"] != env || a.Body["expected_digest"] != a.Baseline || mapValue(a.Preview["handoff"])["owner"] != a.Owner {
+			return ""
+		}
 	case "report_api_document", "patch_api_document":
 		if env == "" || a.Query.Get("expected_maintainer_digest") == "" || a.Preview["truncated"] == true || intArg(mapValue(a.Preview["summary"]), "removed", 0) > 0 {
 			return ""

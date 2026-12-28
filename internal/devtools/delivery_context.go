@@ -138,6 +138,18 @@ func attachPreviewContext(a PlatformAction, out map[string]any) {
 
 // Writes without a preview have no confirmation ID. Preserve their original
 // result shape and never infer deployment success from an HTTP response.
+func handoffEvidence(c *deliverycontext.Context, h map[string]any) {
+	if id := deliveryContextID(h, "work_item_id"); id > 0 {
+		c.WorkItemIDs = []int64{id}
+		if c.TaskRef == "" {
+			c.TaskRef = fmt.Sprintf("work-item:%d", id)
+		}
+	}
+	id, revision := deliveryContextID(h, "id"), deliveryContextID(h, "revision")
+	if id > 0 && revision > 0 {
+		c.AddEvidence(deliverycontext.EvidenceRef{Ref: fmt.Sprintf("handoff:%d/v%d", id, revision), Kind: "api_handoff", State: "recorded"})
+	}
+}
 func attachWriteReceipt(tool string, out map[string]any) {
 	if out == nil || out["delivery_context"] != nil || out["confirmation_id"] != nil || out["isError"] == true || out["error"] != nil {
 		return
@@ -147,6 +159,15 @@ func attachWriteReceipt(tool string, out map[string]any) {
 		state = stringArg(out, "status")
 	}
 	if state == "preview" {
+		return
+	}
+	if tool == "sync_api_handoff" && (state == "empty" || state == "unchanged") {
+		c := deliverycontext.Context{ProtocolVersion: deliverycontext.Version, SourceType: tool, State: state, Decision: deliverycontext.Decision{Decision: "complete", NextAction: "none"}}
+		if state == "empty" {
+			c.Decision = deliverycontext.Decision{Decision: "blocked", NextAction: "check_api_sources"}
+		}
+		handoffEvidence(&c, mapValue(out["handoff"]))
+		out["delivery_context"] = mapValue(cloneJSON(c))
 		return
 	}
 	d := deliverycontext.DecisionForRunState("uncertain")
@@ -184,6 +205,12 @@ func attachActionContext(t *AccessToken, a PlatformAction, out map[string]any) {
 		return
 	}
 	result := mapValue(a.Result)
+	if a.Tool == "sync_api_handoff" {
+		c := actionContext(a)
+		handoffEvidence(c, result)
+		out["delivery_context"] = c
+		return
+	}
 	if a.Tool == "create_work_loop" || a.Tool == "reauthorize_work_loop" {
 		raw := mapValue(result["delivery_context"])
 		if id := stringArg(result, "id"); id != "" && raw["protocol_version"] == deliverycontext.Version && raw["task_ref"] == "work-loop:"+id && raw["state"] == result["state"] {

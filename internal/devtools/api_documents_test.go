@@ -44,6 +44,9 @@ func TestDocumentMCPReceiptReadScopeAndStableConfirmation(t *testing.T) {
 }
 
 func documentMCPFixture(t *testing.T) (*ToolService, *AccessToken, http.Handler, *atomic.Int32) {
+	return documentMCPFixtureWithWork(t, nil)
+}
+func documentMCPFixtureWithWork(t *testing.T, work *deploy.WorkItem) (*ToolService, *AccessToken, http.Handler, *atomic.Int32) {
 	t.Helper()
 	st, e := deploy.Open(t.TempDir())
 	if e != nil {
@@ -57,6 +60,14 @@ func documentMCPFixture(t *testing.T) (*ToolService, *AccessToken, http.Handler,
 	}
 	for _, name := range []string{"test", "prod"} {
 		if e := st.UpsertEnvironment(deploy.Environment{Name: name, DisplayName: name}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if work != nil {
+		if e := st.CreateWorkItem(work); e != nil {
+			t.Fatal(e)
+		}
+		if e := st.UpsertEnvironment(deploy.Environment{Name: "test", DisplayName: "测试", Purpose: "test"}); e != nil {
 			t.Fatal(e)
 		}
 	}

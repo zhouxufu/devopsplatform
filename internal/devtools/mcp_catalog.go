@@ -35,6 +35,8 @@ func toolRoute(t Tool) string {
 
 func toolGroup(t Tool) string {
 	switch {
+	case t.Name == "sync_api_handoff":
+		return "接口文档"
 	case strings.Contains(t.Name, "xxl_job"):
 		return "定时任务"
 	case t.Name == "get_application_resources":

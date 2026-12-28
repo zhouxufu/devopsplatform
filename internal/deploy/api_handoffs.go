@@ -7,6 +7,7 @@ import (
 	"io"
 	"logplatform/pkg/apidoc"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -86,6 +87,7 @@ func (store *Store) hydrateHandoff(ctx context.Context, items []handoffItem) err
 func registerAPIHandoffs(mux *http.ServeMux, store *Store) {
 	const path = "/api/api-documents/handoffs"
 	const summary = "id,owner,revision,work_item_id,title,updated_at,item_count"
+	registerHandoffSync(mux, store, path)
 	mux.HandleFunc("GET "+path, func(writer http.ResponseWriter, req *http.Request) {
 		actor := deliveryActor(req)
 		if actor == "local" {
@@ -114,7 +116,12 @@ func registerAPIHandoffs(mux *http.ServeMux, store *Store) {
 			deliveryJSON(writer, row)
 			return
 		}
-		statement := "SELECT " + summary + " FROM api_handoffs WHERE 1=1"
+		columns := summary
+		scoped := query.Has("allowed_service") || query.Has("allowed_env")
+		if scoped {
+			columns += ",document"
+		}
+		statement := "SELECT " + columns + " FROM api_handoffs WHERE 1=1"
 		params := []any{}
 		if query.Has("work_item_id") {
 			id, err := strconv.ParseInt(query.Get("work_item_id"), 10, 64)
@@ -147,7 +154,12 @@ func registerAPIHandoffs(mux *http.ServeMux, store *Store) {
 		var results []apiHandoff
 		for rows.Next() {
 			var row apiHandoff
-			if rows.Scan(&row.ID, &row.Owner, &row.Revision, &row.Work, &row.Title, &row.Updated, &row.Count) != nil {
+			dest := []any{&row.ID, &row.Owner, &row.Revision, &row.Work, &row.Title, &row.Updated, &row.Count}
+			var raw string
+			if scoped {
+				dest = append(dest, &raw)
+			}
+			if rows.Scan(dest...) != nil || scoped && json.Unmarshal([]byte(raw), &row.Items) != nil {
 				deliveryWriteError(writer, 500, "清单读取失败")
 				return
 			}
@@ -166,6 +178,18 @@ func registerAPIHandoffs(mux *http.ServeMux, store *Store) {
 		visible := []apiHandoff{}
 		checked := map[int64]bool{0: true}
 		for _, row := range results {
+			if scoped {
+				allowed := func(key, value string) bool {
+					return slices.Contains(query[key], "*") || slices.Contains(query[key], value)
+				}
+				if len(row.Items) == 0 || slices.ContainsFunc(row.Items, func(i handoffItem) bool {
+					return !allowed("allowed_service", i.Service) || !allowed("allowed_env", i.Environment)
+				}) {
+					continue
+				}
+				row.Items = nil
+			}
+			row.CanEdit = actor == row.Owner
 			if _, seen := checked[row.Work]; !seen {
 				checked[row.Work] = store.canReadResearchItem(req.Context(), actor, store.GetWorkItem(row.Work)) == nil
 			}
@@ -209,39 +233,54 @@ func registerAPIHandoffs(mux *http.ServeMux, store *Store) {
 			deliveryWriteError(writer, 400, err)
 			return
 		}
-		input.Count = len(input.Items)
-		input.Owner = actor
-		input.CanEdit = true
-		input.Updated = time.Now().Unix()
-		body, err := json.Marshal(input.Items)
-		if err != nil || len(body) > 1<<20 {
-			deliveryWriteError(writer, 400, "清单过大，请缩小范围")
+		store.persistHandoff(writer, req, actor, input, nil)
+	})
+}
+
+func (store *Store) persistHandoff(writer http.ResponseWriter, req *http.Request, actor string, input apiHandoff, expectedLast *int64) {
+	input.Count = len(input.Items)
+	input.Owner = actor
+	input.CanEdit = true
+	input.Updated = time.Now().Unix()
+	body, err := json.Marshal(input.Items)
+	if err != nil || len(body) > 1<<20 {
+		deliveryWriteError(writer, 400, "清单过大，请缩小范围")
+		return
+	}
+	if input.ID == 0 {
+		statement := "INSERT INTO api_handoffs(owner,revision,work_item_id,title,updated_at,item_count,document) SELECT ?,1,?,?,?,?,?"
+		params := []any{actor, input.Work, input.Title, input.Updated, input.Count, string(body)}
+		// Concurrent first syncs must not both create a list. Manual page creates remain independent.
+		if expectedLast != nil {
+			statement += " FROM (SELECT COALESCE(MAX(id),0) AS last_id FROM api_handoffs WHERE owner=? AND work_item_id=?) AS previous_list WHERE last_id=?"
+			params = append(params, actor, input.Work, *expectedLast)
+		}
+		result, err := store.db.ExecContext(req.Context(), statement, params...)
+		if err != nil {
+			deliveryWriteError(writer, 500, "保存结果未确认，请先查询清单")
 			return
 		}
-		if input.ID == 0 {
-			result, err := store.db.ExecContext(req.Context(), "INSERT INTO api_handoffs(owner,revision,work_item_id,title,updated_at,item_count,document) VALUES(?,1,?,?,?,?,?)", actor, input.Work, input.Title, input.Updated, input.Count, string(body))
-			if err != nil {
-				deliveryWriteError(writer, 500, "保存结果未确认，请先查询清单")
-				return
-			}
-			input.ID, err = result.LastInsertId()
-			if err != nil {
-				deliveryWriteError(writer, 500, "请先回查清单")
-				return
-			}
-		} else {
-			result, err := store.db.ExecContext(req.Context(), "UPDATE api_handoffs SET revision=revision+1,work_item_id=?,title=?,updated_at=?,item_count=?,document=? WHERE id=? AND owner=? AND revision=?", input.Work, input.Title, input.Updated, input.Count, string(body), input.ID, actor, input.Revision)
-			if err != nil {
-				deliveryWriteError(writer, 500, "请先核对清单保存结果")
-				return
-			}
-			if count, err := result.RowsAffected(); err != nil || count != 1 {
-				deliveryWriteError(writer, 409, "清单已更新，请保留当前输入并核对最新版")
-				return
-			}
+		if count, err := result.RowsAffected(); err != nil || count != 1 {
+			deliveryWriteError(writer, 409, "已有新清单，请重新预览")
+			return
 		}
-		input.Revision++
-		store.Audit(actor, "save-api-handoff", "api-handoff", strconv.FormatInt(input.ID, 10), map[string]any{"revision": input.Revision, "work_item_id": input.Work, "count": input.Count})
-		deliveryJSON(writer, input)
-	})
+		input.ID, err = result.LastInsertId()
+		if err != nil {
+			deliveryWriteError(writer, 500, "请先回查清单")
+			return
+		}
+	} else {
+		result, err := store.db.ExecContext(req.Context(), "UPDATE api_handoffs SET revision=revision+1,work_item_id=?,title=?,updated_at=?,item_count=?,document=? WHERE id=? AND owner=? AND revision=?", input.Work, input.Title, input.Updated, input.Count, string(body), input.ID, actor, input.Revision)
+		if err != nil {
+			deliveryWriteError(writer, 500, "请先核对清单保存结果")
+			return
+		}
+		if count, err := result.RowsAffected(); err != nil || count != 1 {
+			deliveryWriteError(writer, 409, "清单已更新，请保留当前输入并核对最新版")
+			return
+		}
+	}
+	input.Revision++
+	store.Audit(actor, "save-api-handoff", "api-handoff", strconv.FormatInt(input.ID, 10), map[string]any{"revision": input.Revision, "work_item_id": input.Work, "count": input.Count})
+	deliveryJSON(writer, input)
 }

@@ -51,6 +51,13 @@ func validBugAction(a string) bool {
 	return false
 }
 func (s *ToolService) actionBaseline(ctx context.Context, t *AccessToken, a *PlatformAction) (string, error) {
+	if a.Tool == "sync_api_handoff" {
+		p, err := s.previewHandoff(ctx, t, a.Body)
+		if err != nil {
+			return "", err
+		}
+		return stringArg(p, "digest"), nil
+	}
 	if boundOperationPath(a.Tool) != "" {
 		v, err := s.platformRequest(ctx, t, "POST", a.BaselinePath, nil, a.Body)
 		if err != nil {
@@ -213,6 +220,23 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 			a.Preview["regression_bug"] = bug
 			a.Body["bug_id"] = bugID
 		}
+	case "sync_api_handoff":
+		p, err := s.previewHandoff(ctx, t, args)
+		if err != nil {
+			return nil, err
+		}
+		if p["state"] == "empty" || p["state"] == "unchanged" {
+			return p, nil
+		}
+		if p["state"] != "create" && p["state"] != "update" {
+			return nil, fmt.Errorf("清单预览状态无效")
+		}
+		a.Path = handoffPath + "/sync"
+		a.Query = url.Values{"service": {stringArg(args, "service")}, "environment": {stringArg(args, "environment")}}
+		a.Preview = p
+		a.Baseline = stringArg(p, "digest")
+		a.Body = mapValue(cloneJSON(args))
+		a.Body["expected_digest"] = a.Baseline
 	case "report_api_document", "patch_api_document":
 		var preview any
 		var err error
@@ -475,7 +499,7 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 	runDigest := ""
 	// Creates with identical content may express different intent. Only reuse
 	// previews for immutable documents or updates to a known resource.
-	reusable := a.Tool == "configure_application_resources" && isNewESReference(a) || boundOperationPath(a.Tool) != "" || a.Method == "PUT" || a.Tool == "report_api_document" || a.Tool == "patch_api_document" || a.Tool == "maintain_change"
+	reusable := a.Tool == "sync_api_handoff" || a.Tool == "configure_application_resources" && isNewESReference(a) || boundOperationPath(a.Tool) != "" || a.Method == "PUT" || a.Tool == "report_api_document" || a.Tool == "patch_api_document" || a.Tool == "maintain_change"
 	if a.Tool == "execute_api_test" || (reusable && operationInstruction(a) != "") {
 		runDigest = operationReviewDigest(a)
 	}

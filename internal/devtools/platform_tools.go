@@ -289,6 +289,9 @@ func (s *ToolService) callPlatform(ctx context.Context, t *AccessToken, name str
 	if strings.HasPrefix(tool.Scope, "apitests:") {
 		return s.callTestingRead(ctx, t, name, args)
 	}
+	if name == "list_api_handoffs" || name == "get_api_handoff" || name == "preview_api_handoff" {
+		return s.readHandoff(ctx, t, name, args)
+	}
 	if strings.HasPrefix(tool.Scope, "apidocs:") {
 		return s.callDocumentRead(ctx, t, name, args)
 	}
