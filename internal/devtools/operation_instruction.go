@@ -69,6 +69,10 @@ func operationInstruction(a PlatformAction) string {
 		if env == "" || a.Preview["manual_receipt"] != true || stringArg(mapValue(a.Body["readback"]), "outcome") != "matched" || a.Preview["readback"] == nil {
 			return ""
 		}
+	case "apply_es_mapping", "trigger_xxl_job_once":
+		if env == "" || env != a.Body["environment"] || a.Query.Get("service") != a.Body["service"] || a.Body["expected_digest"] != a.Baseline || stringArg(a.Body, "request_id") == "" {
+			return ""
+		}
 	case "trigger_build":
 		if a.Body["auto_deploy"] != false || strings.TrimSpace(stringArg(a.Body, "branch")) == "" {
 			return ""
@@ -104,7 +108,7 @@ func describeInstruction(a PlatformAction, result map[string]any) map[string]any
 	if digest := operationInstruction(a); digest != "" {
 		result["operation_instruction_scope"] = digest
 		result["operation_review_digest"] = operationReviewDigest(a)
-		result["warning"] = "仅匹配当前明确指令且目标和内容一致时，将 operation_instruction_scope 原值作为 operation_instruction 调用 confirm_platform_action，不重复询问。构建、执行测试需用户明确要求；仅保存不执行。涉及环境仅限非受保护开发/测试。预览、歧义、越界或权限变化时不自动提交。"
+		result["warning"] = "仅匹配当前明确指令且目标和内容一致时，将 operation_instruction_scope 原值作为 operation_instruction 调用 confirm_platform_action，不重复询问。构建、执行测试、写入 ES 和单次触发任务均需用户明确要求该项操作；仅保存不执行。涉及环境仅限非受保护开发/测试。预览、歧义、越界或权限变化时不自动提交。"
 	}
 	return result
 }

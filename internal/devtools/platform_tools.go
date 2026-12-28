@@ -142,7 +142,7 @@ func (s *ToolService) platformRequest(ctx context.Context, t *AccessToken, metho
 		r.Header.Set("X-User", t.Owner)
 		if (strings.HasPrefix(path, "/api/delivery/publications") || strings.HasPrefix(path, "/api/service-deployments")) && t.ID == "" {
 			r.Header.Set("X-Work-Loop-Authority", "page")
-		} else if strings.HasPrefix(path, "/api/delivery/publications") || strings.HasPrefix(path, "/api/delivery/mcp/runs/") || strings.HasPrefix(path, "/api/work-loops") || strings.HasPrefix(path, "/api/service-deployments") {
+		} else if strings.HasPrefix(path, "/api/resources/") || strings.HasPrefix(path, "/api/delivery/publications") || strings.HasPrefix(path, "/api/delivery/mcp/runs/") || strings.HasPrefix(path, "/api/work-loops") || strings.HasPrefix(path, "/api/service-deployments") {
 			r.Header.Set("X-Work-Loop-Authority", "mcp")
 			r.Header.Set("X-Work-Loop-Key-ID", t.ID)
 		}
@@ -690,7 +690,7 @@ func validateToolArgs(schema map[string]any, args map[string]any) error {
 				return fmt.Errorf("参数 %s 必须是字符串且不能过长", k)
 			}
 			for _, r := range required {
-				if k == r && strings.TrimSpace(s) == "" {
+				if k == r && strings.TrimSpace(s) == "" && !(s == "" && m["minLength"] == 0) {
 					return fmt.Errorf("参数 %s 不能为空", k)
 				}
 			}

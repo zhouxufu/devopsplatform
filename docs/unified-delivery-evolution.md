@@ -51,3 +51,13 @@
 - sql_schema 只适用于纯建表结构检查。由原发布任务核对同应用、同执行单、同节点、连接、库名、变更和 SQL 摘要。预检全部无写入且已有本次成功回读台账时复用。需要其他验收时保留人工记录。
 - external_readback 使用已登记的明确资源名。MCP 在 collect_readback 时按原授权身份、当前修订和实际查询编号登记匹配结果。它是外部观察记录，平台不代查外部系统，也不授予创建资源或更改配置的权限。有缺项时保留人工决策。
 - 原任务返回 pending_record 或 poll_after_seconds。技术核验记录保存在步骤 technical_receipt，审批意见仍由指定人员填写。旧单保持原有处理方式，未知结果只核对原回执。
+
+### 绑定资源的单次操作
+
+管理员在平台登记 Elasticsearch 根地址、所属环境和可选的专用账号。应用资源类型为 `elasticsearch`，以逻辑资源别名绑定同环境连接、精确物理索引 `index` 和可选的 `index_alias`。MCP 不接收目标地址或凭据。两类写操作均需本人管理员身份、应用及环境权限和 resources:read、resources:write、delivery:execute，仅允许非受保护开发或测试环境。
+
+- `get_es_mapping` 读取绑定索引、别名、字段类型、分词器及 evidence_ref，不读取业务文档。索引不存在和无法核对分开返回。
+- `apply_es_mapping` 的 create 创建索引及绑定别名，add_fields 只追加新顶层字段。新对象的父级显式声明 object 或 nested。写入后按原目标核对，不修改已有字段、切换别名或删除索引。数据量、查询正确性和业务验收仍需独立证据。
+- `trigger_xxl_job_once` 要求 task_id、handler 和明确的 parameters，空字符串表示不覆盖默认参数。只触发绑定执行器的 BEAN 任务，不改变启停或周期。调度中心受理后按原运行编号回读，缺少编号时先查运行列表，不能唯一对应则保留待核对状态。
+
+两类写操作都复用原确认记录。每个操作使用独立且稳定的 request_id，预览与执行再次核对目标和内容。只有用户已经明确要求该次操作才复用 operation_instruction_scope。技术核验、发布或查看请求不会隐含写入授权。结果未知时核对原确认记录及外部状态，不重试派发。

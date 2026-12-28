@@ -94,6 +94,9 @@ func (s *ToolService) authorizedTools(token *AccessToken) []Tool {
 			if !token.verified || token.role != "admin" || token.Owner == "" || token.Owner == "local" {
 				continue
 			}
+			if boundOperationPath(tool.Name) != "" && !canExecuteResource(token) {
+				continue
+			}
 			if tool.Name == "configure_resource_connection" && (!contains(token.Applications, "*") || !contains(token.Environments, "*")) {
 				continue
 			}

@@ -269,11 +269,18 @@ type xxlTriggerReceipt struct {
 }
 
 func (s *Store) xxlTrigger(ctx context.Context, binding xxlJobBinding, group XXLJobGroup, taskID int, actor, nonce, parameters string) (xxlTriggerReceipt, error) {
+	return s.triggerReviewedJob(ctx, binding, group, taskID, actor, nonce, parameters, "")
+}
+func (s *Store) triggerReviewedJob(ctx context.Context, binding xxlJobBinding, group XXLJobGroup, taskID int, actor, nonce, parameters, revision string) (xxlTriggerReceipt, error) {
 	if !validConnectionName(nonce) || len(nonce) < 16 || len(parameters) > 512 || taskID < 1 {
 		return xxlTriggerReceipt{}, fmt.Errorf("请使用有效的一次执行请求和显式任务参数")
 	}
 	key := "xxl-job-trigger:" + s.privateResourceDigest([]any{actor, nonce})
-	receipt := xxlTriggerReceipt{Digest: s.privateResourceDigest([]any{binding.Connection.Name, binding.Connection.Endpoint, group.ID, group.AppName, taskID, parameters})}
+	identity := []any{binding.Connection.Name, binding.Connection.Endpoint, group.ID, group.AppName, taskID, parameters}
+	if revision != "" {
+		identity = append(identity, revision)
+	}
+	receipt := xxlTriggerReceipt{Digest: s.privateResourceDigest(identity)}
 	initial, _ := json.Marshal(receipt)
 	res, err := s.db.Exec("INSERT OR IGNORE INTO deploy_meta(key,value) VALUES(?,?)", key, string(initial))
 	if err != nil {
@@ -297,6 +304,9 @@ func (s *Store) xxlTrigger(ctx context.Context, binding xxlJobBinding, group XXL
 	input := xxlGroupInput(group)
 	input["task_id"], input["parameters"] = taskID, parameters
 	if xxlConsoleConnection(binding.Connection) {
+		if revision != "" {
+			input["revision"] = revision
+		}
 		var result struct{ Accepted bool }
 		if err := xxlCall(ctx, binding.Connection, "trigger", input, &result); err != nil {
 			return receipt, err
@@ -402,7 +412,7 @@ func registerXXLJobRoutes(mux *http.ServeMux, s *Store) {
 				out = append(out, binding)
 			}
 		}
-		deliveryJSON(w, map[string]any{"items": out, "can_trigger": s.canTriggerXXLJob(service, environment)})
+		deliveryJSON(w, map[string]any{"items": out, "can_trigger": s.allowsBoundResourceWrite(service, environment)})
 	})
 	mux.HandleFunc("GET /api/xxl-job/connections/{name}/groups", func(w http.ResponseWriter, r *http.Request) {
 		if !deliveryManage(r, "") {
@@ -514,7 +524,7 @@ func registerXXLJobRoutes(mux *http.ServeMux, s *Store) {
 			deliveryWriteError(w, 400, "请明确本次执行参数，留空表示传入空参数")
 			return
 		}
-		if !s.canTriggerXXLJob(input.Service, input.Environment) {
+		if !s.allowsBoundResourceWrite(input.Service, input.Environment) {
 			deliveryWriteError(w, 403, "此环境的定时任务不能从工作台直接触发")
 			return
 		}
@@ -541,7 +551,7 @@ func registerXXLJobRoutes(mux *http.ServeMux, s *Store) {
 	})
 }
 
-func (s *Store) canTriggerXXLJob(service, environment string) bool {
+func (s *Store) allowsBoundResourceWrite(service, environment string) bool {
 	env := s.GetEnvironment(environment)
 	target := s.GetServiceEnvironment(service, environment)
 	return env != nil && !env.Protected && (env.Purpose == "development" || env.Purpose == "test") && (target == nil || !target.Protected)

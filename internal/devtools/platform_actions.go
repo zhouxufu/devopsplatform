@@ -51,6 +51,13 @@ func validBugAction(a string) bool {
 	return false
 }
 func (s *ToolService) actionBaseline(ctx context.Context, t *AccessToken, a *PlatformAction) (string, error) {
+	if boundOperationPath(a.Tool) != "" {
+		v, err := s.platformRequest(ctx, t, "POST", a.BaselinePath, nil, a.Body)
+		if err != nil {
+			return "", err
+		}
+		return stringArg(mapValue(v), "digest"), nil
+	}
 	if a.Tool == "save_api_test_case" && a.Path == apiTestCaseBatchPath {
 		_, digest, err := s.previewTestCaseBatch(ctx, t, a)
 		return digest, err
@@ -190,7 +197,7 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 		}
 		a.Baseline = fingerprint(args["digest"])
 		a.Query = url.Values{"service": {service}}
-	case "configure_application_resources", "configure_resource_connection":
+	case "trigger_xxl_job_once", "apply_es_mapping", "configure_application_resources", "configure_resource_connection":
 		if err := s.prepareResourceAction(ctx, t, name, args, &a); err != nil {
 			return nil, err
 		}
@@ -472,7 +479,7 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 	runDigest := ""
 	// Creates with identical content may express different intent. Only reuse
 	// previews for immutable documents or updates to a known resource.
-	reusable := a.Method == "PUT" || a.Tool == "report_api_document" || a.Tool == "patch_api_document" || a.Tool == "maintain_change"
+	reusable := boundOperationPath(a.Tool) != "" || a.Method == "PUT" || a.Tool == "report_api_document" || a.Tool == "patch_api_document" || a.Tool == "maintain_change"
 	if a.Tool == "execute_api_test" || (reusable && operationInstruction(a) != "") {
 		runDigest = operationReviewDigest(a)
 	}
@@ -724,6 +731,11 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 		}
 	}
 	if strings.HasPrefix(a.Scope, "resources:") {
+		if boundOperationPath(a.Tool) != "" && !canExecuteResource(t) {
+			err := fmt.Errorf("资源执行授权已变化")
+			s.actions.finishAction(id, "stale", nil, err)
+			return nil, err
+		}
 		if err := resourceAccess(t, a.Query.Get("service"), a.Query.Get("environment"), a.Tool == "configure_resource_connection"); err != nil {
 			s.actions.finishAction(id, "stale", nil, err)
 			return nil, err

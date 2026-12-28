@@ -2,7 +2,7 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.18.5"
+  version: "1.18.6"
 ---
 
 # 需求与 Bug 跟进
@@ -100,3 +100,9 @@ metadata:
 在有工作项且具备读取权限时，get_task_context(design=true) 的 change_registration.design.delivery_context.design 按 steps 返回登记状态、分环境发布和测试证据。按各环境 decision.next_action 处理，verified 只适用于该步骤和环境。按步骤关联 change 和 test 条目，保留原 step、scenario 和 change 编号。完整回写前核对当前设计与冻结修订，禅道 Bug 由测试人员在禅道验收关闭。同一身份、范围、目标、内容和基线已获明确授权时复用原任务及确认编号，使用服务端提供的指令范围。只核对新增差异，审批和人工验收按原角色执行。
 
 用 `get_task_context(design=true,design_since=上次修订)` 核对 affected_steps、regression_items、missing_scenarios 和 change_options。授权与基线有效时接续原任务。跟进任务派发结果未知时用 `control_work_loop(action="reconcile",task_id,revision)` 核对原回执，再读取当前决策。
+
+## 绑定资源操作
+
+仅在用户明确要求该次操作时，按应用、环境和已绑定资源别名操作。先用 get_es_mapping 核对物理索引、别名和字段，apply_es_mapping 仅创建缺失索引或增加全新字段。先用 list_xxl_job_tasks 核对任务编号与 Handler，trigger_xxl_job_once 仅触发一次，不改调度。明确参数，空字符串表示接受任务默认参数。受理不等于执行成功，按原字符串 run_id 用 get_xxl_job_run 回读，未返回编号先查 list_xxl_job_runs，无法唯一对应时停下核对。
+
+两种写操作仅限非保护开发或测试环境。每次独立操作使用固定 request_id，目标与参数一致时按预览的 operation_instruction_scope 确认一次，不重复询问。发布或核验授权不包含额外写操作。回执未知时核对原记录，不重新触发，不换编号重试。禁止传凭据。仅在原单要求的检查全部匹配时引用 evidence_ref，映射核对不能代替数据核验、验收或审批。

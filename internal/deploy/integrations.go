@@ -59,6 +59,9 @@ func integrationSchema(identity, doc string) []string {
 }
 
 func validateIntegrationConnection(c *ResourceConnection) error {
+	if c.Kind == esKind {
+		return validateESConnection(c)
+	}
 	if c.Kind == xxlJobKind {
 		return validateXXLConnection(c)
 	}
@@ -143,6 +146,17 @@ func openChangeMySQL(ctx context.Context, c *ResourceConnection) (*sql.DB, error
 }
 
 func testIntegrationConnection(ctx context.Context, c *ResourceConnection) error {
+	if c.Kind == esKind {
+		data, _, err := esHTTP(ctx, c, "/", nil)
+		if err != nil {
+			return err
+		}
+		var info struct{ Version struct{ Number string } }
+		if json.Unmarshal(data, &info) != nil || info.Version.Number == "" {
+			return fmt.Errorf("ES 服务未返回版本信息")
+		}
+		return nil
+	}
 	if c.Kind == xxlJobKind {
 		var result struct{ Version int }
 		if err := xxlCall(ctx, c, "ping", map[string]any{}, &result); err != nil {

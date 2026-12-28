@@ -39,3 +39,7 @@ test('type filtering preserves plugin scope and distinct environment connections
  assert.equal(filter(rows,['mysql','redis'],'redis').length,1)
  assert.equal(rows.length,3)
 })
+
+test('ES connection retains only environment, index belongs to binding',()=>{
+ assert.deepEqual(instanceConnectionConfig('elasticsearch',{environment:'test',index:'orders',database:'hidden',password:'hidden'}),{environment:'test'})
+})

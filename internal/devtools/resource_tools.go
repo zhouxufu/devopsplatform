@@ -19,8 +19,8 @@ func resourceTools() []Tool {
 		}
 		return Tool{Name: name, Title: title, Description: title + "。仅管理员本人显式资源权限可用；不返回凭据，不执行 SQL、Redis 变更或发布配置。", Scope: scope, InputSchema: objectSchema(p, required...), Annotations: annotations}
 	}
-	config := map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "仅公开目标参数，不接受密码、Token、私钥"}
-	declaration := objectSchema(map[string]any{"alias": str("逻辑资源别名"), "kind": map[string]any{"type": "string", "enum": []string{"mysql", "nacos", "redis", "xxl_job"}}, "required": map[string]any{"type": "boolean"}, "description": str("资源用途")}, "alias", "kind")
+	config := map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Elasticsearch 使用 index 物理索引和可选 index_alias 精确别名。仅公开目标参数，不接受密码、Token、私钥"}
+	declaration := objectSchema(map[string]any{"alias": str("逻辑资源别名"), "kind": map[string]any{"type": "string", "enum": []string{"mysql", "nacos", "redis", "xxl_job", "elasticsearch"}}, "required": map[string]any{"type": "boolean"}, "description": str("资源用途")}, "alias", "kind")
 	declaration["properties"].(map[string]any)["sources"] = map[string]any{"type": "object", "additionalProperties": objectSchema(map[string]any{"state": map[string]any{"type": "string", "enum": []string{"declared", "not_applicable", "pending_source", "missing_config"}}, "file": str("源文件相对路径"), "digest": str("来源摘要，不是执行凭证"), "runtime_name": str("源码运行名"), "profile": str("识别profile"), "repository": str("来源仓库，不含认证信息"), "artifact": str("配置的产物路径")}, "state")}
 	binding := objectSchema(map[string]any{"alias": str("已有或本次声明的自有别名"), "environment": str("必须与所选环境相同"), "connection": str("已有连接名"), "config": config}, "alias", "environment", "connection")
 	patch := props()
@@ -57,7 +57,22 @@ func resourceTools() []Tool {
 	runs["task_id"] = map[string]any{"type": "integer", "minimum": 1}
 	run := props()
 	run["alias"], run["task_id"], run["run_id"] = runs["alias"], runs["task_id"], str("运行编号原文，使用 list_xxl_job_runs 返回的字符串")
+	es, apply, trigger := props(), props(), props()
+	for _, p := range []map[string]any{es, apply, trigger} {
+		p["alias"] = str("当前应用和环境已绑定的逻辑资源别名")
+	}
+	for _, p := range []map[string]any{apply, trigger} {
+		p["request_id"] = map[string]any{"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{15,63}$", "description": "同一操作固定使用同一编号。结果未知只核对原回执，禁止重发"}
+	}
+	apply["mode"] = map[string]any{"type": "string", "enum": []string{"create", "add_fields"}}
+	apply["fields"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 256, "items": objectSchema(map[string]any{"path": str("点分路径，父对象也需显式声明"), "type": map[string]any{"type": "string", "enum": []string{"keyword", "text", "byte", "short", "integer", "long", "float", "double", "boolean", "date", "object", "nested", "geo_point", "ip"}}, "analyzer": str("仅 text 支持")}, "path", "type")}
+	trigger["task_id"] = runs["task_id"]
+	trigger["handler"] = str("原任务的准确 BEAN Handler")
+	trigger["parameters"] = map[string]any{"type": "string", "minLength": 0, "maxLength": 512, "description": "本次参数，最多 512 字节，空字符串表示不覆盖调度中心默认参数，禁止凭据"}
 	return []Tool{
+		makeTool("get_es_mapping", "只读核对绑定的物理索引、别名、映射字段和分词器，不读取业务文档", "resources:read", es, "service", "environment", "alias"),
+		makeTool("apply_es_mapping", "预览在非保护开发或测试环境创建绑定索引或只增新字段。仅明确授权本次写入后确认，回读原映射", "resources:write", apply, "service", "environment", "alias", "request_id", "mode", "fields"),
+		makeTool("trigger_xxl_job_once", "预览非保护开发或测试环境任务单次触发。只在明确授权本次执行后确认，不改周期或启停。受理后核对原运行编号", "resources:write", trigger, "service", "environment", "alias", "request_id", "task_id", "handler", "parameters"),
 		makeTool("list_xxl_job_tasks", "查询已绑定执行器的任务编号、标题、Handler 和调度状态", "resources:read", jobs, "service", "environment", "alias"),
 		makeTool("list_xxl_job_runs", "查询指定任务的准确运行编号和调度、执行状态", "resources:read", runs, "service", "environment", "alias", "task_id"),
 		makeTool("get_xxl_job_run", "按原运行编号读取指定任务的一次运行结果", "resources:read", run, "service", "environment", "alias", "task_id", "run_id"),
@@ -119,6 +134,8 @@ func (s *ToolService) callResourceRead(ctx context.Context, t *AccessToken, name
 	}
 	path := "/api/services/" + url.PathEscape(service) + "/resources"
 	switch name {
+	case "get_es_mapping":
+		return s.platformRequest(ctx, t, "GET", "/api/resources/es-mapping", url.Values{"service": {service}, "environment": {environment}, "alias": {stringArg(args, "alias")}}, nil)
 	case "list_xxl_job_tasks", "list_xxl_job_runs", "get_xxl_job_run":
 		return s.listXXLJob(ctx, t, name, args)
 	case "list_resource_connections":
@@ -137,7 +154,7 @@ func (s *ToolService) callResourceRead(ctx context.Context, t *AccessToken, name
 		for _, row := range rows {
 			m := mapValue(row)
 			kind := stringArg(m, "kind")
-			if kind != "mysql" && kind != "nacos" && kind != "redis" {
+			if kind != "mysql" && kind != "nacos" && kind != "redis" && kind != "elasticsearch" && kind != "xxl_job" {
 				continue
 			}
 			public := map[string]any{}
@@ -145,7 +162,7 @@ func (s *ToolService) callResourceRead(ctx context.Context, t *AccessToken, name
 				public[key] = m[key]
 			}
 			config := map[string]any{}
-			for _, key := range []string{"namespace", "nacos_auth", "nacos_version", "db", "tls", "redis_auth", "key_prefix", "key_prefixes"} {
+			for _, key := range []string{"environment", "namespace", "nacos_auth", "nacos_version", "db", "tls", "redis_auth", "key_prefix", "key_prefixes"} {
 				if value, ok := mapValue(m["config"])[key]; ok {
 					config[key] = value
 				}
@@ -289,6 +306,26 @@ func (s *ToolService) prepareResourceAction(ctx context.Context, t *AccessToken,
 	if err := resourceAccess(t, service, environment, name == "configure_resource_connection"); err != nil {
 		return err
 	}
+	if path := boundOperationPath(name); path != "" {
+		if !canExecuteResource(t) {
+			return fmt.Errorf("资源执行需同时授权资源读取、写入和交付执行")
+		}
+		result, err := s.platformRequest(ctx, t, "POST", path+"/preview", nil, args)
+		if err != nil {
+			return err
+		}
+		a.Preview = mapValue(result)
+		a.Body = mapValue(cloneJSON(a.Preview["request"]))
+		a.Baseline = stringArg(a.Preview, "digest")
+		if a.Baseline == "" || a.Body == nil || fingerprint(a.Body) != fingerprint(cloneJSON(args)) {
+			return fmt.Errorf("资源预览与本次指令不一致")
+		}
+		a.Body["expected_digest"] = a.Baseline
+		a.Path = path + "/execute"
+		a.BaselinePath = path + "/preview"
+		a.Query = url.Values{"service": {service}, "environment": {environment}}
+		return nil
+	}
 	body := mapValue(cloneJSON(args))
 	delete(body, "service")
 	if name == "configure_resource_connection" {
@@ -312,4 +349,17 @@ func (s *ToolService) prepareResourceAction(ctx context.Context, t *AccessToken,
 	a.Baseline = fingerprint(a.Body["revision"])
 	a.Query = url.Values{"service": {service}, "environment": {environment}}
 	return nil
+}
+
+func boundOperationPath(name string) string {
+	switch name {
+	case "trigger_xxl_job_once":
+		return "/api/resources/xxl-trigger"
+	case "apply_es_mapping":
+		return "/api/resources/es-mapping"
+	}
+	return ""
+}
+func canExecuteResource(t *AccessToken) bool {
+	return t.HasScope("resources:read") && t.HasScope("resources:write") && t.HasScope("delivery:execute")
 }

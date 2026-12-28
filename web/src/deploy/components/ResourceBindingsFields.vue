@@ -8,7 +8,9 @@ import {focusControl} from '../../shared/focusControl.js'
 import {Accordion,AccordionContent,AccordionItem,AccordionTrigger,Badge,Button,Empty,EmptyHeader,EmptyDescription,Field,FieldLabel,Input} from '../../shared/shadcn-ui.js'
 const props=defineProps({resources:Object,connections:Array,environments:Array,disabled:Boolean,catalogNacos:Boolean,minResources:{type:Number,default:0}})
 const root=ref(null),panels=ref([]),environment=ref(''),kind=ref(''),query=ref(''),onlyProblems=ref(false)
-const resourceKinds=[{value:'mysql',label:'MySQL'},{value:'nacos',label:'Nacos'},{value:'redis',label:'Redis'},{value:'xxl_job',label:'XXL-JOB'}]
+const resourceKinds=[{value:'mysql',label:'MySQL'},{value:'nacos',label:'Nacos'},{value:'redis',label:'Redis'},{value:'xxl_job',label:'XXL-JOB'},{value:'elasticsearch',label:'Elasticsearch'}]
+const scopedKind=r=>['xxl_job','elasticsearch'].includes(r.kind)
+const esName=/^[a-z0-9][a-z0-9_-]{0,126}$/
 const checks=computed(()=>new Map((props.resources.checks||[]).map(c=>[resourceCheckKey(c),c])))
 const bindingCheck=b=>checks.value.get(resourceCheckKey(b))
 const rowsFor=r=>props.resources.bindings.map((b,index)=>({b,index})).filter(({b})=>b.alias===r.alias&&(!environment.value||b.environment===environment.value))
@@ -21,10 +23,10 @@ const filtered=computed(()=>props.resources.requirements.map((r,index)=>({r,inde
 function rename(r,value){const old=r.alias;r.alias=value;for(const b of props.resources.bindings)if(b.alias===old)b.alias=value}
 function changeKind(r,value){r.kind=value;for(const b of props.resources.bindings)if(b.alias===r.alias){b.connection='';b.config={}}}
 function changeConnection(b,value){b.connection=value;b.config={}}
-const eligibleConnections=(r,b)=>(props.connections||[]).filter(c=>c.kind===r.kind&&(r.kind!=='xxl_job'||c.config?.environment===b.environment))
-function changeEnvironment(r,b,value){b.environment=value;if(r.kind==='xxl_job'&&!eligibleConnections(r,b).some(c=>c.name===b.connection))changeConnection(b,'')}
+const eligibleConnections=(r,b)=>(props.connections||[]).filter(c=>c.kind===r.kind&&(!scopedKind(r)||c.config?.environment===b.environment))
+function changeEnvironment(r,b,value){b.environment=value;if(scopedKind(r)&&!eligibleConnections(r,b).some(c=>c.name===b.connection))changeConnection(b,'')}
 function addResource(){const index=props.resources.requirements.length;props.resources.requirements.push({alias:'',kind:'mysql',required:false,description:''});panels.value=[...panels.value,String(index)];query.value='';kind.value='';onlyProblems.value=false}
-function addBinding(r){const b=newResourceBinding(r,props.resources.bindings,props.connections,props.environments);if(environment.value&&!props.resources.bindings.some(v=>v.alias===r.alias&&v.environment===environment.value))b.environment=environment.value;if(r.kind==='xxl_job'){const candidates=eligibleConnections(r,b);b.connection=candidates.length===1?candidates[0].name:''}props.resources.bindings.push(b)}
+function addBinding(r){const b=newResourceBinding(r,props.resources.bindings,props.connections,props.environments);if(environment.value&&!props.resources.bindings.some(v=>v.alias===r.alias&&v.environment===environment.value))b.environment=environment.value;if(scopedKind(r)){const candidates=eligibleConnections(r,b);b.connection=candidates.length===1?candidates[0].name:''}props.resources.bindings.push(b)}
 function removeResource(r){props.resources.requirements.splice(props.resources.requirements.indexOf(r),1);props.resources.bindings=props.resources.bindings.filter(b=>b.alias!==r.alias)}
 function validate(){
  if(props.resources.requirements.length<props.minResources)return {selector:'.add-resource',message:'请至少添加一项资源后再保存'}
@@ -41,6 +43,11 @@ function validate(){
    if(r.kind==='mysql'&&!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(b.config?.database||''))return {...location,selector:'[data-binding-index="'+j+'"] .mysql-database-select button[aria-label]',message:'请为 '+r.alias+' 的 '+b.environment+' 环境选择数据库（schema）'}
    if(r.kind==='nacos'&&(!b.config?.data_id||!b.config?.group))return {...location,selector:'[data-binding-index="'+j+'"] input',message:'请填写该环境的 Data ID 和 Group'}
    if(r.kind==='xxl_job'&&!/^[a-z][a-z0-9-]{3,63}$/.test(b.config?.app_name||''))return {...location,selector:'[data-binding-index="'+j+'"] [data-binding-field=app_name] input',message:'请填写与调度中心一致的执行器 AppName'}
+   if(r.kind==='elasticsearch'){
+    const {index,index_alias:alias}=b.config||{}
+    if(!esName.test(index||''))return {...location,selector:'[data-binding-index="'+j+'"] [data-binding-field=index] input',message:'请填写准确物理索引名，只使用小写字母、数字、下划线和短横线'}
+    if(alias&&(alias===index||!esName.test(alias)))return {...location,selector:'[data-binding-index="'+j+'"] [data-binding-field=index_alias] input',message:'请填写不同于物理索引名的精确别名，或留空'}
+   }
    environments.add(b.environment)
   }
  }
@@ -62,6 +69,10 @@ defineExpose({validate,focusInvalid,focusBinding})
     <div v-for="{b,index:bindingIndex} in rowsFor(r)" :key="bindingIndex" :data-binding-index="bindingIndex" class="space-y-3 rounded-lg border bg-muted/20 p-3">
      <div class="grid items-end gap-3 sm:grid-cols-[140px_minmax(0,1fr)_auto]"><Field data-binding-field="environment"><FieldLabel>环境</FieldLabel><OptionPicker :model-value="b.environment" :options="(environments||[]).map(e=>({value:e.name,label:e.display_name||e.name}))" :disabled="disabled" placeholder="选择环境" :aria-label="r.alias+' 环境'" @update:model-value="value=>changeEnvironment(r,b,value)"/></Field><Field data-binding-field="connection"><FieldLabel>连接</FieldLabel><OptionPicker :model-value="b.connection" :options="eligibleConnections(r,b).map(c=>({value:c.name,label:c.name+' · '+c.endpoint}))" :disabled="disabled" placeholder="选择连接" :aria-label="r.alias+' '+b.environment+' 连接'" @update:model-value="value=>changeConnection(b,value)"/></Field><Button variant="ghost" size="sm" :disabled="disabled" @click="resources.bindings.splice(bindingIndex,1)">移除绑定</Button></div>
      <Field v-if="r.kind==='mysql'"><FieldLabel>数据库（schema）</FieldLabel><MySQLDatabaseSelect :model-value="b.config?.database||''" :connection="b.connection" :disabled="disabled" required @update:model-value="value=>b.config={...(b.config||{}),database:value}"/></Field>
+     <div v-if="r.kind==='elasticsearch'" class="grid gap-3 sm:grid-cols-2">
+      <Field data-binding-field="index"><FieldLabel :for="'es-index-'+bindingIndex">物理索引名</FieldLabel><Input :id="'es-index-'+bindingIndex" :model-value="b.config?.index||''" :disabled="disabled" placeholder="例如 orders_v1" @update:model-value="value=>b.config={...b.config,index:value.trim()}"/></Field>
+      <Field data-binding-field="index_alias"><FieldLabel :for="'es-alias-'+bindingIndex">索引别名（可选）</FieldLabel><Input :id="'es-alias-'+bindingIndex" :model-value="b.config?.index_alias||''" :disabled="disabled" placeholder="例如 orders_read" @update:model-value="value=>b.config={...b.config,index_alias:value.trim()}"/></Field>
+     </div>
      <Field v-if="r.kind==='xxl_job'" data-binding-field="app_name"><FieldLabel :for="'xxl-binding-'+bindingIndex">执行器 AppName</FieldLabel><Input :id="'xxl-binding-'+bindingIndex" :model-value="b.config?.app_name||''" :disabled="disabled" @update:model-value="value=>b.config={app_name:value.trim()}"/></Field>
      <div v-if="r.kind==='nacos'" class="grid gap-3 sm:grid-cols-2"><Field><FieldLabel>Data ID</FieldLabel><Input :model-value="b.config?.data_id||''" :disabled="disabled" :aria-label="r.alias+' '+b.environment+' Data ID'" @update:model-value="value=>b.config={...(b.config||{}),data_id:value}"/></Field><Field><FieldLabel>Group</FieldLabel><Input :model-value="b.config?.group||''" :disabled="disabled" @update:model-value="value=>b.config={...(b.config||{}),group:value}"/></Field></div>
      <p v-if="bindingCheck(b)" class="text-xs" :class="bindingCheck(b).status==='failed'?'text-destructive':'text-muted-foreground'">{{resourceCheckLabels[bindingCheck(b).status]}} · {{bindingCheck(b).message}}<span v-if="bindingCheck(b).suggestion">；{{bindingCheck(b).suggestion}}</span></p><p v-else class="text-xs text-muted-foreground">已保存或待保存的绑定，目标尚未核验</p>

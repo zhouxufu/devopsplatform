@@ -337,6 +337,9 @@ func (session xxlConsoleSession) taskOperation(ctx context.Context, operation st
 	case "task":
 		return task.view(), nil
 	case "trigger":
+		if revision := xxlConsoleText(input, "revision"); revision != "" && digestJSON(task) != revision {
+			return nil, fmt.Errorf("任务已变更，请核对原任务")
+		}
 		err := session.action(ctx, "/jobinfo/trigger", url.Values{
 			"id": {strconv.Itoa(task.ID)}, "executorParam": {xxlConsoleText(input, "parameters")},
 		}, nil)

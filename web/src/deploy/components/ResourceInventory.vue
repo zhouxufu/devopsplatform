@@ -16,7 +16,7 @@ const emit=defineEmits(['create','edit','fork','remove','test','refresh','agent-
 const query=ref(''),kind=ref(''),page=ref(1)
 const kinds=computed(()=>[...(props.allowHosts?[{value:'host',label:'主机（SSH）'}]:[]),...(props.connectionKinds||[])])
 function environmentLabel(row){
- const environment=row.category==='hosts'?row.environment:row.kind==='xxl_job'?row.config?.environment:''
+ const environment=row.category==='hosts'?row.environment:['xxl_job','elasticsearch'].includes(row.kind)?row.config?.environment:''
  return environment?(props.environments||[]).find(item=>item.name===environment)?.display_name||environment:'跨环境复用'
 }
 const all=computed(()=>resourceInventory(props.connections,props.allowHosts?props.hosts:[],props.connectionKinds).map(r=>({...r,typeLabel:r.kind==='host'?'主机（SSH）':resourceKindLabels[r.kind]||r.kind,environmentLabel:environmentLabel(r)})))

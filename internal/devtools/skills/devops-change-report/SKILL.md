@@ -2,7 +2,7 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.19.6"
+  version: "2.19.7"
 ---
 
 # 研发变更登记
@@ -184,3 +184,9 @@ metadata:
 在有工作项且具备读取权限时，get_task_context(design=true) 的 change_registration.design.delivery_context.design 按 steps 返回登记状态、分环境发布和测试证据。按各环境 decision.next_action 处理，verified 只适用于该步骤和环境。按明确的业务步骤绑定 change 条目。unmapped_changes 逐项核实归属，保留排除项。同一身份、范围、目标、内容和基线已获明确授权时复用原任务及确认编号，使用服务端提供的指令范围。只核对新增差异，审批和人工验收按原角色执行。
 
 核对 change_options 与 links.development_review。相同应用只提供候选步骤。归属已有明确依据时用 `save_work_design` 的 base_revision 和 bindings 批量关联 step、change_id，回读确认。
+
+## 绑定资源操作
+
+仅在用户明确要求该次操作时，按应用、环境和已绑定资源别名操作。先用 get_es_mapping 核对物理索引、别名和字段，apply_es_mapping 仅创建缺失索引或增加全新字段。先用 list_xxl_job_tasks 核对任务编号与 Handler，trigger_xxl_job_once 仅触发一次，不改调度。明确参数，空字符串表示接受任务默认参数。受理不等于执行成功，按原字符串 run_id 用 get_xxl_job_run 回读，未返回编号先查 list_xxl_job_runs，无法唯一对应时停下核对。
+
+两种写操作仅限非保护开发或测试环境。每次独立操作使用固定 request_id，目标与参数一致时按预览的 operation_instruction_scope 确认一次，不重复询问。发布或核验授权不包含额外写操作。回执未知时核对原记录，不重新触发，不换编号重试。禁止传凭据。仅在原单要求的检查全部匹配时引用 evidence_ref，映射核对不能代替数据核验、验收或审批。

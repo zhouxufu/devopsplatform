@@ -210,6 +210,9 @@ func TestXXLJobConsoleNativeContract(t *testing.T) {
 	if err := xxlCall(ctx, stored, "create-group", map[string]any{"app_name": "new-jobs", "title": "New"}, &newGroup); err != nil || newGroup.ID != 61 {
 		t.Fatalf("create group: %+v, %v", newGroup, err)
 	}
+	if _, err := st.triggerReviewedJob(ctx, binding, group, 72, "alice", "native-trigger-stale", "", "stale"); err == nil {
+		t.Fatal("stale task")
+	}
 	for range 2 {
 		receipt, err := st.xxlTrigger(ctx, binding, group, 72, "alice", "native-trigger-12345", "")
 		if err != nil || !receipt.Accepted || len(receipt.RunIDs) != 0 {

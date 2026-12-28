@@ -215,6 +215,13 @@ func (s *Store) probeResourceBinding(ctx context.Context, kind string, b Applica
 	case "redis":
 		err = testIntegrationConnection(ctx, c)
 		message = "认证、DB 选择和 PING 通过；未验证维护权限，未执行写操作"
+	case esKind:
+		var mapping esSnapshot
+		mapping, err = s.readES(ctx, c, b)
+		if err == nil && (!mapping.Exists || mapping.Alias != "" && !mapping.AliasBound) {
+			err = fmt.Errorf("绑定索引或别名不存在")
+		}
+		message = "目标 ES 映射可读取，未验证写入权限"
 	case xxlJobKind:
 		err = validateXXLBinding(c, b)
 		if err == nil {

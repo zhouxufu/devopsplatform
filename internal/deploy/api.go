@@ -45,6 +45,7 @@ func Routes(st *Store, b *Builder, hub *logHub, busURL string, stepLib *StepLib)
 	registerWorkbenchRoutes(mux, st, busURL)
 	registerDebugSQLRoutes(mux, st)
 	registerXXLJobRoutes(mux, st)
+	registerBoundOperations(mux, st)
 	applicationObserver := appcatalog.NewObserver(busURL)
 	wj := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -642,7 +643,7 @@ func Routes(st *Store, b *Builder, hub *logHub, busURL string, stepLib *StepLib)
 			writeError(w, 400, "bad request")
 			return
 		}
-		if strings.TrimSpace(v.Kind) == xxlJobKind && (!deliveryManage(r, "") || !sameOrigin(r)) {
+		if (strings.TrimSpace(v.Kind) == xxlJobKind || strings.TrimSpace(v.Kind) == esKind) && (!deliveryManage(r, "") || !sameOrigin(r)) {
 			writeError(w, 403, "仅管理员可配置 XXL-JOB 连接")
 			return
 		}
@@ -672,8 +673,8 @@ func Routes(st *Store, b *Builder, hub *logHub, busURL string, stepLib *StepLib)
 			writeError(w, 404, "连接不存在")
 			return
 		}
-		if c.Kind == "zentao" || deliveryResourceKind(c.Kind) {
-			if c.Kind == xxlJobKind && (!deliveryManage(r, "") || !sameOrigin(r)) {
+		if c.Kind == "zentao" || c.Kind == esKind || deliveryResourceKind(c.Kind) {
+			if (c.Kind == xxlJobKind || c.Kind == esKind) && (!deliveryManage(r, "") || !sameOrigin(r)) {
 				writeError(w, 403, "仅管理员可核验 XXL-JOB 连接")
 				return
 			}

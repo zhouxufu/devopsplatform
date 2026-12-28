@@ -1215,7 +1215,7 @@ func (s *Store) SetReleasePromotionStatus(id int64, from []string, status string
 }
 
 func validApplicationResourceKind(kind string) bool {
-	return kind == "mysql" || kind == "nacos" || kind == "redis" || kind == xxlJobKind
+	return kind == "mysql" || kind == "nacos" || kind == "redis" || kind == xxlJobKind || kind == esKind
 }
 
 func (s *Store) ApplicationResources(service string) ApplicationResources {

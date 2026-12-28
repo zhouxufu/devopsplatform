@@ -114,7 +114,7 @@ func (s *Store) connectionBindingUsage(name string, checks bool) ([]connectionUs
 	return out, incomplete, nil
 }
 func (s *Store) prepareResourceConnectionConfiguration(req resourceConnectionConfiguration, verify bool) (ResourceConnection, error) {
-	if !validConnectionName(req.Name) || !validApplicationResourceKind(req.Kind) {
+	if !validConnectionName(req.Name) || !(req.Kind == "mysql" || req.Kind == "nacos" || req.Kind == "redis") {
 		return ResourceConnection{}, fmt.Errorf("连接名称无效或类型暂不支持")
 	}
 	allowed := resourceConnectionConfigKeys(req.Kind)
