@@ -84,7 +84,7 @@ func TestSQLDDLGenerationReadbackEquivalence(t *testing.T) {
 		t.Fatal("string literal case lost")
 	}
 }
-func TestSQLDDLExplicitCollationAndCommentsCannotBeSkipped(t *testing.T) {
+func TestSQLDDLExplicitCollationRequiredAndCommentsReported(t *testing.T) {
 	ops, e := parseChangeSQL("CREATE TABLE t (id bigint PRIMARY KEY, name varchar(10), KEY idx (name) COMMENT 'index') COLLATE=utf8mb4_general_ci COMMENT='table'")
 	if e != nil {
 		t.Fatal(e)
@@ -108,8 +108,13 @@ func TestSQLDDLExplicitCollationAndCommentsCannotBeSkipped(t *testing.T) {
 			actual.Columns["name"] = v
 		}
 		op := ops[0]
-		if e := applySQLSchema(sqlCatalog{"t": &actual}, &op); e == nil {
-			t.Fatal("drift ignored", field)
+		err := applySQLSchema(sqlCatalog{"t": &actual}, &op)
+		if strings.HasSuffix(field, "-comment") {
+			if err != nil || !op.Skip || !op.Compatible || !strings.Contains(op.Reason, "注释") {
+				t.Fatal("comment difference not reported", field, err, op)
+			}
+		} else if err == nil || op.Skip {
+			t.Fatal("collation drift ignored", field)
 		}
 	}
 	if !strings.Contains(ops[0].SQL, "COMMENT='table'") {

@@ -107,7 +107,7 @@ func TestSQLEnvironmentSkipFrozenPlanAndDrift(t *testing.T) {
 		t.Fatal(target, err)
 	}
 	run := sqlRunFixture(t, st, m, c, "test")
-	if run.Plan.SQLPlans[0].ScriptSelections[0].Reason != "测试已由基础数据覆盖" {
+	if run.Plan.SQLWriteReview != sqlNoWrite || run.Plan.SQLPlans[0].ScriptSelections[0].Reason != "测试已由基础数据覆盖" {
 		t.Fatal("skip not frozen")
 	}
 	advanced, err := st.AdvanceDeliveryRun(run.ID, "alice", false, m)

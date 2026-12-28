@@ -82,7 +82,11 @@ func sqlRunFixture(t *testing.T, st *Store, m *ReleaseManager, c *Change, enviro
 	if e != nil {
 		t.Fatal(e)
 	}
-	if environment == "test" {
+	if environment == "test" && run.Plan.SQLWriteReview == sqlNoWrite {
+		if run.Status != "approved" || run.Approver != "" {
+			t.Fatal("target-free SQL requires no implicit review", run.Status)
+		}
+	} else if environment == "test" {
 		if run.Status != "pending_approval" {
 			t.Fatal("ordinary environment SQL bypassed review")
 		}

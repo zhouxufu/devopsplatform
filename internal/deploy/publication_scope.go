@@ -30,6 +30,7 @@ type publicationChange struct {
 	Title   string `json:"title"`
 }
 type publicationScope struct {
+	SQLWriteReview       string                   `json:"sql_write_review,omitempty"`
 	InitialDispatch      *[]string                `json:"initial_dispatch,omitempty"`
 	RequiresReview       bool                     `json:"requires_review,omitempty"`
 	EnvironmentReviewers []string                 `json:"environment_reviewers,omitempty"`
@@ -101,6 +102,9 @@ func publicationResourceDigest(p *DeliveryPlan) string {
 		}
 	}
 	snapshot := []any{existing, p.PolicyDigest, nodes, p.ResourceTargets, p.SQLPlans, publicNacosPlans(p.NacosPlans), p.RedisPlans}
+	if p.SQLWriteReview != "" {
+		snapshot = append(snapshot, p.SQLWriteReview)
+	}
 	if len(p.XXLJobPlans) != 0 {
 		snapshot = append(snapshot, p.XXLJobPlans)
 	}
@@ -418,8 +422,9 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 		ids := initialDeliveryDispatch(plan)
 		batch.InitialDispatch = &ids
 	}
-	batch.RequiresReview = deliveryReviewRequired(plan)
-	if batch.RequiresReview {
+	batch.SQLWriteReview = plan.SQLWriteReview
+	batch.RequiresReview = requiresDeliveryApproval(plan)
+	if deliveryReviewRequired(plan) {
 		batch.EnvironmentReviewers = researchApprovers(plan.Environment.Approvers)
 	}
 	batch.Resources, batch.Checklist, batch.ResourceDigest = plan.ResourceTargets, plan.Checklist, publicationResourceDigest(plan)
@@ -440,13 +445,15 @@ type publicationDifference struct {
 	Target   string `json:"target"`
 	ChangeID int64  `json:"change_id"`
 	Content  string `json:"content"`
+	Skip     bool   `json:"skip,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 func publicationDifferences(p *DeliveryPlan) []publicationDifference {
 	var result []publicationDifference
 	for _, stage := range p.SQLPlans {
 		for _, stmt := range stage.Statements {
-			result = append(result, publicationDifference{stage.NodeID, stage.Database, stmt.ChangeID, stmt.SQL})
+			result = append(result, publicationDifference{Node: stage.NodeID, Target: stage.Database, ChangeID: stmt.ChangeID, Content: stmt.SQL, Skip: stmt.Skip, Reason: stmt.Reason})
 		}
 	}
 	for _, stage := range p.NacosPlans {
@@ -458,7 +465,7 @@ func publicationDifferences(p *DeliveryPlan) []publicationDifference {
 				} else if d.After == nil {
 					action = "移除"
 				}
-				result = append(result, publicationDifference{stage.NodeID, config.Group + " / " + config.DataID, config.ChangeID, d.Key + " · " + action})
+				result = append(result, publicationDifference{Node: stage.NodeID, Target: config.Group + " / " + config.DataID, ChangeID: config.ChangeID, Content: d.Key + " · " + action})
 			}
 		}
 	}
@@ -466,7 +473,7 @@ func publicationDifferences(p *DeliveryPlan) []publicationDifference {
 		for _, c := range stage.Changes {
 			for _, args := range c.Commands {
 				if len(args) > 0 {
-					result = append(result, publicationDifference{stage.NodeID, c.Alias, c.ChangeID, args[0]})
+					result = append(result, publicationDifference{Node: stage.NodeID, Target: c.Alias, ChangeID: c.ChangeID, Content: args[0]})
 				}
 			}
 		}
@@ -480,7 +487,7 @@ func publicationDifferences(p *DeliveryPlan) []publicationDifference {
 		if job.CreatedBy > 0 {
 			content += fmt.Sprintf(" · 取变更 #%d 的本次创建回执", job.CreatedBy)
 		}
-		result = append(result, publicationDifference{job.NodeID, target, job.ChangeID, content})
+		result = append(result, publicationDifference{Node: job.NodeID, Target: target, ChangeID: job.ChangeID, Content: content})
 	}
 	return result
 }

@@ -2,10 +2,12 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.19.4"
+  version: "2.19.5"
 ---
 
 # 研发变更登记
+
+联合交付按 sql_write_review 核对 SQL 写入审核。no_write 表示本次无需写入目标库，development_exempt 表示按开发环境设置免除写入审核。整单仍按 requires_review 和审批节点执行。SQL_REVIEWER_REQUIRED 指向目标环境的审核人员配置。保留原 SQL 变更、前置依赖及核对依据。建表按每条语句的 skip 和 reason 区分一致、兼容跳过与待执行。SQL_SCHEMA_COMPATIBLE 保留现表及差异记录。SQL_SCHEMA_DRIFT 仍需处理，禁止自动删列、删索引或跳过整个节点。
 
 联合预检返回 checks 时按 phase 与 change_id 汇总所有 blocked，deferred 仅列待验证。can_submit=false 不提交；原范围保留全部编号，不手工补定时任务节点，不逐项追问或创建新单。创建任务保持停用，不能推断授权启用。
 

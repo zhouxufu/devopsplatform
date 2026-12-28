@@ -61,6 +61,7 @@ type SQLStatement struct {
 	Database        string `json:"database,omitempty"`
 	Action          string `json:"action"`
 	Skip            bool   `json:"skip"`
+	Compatible      bool   `json:"compatible,omitempty"`
 	Reason          string `json:"reason,omitempty"`
 	MaxAffectedRows int    `json:"max_affected_rows"`
 	ExpectedRows    int    `json:"expected_rows"`
@@ -658,7 +659,13 @@ func applySQLSchema(c sqlCatalog, op *SQLStatement) error {
 				expected.Columns[name] = defaultColumnCollation(col, expected.Collation)
 			}
 			if !strings.HasPrefix(t.Collation, "utf8mb4_") || digestJSON(t) != digestJSON(&expected) {
-				return fmt.Errorf("表 %s 已存在但结构不一致，禁止跳过或覆盖（%s）", op.Table, schemaDelta(&expected, t))
+				delta := schemaDelta(&expected, t)
+				if !strings.HasPrefix(t.Collation, "utf8mb4_") || !compatibleCreate(&expected, t) {
+					return fmt.Errorf("表 %s 已存在但结构不一致，禁止跳过或覆盖（%s）", op.Table, delta)
+				}
+				op.Skip, op.Compatible = true, true
+				op.Reason = "现表兼容，保留原结构并跳过建表（" + delta + "）"
+				return nil
 			}
 			op.Skip, op.Reason = true, "表已存在且字段、索引、引擎一致"
 			return nil
@@ -933,6 +940,9 @@ func (s *Store) prepareSQLStageChanges(ctx context.Context, nodeID string, ids [
 		if err = applySQLSchema(catalog, op); err != nil {
 			return nil, fmt.Errorf("第 %d 条预检失败：%w", i+1, err)
 		}
+		if op.Compatible {
+			p.Warnings = append(p.Warnings, fmt.Sprintf("#%d %s %s", op.ChangeID, op.Table, op.Reason))
+		}
 		if mode == "dml" {
 			if prior := dmlTables[op.Table]; prior != 0 && (prior != op.ChangeID || !syncChanges[op.ChangeID]) {
 				return nil, fmt.Errorf("本版同一 SQL 节点每个表仅支持一条 DML，避免前序语句改变后续审批范围；批量插入请使用多行 VALUES")
@@ -963,8 +973,8 @@ func (s *Store) prepareSQLStageChanges(ctx context.Context, nodeID string, ids [
 			}
 		}
 	}
-	if p.Mode == "ddl" {
-		p.Warnings = append(p.Warnings, "DDL 会隐式提交；部分成功后停止，不自动重跑或假装事务回滚。")
+	if p.Mode == "ddl" && p.requiresWrite() {
+		p.Warnings = append(p.Warnings, "DDL 会隐式提交。部分成功后停止，需人工核对。")
 	}
 	if p.Mode == "dml" {
 		p.Warnings = append(p.Warnings, "DML 在单个 InnoDB 事务中执行；目标数据变化或行数超过上限时停止。普通 SQL 每个表限一条 DML；数据同步仅允许同一冻结计划的互不重叠唯一键操作。")
@@ -1079,6 +1089,9 @@ func (s *Store) executeSQLNodeChanges(ctx context.Context, run *DeliveryRun, p *
 			}
 			if e = applySQLSchema(catalog, &ops[0]); e != nil {
 				return "", e
+			}
+			if approved.Skip != ops[0].Skip {
+				return "", fmt.Errorf("表 %s 的执行计划已变化，请重新预检", approved.Table)
 			}
 		}
 	}
@@ -1218,7 +1231,7 @@ func (s *Store) executeSQLNodeChanges(ctx context.Context, run *DeliveryRun, p *
 		applied++
 	}
 	// Re-read and apply the same declared operations: every operation should
-	// now be an identical skip. No success on silently different definitions.
+	// still match the exact physical schema simulated before dispatch.
 	after, err := readSQLCatalogVersion(ctx, conn, p.Database, p.SchemaVersion)
 	if err != nil {
 		return "结构回读失败，需人工核对", err
@@ -1236,7 +1249,7 @@ func (s *Store) executeSQLNodeChanges(ctx context.Context, run *DeliveryRun, p *
 			return detail, fmt.Errorf("%s", detail)
 		}
 	}
-	status, detail = "success", fmt.Sprintf("%d 条 DDL 完成（含结构一致跳过），回读验证通过", completed)
+	status, detail = "success", fmt.Sprintf("DDL 实际执行 %d 条，跳过 %d 条，回读验证通过", applied, completed-applied)
 	return detail, nil
 }
 func sqlChangeDigest(p *SQLExecutionPlan, id int64) string {

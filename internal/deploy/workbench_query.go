@@ -45,6 +45,9 @@ func deliveryReviewRequired(p *DeliveryPlan) bool {
 	if p.Template.Workbench != "" {
 		return p.WorkbenchPolicy == nil || p.WorkbenchPolicy.ChangeApproval
 	}
+	if p.SQLWriteReview == sqlApprovalRequired {
+		return true
+	}
 	if p.Environment.Purpose == "production" {
 		for _, node := range p.Nodes {
 			if node.Kind == xxlJobKind {
@@ -55,12 +58,14 @@ func deliveryReviewRequired(p *DeliveryPlan) bool {
 	if p.StrategyKind == "standard" && (p.Environment.Purpose == "development" || p.Environment.Purpose == "test") {
 		return false // Standard non-production delivery; explicit/custom gates remain intact.
 	}
+	// Older snapshots have no SQLWriteReview. Preserve their original approval gate.
+	sqlRequired := p.SQLWriteReview != sqlNoWrite && p.SQLWriteReview != sqlDevelopmentExempt
 	for _, node := range p.Nodes {
-		if node.Kind == "mysql" || node.Kind == "redis" {
+		if node.Kind == "redis" || (node.Kind == "mysql" && sqlRequired) {
 			return true
 		}
 	}
-	return len(p.RedisPlans) > 0 || len(p.SQLPlans) > 0
+	return len(p.RedisPlans) > 0 || (sqlRequired && len(p.SQLPlans) > 0)
 }
 
 type WorkbenchQuery struct {

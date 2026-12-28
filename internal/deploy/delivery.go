@@ -117,6 +117,7 @@ type DeliveryPlan struct {
 	Scope                     *DeliveryScope           `json:"scope,omitempty"`
 	PreflightToken            string                   `json:"preflight_token,omitempty"`
 	PreflightExpires          int64                    `json:"preflight_expires,omitempty"`
+	SQLWriteReview            string                   `json:"sql_write_review,omitempty"`
 	WorkbenchPolicy           *WorkbenchPolicy         `json:"workbench_policy,omitempty"`
 	Template                  DeliveryTemplate         `json:"template"`
 	Version                   *ReleaseVersion          `json:"version,omitempty"`
@@ -975,11 +976,6 @@ func (s *Store) resolveDelivery(req DeliveryRequest, manager *ReleaseManager, be
 		case "manual":
 			manualCount++
 		case "mysql":
-			if deliveryReviewRequired(p) && strings.TrimSpace(env.Approvers) == "" {
-				message := "SQL 写操作必须审核，请先为该环境配置审核人"
-				p.Blockers = append(p.Blockers, message)
-				p.Checks.add("policy", "SQL_REVIEWER_REQUIRED", 0, message)
-			}
 			ids := append([]int64{}, node.ChangeIDs...)
 			if p.Scope != nil {
 				allowed := map[int64]bool{}
@@ -1031,6 +1027,9 @@ func (s *Store) resolveDelivery(req DeliveryRequest, manager *ReleaseManager, be
 		default:
 			p.Blockers = append(p.Blockers, "节点仅支持设计与保存，执行器尚未接通："+node.Name)
 		}
+	}
+	if err := s.resolveSQLReview(p); err != nil {
+		return nil, nil, err
 	}
 	for _, name := range names {
 		if allocated[name] != 1 {
@@ -1367,6 +1366,15 @@ func (s *Store) validateDeliveryExecution(v *DeliveryRun) (*Environment, error) 
 	}
 	if env == nil || (env.Protected && (v.Approver == "" || !allowedApprover(env.Approvers, v.Approver))) {
 		return nil, fmt.Errorf("环境保护策略已变化，请重新提交审核")
+	}
+	if v.Plan.SQLWriteReview == sqlDevelopmentExempt {
+		policy, err := s.workbenchPolicy("dbms", env.Name)
+		if err != nil {
+			return nil, err
+		}
+		if policy.ChangeApproval || env.Protected || env.Purpose != "development" {
+			return nil, fmt.Errorf("开发环境 SQL 审核策略已收紧，请重新预检审核")
+		}
 	}
 	requiresReview := deliveryReviewRequired(&v.Plan)
 	if v.Plan.Template.Workbench != "" {

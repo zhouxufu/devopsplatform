@@ -2,10 +2,12 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.18.3"
+  version: "1.18.4"
 ---
 
 # 需求与 Bug 跟进
+
+联合交付按 sql_write_review 核对 SQL 写入审核。no_write 表示本次无需写入目标库，development_exempt 表示按开发环境设置免除写入审核。整单仍按 requires_review 和审批节点执行。SQL_REVIEWER_REQUIRED 指向目标环境的审核人员配置。保留原 SQL 变更、前置依赖及核对依据。建表按每条语句的 skip 和 reason 区分一致、兼容跳过与待执行。SQL_SCHEMA_COMPATIBLE 保留现表及差异记录。SQL_SCHEMA_DRIFT 仍需处理，禁止自动删列、删索引或跳过整个节点。
 
 联合预检返回 checks 时按 phase 与 change_id 汇总所有 blocked，deferred 仅列待验证。can_submit=false 不提交；原范围保留全部编号，不手工补定时任务节点，不逐项追问或创建新单。创建任务保持停用，不能推断授权启用。
 

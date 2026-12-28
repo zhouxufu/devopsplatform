@@ -2,9 +2,52 @@ package deploy
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
+
+// Compare a projection only. The physical schema, including comments and
+// compatible extensions, remains in the digest for execution-time drift checks.
+func compatibleCreate(expected, actual *sqlTable) bool {
+	projected := *actual
+	projected.Comment = expected.Comment
+	projected.Columns = maps.Clone(actual.Columns)
+	projected.Indexes = maps.Clone(actual.Indexes)
+	projected.Order = slices.Clone(actual.Order)
+	for name, col := range actual.Columns {
+		if want, found := expected.Columns[name]; found {
+			col.Comment = want.Comment
+			projected.Columns[name] = col
+			continue
+		}
+		if !col.Nullable || col.Default != nil || col.AutoIncrement || col.Generation != "" || col.Extra != "" {
+			return false
+		}
+		delete(projected.Columns, name)
+	}
+	projected.Order = slices.DeleteFunc(projected.Order, func(name string) bool {
+		_, declared := expected.Columns[name]
+		return !declared
+	})
+	for name, index := range actual.Indexes {
+		if want, found := expected.Indexes[name]; found {
+			index.Comment = want.Comment
+			projected.Indexes[name] = index
+			continue
+		}
+		if index.Unique || name == "PRIMARY" || len(index.Columns) == 0 {
+			return false
+		}
+		for _, field := range index.Columns {
+			if _, known := actual.Columns[field]; !known {
+				return false // Includes unsupported prefix, expression and non-BTREE keys.
+			}
+		}
+		delete(projected.Indexes, name)
+	}
+	return digestJSON(expected) == digestJSON(&projected)
+}
 
 func schemaDelta(expected, actual *sqlTable) string {
 	var changes []string
@@ -28,7 +71,12 @@ func schemaDelta(expected, actual *sqlTable) string {
 		}
 	}
 	for name, index := range expected.Indexes {
-		if other, ok := actual.Indexes[name]; !ok || digestJSON(index) != digestJSON(other) {
+		other, ok := actual.Indexes[name]
+		if ok && other.Comment != index.Comment {
+			changes = append(changes, "索引注释 "+name)
+			other.Comment = index.Comment
+		}
+		if !ok || digestJSON(index) != digestJSON(other) {
 			changes = append(changes, "索引定义 "+name)
 		}
 	}
@@ -43,7 +91,10 @@ func schemaDelta(expected, actual *sqlTable) string {
 	if !slices.Equal(expected.Order, actual.Order) {
 		changes = append(changes, "列顺序")
 	}
-	if expected.Engine != actual.Engine || expected.Collation != actual.Collation || expected.Comment != actual.Comment {
+	if expected.Comment != actual.Comment {
+		changes = append(changes, "表注释")
+	}
+	if expected.Engine != actual.Engine || expected.Collation != actual.Collation {
 		changes = append(changes, "表属性")
 	}
 	slices.Sort(changes)
@@ -77,6 +128,9 @@ func independentCreateChecks(catalog sqlCatalog, statements []SQLStatement) plan
 				check.State = "blocked"
 				check.Code = "SQL_SCHEMA_DRIFT"
 				check.Message = fmt.Sprintf("第 %d 条预检失败：%v", index+1, err)
+			} else if statement.Compatible {
+				check.Code = "SQL_SCHEMA_COMPATIBLE"
+				check.Message = fmt.Sprintf("第 %d 条 %s %s", index+1, statement.Table, statement.Reason)
 			} else {
 				check.Code = "SQL_SCHEMA_MATCH"
 				check.Message = fmt.Sprintf("第 %d 条 %s 结构一致，可跳过", index+1, statement.Table)
