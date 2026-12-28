@@ -2,7 +2,7 @@
 name: devops-code-recovery
 description: 通过研发效能平台 MCP 读取原交付任务的冻结冲突上下文，在本地独立 Git 工作区解决冲突，预览冲突解决提交，经授权推送并恢复原任务。适用于用户明确要求处理交付代码冲突或恢复原代码准备；普通编码、变更登记不自动合并、推送或构建。
 metadata:
-  version: "1.2.3"
+  version: "1.2.4"
 ---
 
 # 原交付代码冲突恢复
@@ -26,6 +26,10 @@ metadata:
 4. 确认后返回 `executing` / `uncertain`，或超时/断连时，使用同一 confirmation_id 调用 `get_platform_action`，并用 `get_code_preparation` 查询原任务。不得新建任务、重新推送或自动再次恢复。
 5. 报告原任务与构建状态、制品或下一人工节点及原交付地址。整次发布由后台沿用原授权继续；读取原发布回执报告结果。独立代码准备只报告构建回执。
 
+
+## 原发布授权和技术核验
+
+解决冲突只核对变化的合并结果和受影响范围。同一提交、目标与原任务已获明确同意时复用该决定，无需再问构建或发布。恢复后主要跟踪 get_service_deployment 原编号，按 poll_after_seconds 等待。只有缺失或异常时再读子回执。遇到 pending_record 转回原交付的技术核验或人工处理流程。
 
 ## 统一交付回执
 按 `devops-delivery-context/v1` 读取 `delivery_context.task_ref`、`attempt` 和 `evidence`，使用 `delivery_context.decision` 对象里的 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids`。差异只核对变化项、受影响项和共同条件。accepted 表示请求已接收，prepared 表示准备完成。referenced 要查子回执，recovery_release 仅覆盖原目标。等待人工或审批时跟踪原单。uncertain 只查原编号，禁止重放。按变更、环境与原执行单核对证据，人工处置单列，沿用原授权和权限校验。

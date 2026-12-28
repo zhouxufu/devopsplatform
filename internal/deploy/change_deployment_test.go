@@ -70,7 +70,7 @@ func TestJointCodeAndNacosPreparationKeepsScopeUntilReady(t *testing.T) {
 }
 
 func TestChangeDeploymentOneConfirmation(t *testing.T) {
-	for _, authority := range []string{"page", "mcp", "drift", "draft", "linked", "linked_draft", "work_drafts", "direct", "mixed", "mixed_drafts", "conflict", "sql", "ref_retry", "ref_rebase", "build_retry", "prior_deployment", "prior_deployment_mysql"} {
+	for _, authority := range []string{"page", "mcp", "drift", "draft", "linked", "linked_draft", "work_drafts", "direct", "mixed", "mixed_drafts", "conflict", "sql", "sql_schema", "ref_retry", "ref_rebase", "build_retry", "prior_deployment", "prior_deployment_mysql"} {
 		t.Run(authority, func(t *testing.T) {
 			var config DatabaseConfig
 			if authority == "prior_deployment_mysql" {
@@ -121,7 +121,7 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 			var db *sql.DB
 			var table string
 			var before, after *Change
-			if authority == "sql" {
+			if authority == "sql" || authority == "sql_schema" {
 				var src *Store
 				src, _, db, table = sqlTargetFixture(t)
 				if err := s.UpsertConnection(*src.GetConnection("qa-mysql")); err != nil {
@@ -171,6 +171,20 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 				b.SQLGroup = "sql"
 				b.ChangeIDs = []int64{after.ID}
 				spec.Delivery = &DeliveryRequest{SourceType: "changes", Environment: "test", SourceChangeIDs: []int64{c.ID, before.ID, after.ID}, Nodes: []DeliveryNode{a, tpl.Nodes[1], b}}
+			}
+			if authority == "sql_schema" {
+				if _, err := db.Exec(before.SQL.Content); err != nil {
+					t.Fatal(err)
+				}
+				record := &Change{Service: "orders", Kind: "manual", Owner: "alice", Title: "核对存量表", Summary: "只核对建表结构", RiskLevel: "medium"}
+				if err := s.CreateChange(record); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.SetChangeReady(record.ID, true); err != nil {
+					t.Fatal(err)
+				}
+				spec.Service, spec.ChangeID = "", 0
+				spec.Delivery = &DeliveryRequest{ExecutionMode: dependencyExecution, SourceType: "changes", Environment: "test", SourceChangeIDs: []int64{c.ID, before.ID, record.ID}, TechnicalChecks: []TechnicalCheck{{Kind: "sql_schema", ChangeID: record.ID, SQLChangeID: before.ID}}}
 			}
 			if authority == "conflict" {
 				git("-C", work, "checkout", "shared-test")
@@ -444,6 +458,18 @@ func TestChangeDeploymentOneConfirmation(t *testing.T) {
 			}
 			if authority == "conflict" && !recovered {
 				t.Fatal("conflict path not reached")
+			}
+			if authority == "sql_schema" {
+				run := s.DeliveryRun(task.DeliveryID)
+				found := false
+				for _, st := range run.Steps {
+					if st.Kind == "manual" && st.TechnicalReceipt != nil && st.TechnicalReceipt.SQLChangeID == before.ID && len(st.Reviews) == 0 && st.Status == "success" {
+						found = true
+					}
+				}
+				if !found || reviewed || run.Status != "success" {
+					t.Fatal("missing original SQL readback", run.Steps)
+				}
 			}
 			if authority == "sql" {
 				run := s.DeliveryRun(task.DeliveryID)

@@ -25,6 +25,7 @@ export function serviceProgress(task,stages){
  if(decision?.decision==='uncertain')return '结果待核对，请查看原回执'
  if(task.recovery)return '原异常已有后续发布回执'
  if(decision?.decision==='requires_approval')return '等待指定人员审批'
+ if(decision?.next_action==='collect_readback')return '等待外部资源核验'
  if(decision?.next_action==='wait_for_human')return '等待指定人员处理'
  if(decision?.next_action==='get_code_conflict')return '代码冲突待处理'
  if(task.state==='failed')return '发布失败'

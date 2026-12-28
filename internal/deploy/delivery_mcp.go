@@ -88,12 +88,13 @@ func registerDeliveryMCPRoutes(mux *http.ServeMux, s *Store, m *ReleaseManager, 
 			return
 		}
 		var req struct {
-			Revision int64  `json:"revision"`
-			Digest   string `json:"digest"`
-			NodeID   string `json:"node_id"`
-			Service  string `json:"service"`
-			Manual   bool   `json:"manual"`
-			Comment  string `json:"comment"`
+			Revision int64             `json:"revision"`
+			Digest   string            `json:"digest"`
+			NodeID   string            `json:"node_id"`
+			Service  string            `json:"service"`
+			Manual   bool              `json:"manual"`
+			Readback *externalReadback `json:"readback,omitempty"`
+			Comment  string            `json:"comment"`
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&req) != nil || req.Revision != run.Revision || req.Digest != run.Digest {
 			deliveryWriteError(w, 409, "执行单修订已变化，请重新预览")
@@ -153,6 +154,16 @@ func registerDeliveryMCPRoutes(mux *http.ServeMux, s *Store, m *ReleaseManager, 
 		}
 		// Pass THIS revision to the CAS executor. Reloading by ID here could advance
 		// a different node between the outer check and execution.
+		if req.Readback != nil {
+			proof, err := s.externalReceipt(run, step, deliveryActor(r), r.Header.Get("X-Work-Loop-Key-ID"), *req.Readback)
+			if err != nil {
+				deliveryWriteError(w, 409, err)
+				return
+			}
+			selected := *step
+			selected.TechnicalReceipt = proof
+			step = &selected
+		}
 		result, e := s.advanceSelectedDeliveryStep(run, deliveryActor(r), req.Manual, m, func(child int64) { go m.startNextBatch(child) }, nil, step, req.Comment)
 		if e != nil {
 			deliveryWriteError(w, 409, e)

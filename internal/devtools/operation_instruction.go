@@ -65,6 +65,10 @@ func operationInstruction(a PlatformAction) string {
 		if env == "" || a.Preview["target"] == nil && !a.TestingScenario {
 			return ""
 		}
+	case "record_delivery_manual_step":
+		if env == "" || a.Preview["manual_receipt"] != true || stringArg(mapValue(a.Body["readback"]), "outcome") != "matched" || a.Preview["readback"] == nil {
+			return ""
+		}
 	case "trigger_build":
 		if a.Body["auto_deploy"] != false || strings.TrimSpace(stringArg(a.Body, "branch")) == "" {
 			return ""

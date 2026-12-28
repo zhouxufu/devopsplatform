@@ -2,7 +2,7 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿。用户另行要求交付时跟进开发测试发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.18.4"
+  version: "1.18.5"
 ---
 
 # 需求与 Bug 跟进
@@ -85,6 +85,14 @@ metadata:
 
 使用 `reauthorize_work_loop(task_id, revision, spec)` 读取原授权与新范围差异，展示具体预览后调用 `confirm_platform_action`。结构变化只在未冻结开发阶段或旧轮次安全收敛后生效，必要时自动进入新轮次。续授权不解除未知操作保护、不代签审批、不重放原资源写入。原授权历史和每轮授权摘要保留；仅刷新任务修订不能替代确认。
 
+
+## 原发布授权和技术核验
+
+联合构建发布时在 publish_delivery.request.technical_checks 一次列出已授权的本人独立技术核验。仅限非受保护开发或测试环境。按业务意图和实际范围判断，不能仅凭标题。原草稿中混有其他人工验收、权限分配或初始化时保留人工节点。仅核对建表结构且同应用 SQL 全部无需写入时用 {change_id,kind:"sql_schema",sql_change_id}。平台用原单 SQL 成功台账回读自动登记，不能拿预览替代执行证据。
+
+已明确授权只读核对外部资源时用 {change_id,kind:"external_readback",target}，target 为变更中已登记的资源名。此声明不授权创建或更改外部资源。跟踪 get_service_deployment 原任务，按 poll_after_seconds 等待，避免并行轮询子单。只在 decision.next_action 为 collect_readback 时核对 pending_record.check。全部要求均有本轮证据时调用 record_delivery_manual_step，传 run_id、environment、comment 和 readback={task_id,revision,change_id,target,evidence_ref,outcome:"matched"}。revision 取 pending_record.revision，evidence_ref 为实际查询记录标识。核对预览后用 operation_instruction_scope 继续原单，无需再问登记或继续。不得编造标识、用部分通过代替完整核验或把外部记录当成平台验证。
+
+发生缺项、目标变化或新增写入时集中说明受影响项和风险，只问新增决定。wait_for_human 保留本人回执，审批和业务验收由指定人员完成。分别报告应用部署、未完成变更和需求验收。
 
 ## 统一交付回执
 按 `devops-delivery-context/v1` 读取 `delivery_context.task_ref`、`attempt` 和 `evidence`，使用 `delivery_context.decision` 对象里的 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids`。差异只核对变化项、受影响项和共同条件。accepted 表示请求已接收，prepared 表示准备完成。referenced 要查子回执，recovery_release 仅覆盖原目标。等待人工或审批时跟踪原单。uncertain 只查原编号，禁止重放。按变更、环境与原执行单核对证据，人工处置单列，沿用原授权和权限校验。

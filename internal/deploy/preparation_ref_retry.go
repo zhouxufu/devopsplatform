@@ -110,7 +110,9 @@ func (s *Store) canFollowBuildRetry(task *ServiceDeployment, preparation *CodePr
 }
 
 type deploymentReceipt struct {
-	Context *deliverycontext.Context `json:"delivery_context"`
+	PendingRecord *pendingChangeRecord     `json:"pending_record,omitempty"`
+	PollAfter     int                      `json:"poll_after_seconds,omitempty"`
+	Context       *deliverycontext.Context `json:"delivery_context"`
 	*ServiceDeployment
 	Recovery           *attentionRecovery `json:"recovery,omitempty"`
 	RetryDigest        string             `json:"retry_preparation_digest,omitempty"`
@@ -121,7 +123,13 @@ type deploymentReceipt struct {
 
 func (s *Store) serviceDeploymentReceipt(task *ServiceDeployment) deploymentReceipt {
 	receipt := s.deploymentDetails(task)
-	receipt.Context = s.deploymentContext(receipt)
+	receipt.Context = s.deploymentContext(&receipt)
+	if receipt.Context.Decision.NextAction == "get_service_deployment" {
+		receipt.PollAfter = 15
+	}
+	if receipt.PendingRecord != nil && ((receipt.PendingRecord.Check == nil && receipt.Context.Decision.NextAction != "wait_for_human") || (receipt.PendingRecord.Check != nil && receipt.Context.Decision.NextAction != "collect_readback")) {
+		receipt.PendingRecord = nil
+	}
 	return receipt
 }
 

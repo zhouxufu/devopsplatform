@@ -56,6 +56,7 @@ type DeliveryTemplate struct {
 	Owner       string         `json:"owner"`
 }
 type DeliveryRequest struct {
+	TechnicalChecks   []TechnicalCheck  `json:"technical_checks,omitempty"`
 	ExecutionMode     string            `json:"execution_mode,omitempty"`
 	MaxActiveNodes    int               `json:"max_active_nodes,omitempty"`
 	SkippedNodes      map[string]string `json:"skipped_nodes,omitempty"`
@@ -141,6 +142,7 @@ type DeliveryManualRecovery struct {
 }
 
 type DeliveryStep struct {
+	TechnicalReceipt   *TechnicalReceipt       `json:"technical_receipt,omitempty"`
 	RefReadFailed      bool                    `json:"ref_read_failed,omitempty"`
 	Disposition        *DeliveryDisposition    `json:"disposition,omitempty"`
 	APIReports         []workflowAPIReport     `json:"api_reports,omitempty"`
@@ -1534,11 +1536,20 @@ func (s *Store) advanceSelectedDeliveryStep(v *DeliveryRun, actor string, confir
 			}
 			step.Status, v.Status = "success", "running"
 			step.EndedAt = time.Now().Unix()
-			step.Reviews = append(step.Reviews, ApprovalDecision{Actor: actor, Approved: true, Comment: comment, At: step.EndedAt})
+			if expected != nil && expected.TechnicalReceipt != nil {
+				step.TechnicalReceipt = expected.TechnicalReceipt
+				step.Detail = comment
+			} else {
+				step.Reviews = append(step.Reviews, ApprovalDecision{Actor: actor, Approved: true, Comment: comment, At: step.EndedAt})
+			}
 			if err := s.saveDeliveryRun(v); err != nil {
 				return nil, err
 			}
-			s.Audit(actor, "confirm-manual", "delivery-run", fmt.Sprint(id), map[string]any{"node": step.NodeID, "digest": v.Digest})
+			if step.TechnicalReceipt != nil {
+				s.Audit(actor, "record-technical-receipt", "delivery-run", fmt.Sprint(id), map[string]any{"node": step.NodeID, "digest": v.Digest, "receipt": step.TechnicalReceipt})
+			} else {
+				s.Audit(actor, "confirm-manual", "delivery-run", fmt.Sprint(id), map[string]any{"node": step.NodeID, "digest": v.Digest})
+			}
 			return v, nil
 		}
 		var app *DeliveryService

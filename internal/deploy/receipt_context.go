@@ -57,7 +57,15 @@ func runContext(run *DeliveryRun) *deliverycontext.Context {
 			status = "manual_done"
 		}
 		if step.NodeID != "" {
-			c.AddEvidence(deliverycontext.EvidenceRef{Ref: key, Kind: "delivery_step", State: status, Service: step.Service, RecordedAt: step.EndedAt})
+			evidence := deliverycontext.EvidenceRef{Ref: key, Kind: "delivery_step", State: status, Service: step.Service, RecordedAt: step.EndedAt}
+			if receipt := step.TechnicalReceipt; receipt != nil {
+				evidence.Source = receipt.Kind
+				evidence.Summary = fmt.Sprintf("技术核验 #%d", receipt.ChangeID)
+				if receipt.Kind == "sql_schema" {
+					evidence.Summary += " · " + receipt.Ref
+				}
+			}
+			c.AddEvidence(evidence)
 		}
 		for i, id := range append(slices.Clone(step.PreviousReleaseIDs), step.ReleaseID) {
 			if id > 0 {
@@ -96,7 +104,7 @@ func grantContext(g *ServiceDeploymentGrant) *deliverycontext.Context {
 	return c
 }
 
-func (s *Store) deploymentContext(r deploymentReceipt) *deliverycontext.Context {
+func (s *Store) deploymentContext(r *deploymentReceipt) *deliverycontext.Context {
 	t := r.ServiceDeployment
 	c := grantContext(&t.Grant)
 	c.TaskRef = "service-deployment:" + t.ID
@@ -119,6 +127,26 @@ func (s *Store) deploymentContext(r deploymentReceipt) *deliverycontext.Context 
 			c.Link("preparation", "preparation", id, run.Status, "")
 		} else {
 			c.Link("delivery", "delivery_run", id, run.Status, "")
+			if t.State == "running" && t.LeaseUntil == 0 && c.Decision.NextAction == "get_service_deployment" {
+				if st := s.pendingRecord(run); st != nil {
+					n := nodeByID(run.Plan.Nodes, st.NodeID)
+					if n == nil {
+						unknown = true
+					} else {
+						record := &pendingChangeRecord{RunID: run.ID, Revision: run.Revision, NodeID: st.NodeID, Name: st.Name, ChangeIDs: n.ChangeIDs}
+						check, _ := currentCheck(t, run, st)
+						switch {
+						case check != nil && check.Kind == "external_readback" && t.Stage == "delivery" && t.Authority == "mcp":
+							record.Check = check
+							r.PendingRecord = record
+							c.Decide(deliverycontext.Decision{Decision: "in_progress", NextAction: "collect_readback", Reason: "核对原目标。仅完整匹配时登记外部只读结果，缺项或风险需人工判断"})
+						case s.schemaReceipt(t, run, st) == nil:
+							r.PendingRecord = record
+							c.Decide(deliverycontext.Decision{Decision: "in_progress", NextAction: "wait_for_human", Reason: "等待处理当前人工记录：" + st.Name})
+						}
+					}
+				}
+			}
 		}
 		child := runContext(run)
 		if child.Decision.Decision == "uncertain" {

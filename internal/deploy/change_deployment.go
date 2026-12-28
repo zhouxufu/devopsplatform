@@ -693,6 +693,16 @@ func (s *Store) advanceChangeDeployment(mux *http.ServeMux, r *http.Request, t *
 		return report("running", "waiting_review", "等待发布单指定人员审批")
 	}
 	decision, message := deliveryControlDecision(s, run)
+	var selected *DeliveryStep
+	if decision == "pause" && len(g.Request.TechnicalChecks) > 0 {
+		step := s.pendingRecord(run)
+		if proof := s.schemaReceipt(t, run, step); proof != nil {
+			copyStep := *step
+			copyStep.TechnicalReceipt = proof
+			selected = &copyStep
+			decision = "advance"
+		}
+	}
 	switch decision {
 	case "complete":
 		if g.Batch != nil {
@@ -724,6 +734,11 @@ func (s *Store) advanceChangeDeployment(mux *http.ServeMux, r *http.Request, t *
 		return block(fmt.Errorf("执行单已有独立控制记录：%s", control.Message))
 	}
 	return dispatch("deliver", run.Revision, func() error {
+		if selected != nil {
+			comment := fmt.Sprintf("复用本单 SQL #%d 结构回读，所有 DDL 均已跳过。仅核对结构。", selected.TechnicalReceipt.SQLChangeID)
+			_, err := s.advanceSelectedDeliveryStep(run, t.Owner, true, m, nil, nil, selected, comment)
+			return err
+		}
 		_, err := s.advanceDeliveryRunState(run, t.Owner, false, m, func(id int64) { go m.startNextBatch(id) }, nil)
 		return err
 	})

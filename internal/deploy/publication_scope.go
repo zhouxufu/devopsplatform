@@ -415,6 +415,9 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 		issues = append(issues, planIssue{Phase: "build", Code: "BUILD_RESULT", Message: "解除阻塞并获授权构建后验证", State: "deferred"})
 		return nil, issues
 	}
+	if err := validateTechnicalChecks(plan, deliveryActor(r), req.TechnicalChecks); err != nil {
+		return nil, err
+	}
 	batch.CandidateDigest = candidateDigest(candidate)
 	batch.Repositories = candidate.Repositories
 	batch.Builds = candidate.Builds

@@ -2,7 +2,7 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.19.5"
+  version: "2.19.6"
 ---
 
 # 研发变更登记
@@ -169,6 +169,14 @@ metadata:
 
 只要求就绪时使用 `mark_independent_changes_ready`，只读核对用 `preview_delivery`。校验失败定位具体编号。收到 `difference` 后用新 `confirmation_id` 提交用户批准的差异，未变项保留。只有用户明确选择拆分时才缩小范围。
 
+
+## 原发布授权和技术核验
+
+联合构建发布时在 publish_delivery.request.technical_checks 一次列出已授权的本人独立技术核验。仅限非受保护开发或测试环境。按业务意图和实际范围判断，不能仅凭标题。原草稿中混有其他人工验收、权限分配或初始化时保留人工节点。仅核对建表结构且同应用 SQL 全部无需写入时用 {change_id,kind:"sql_schema",sql_change_id}。平台用原单 SQL 成功台账回读自动登记，不能拿预览替代执行证据。
+
+已明确授权只读核对外部资源时用 {change_id,kind:"external_readback",target}，target 为变更中已登记的资源名。此声明不授权创建或更改外部资源。跟踪 get_service_deployment 原任务，按 poll_after_seconds 等待，避免并行轮询子单。只在 decision.next_action 为 collect_readback 时核对 pending_record.check。全部要求均有本轮证据时调用 record_delivery_manual_step，传 run_id、environment、comment 和 readback={task_id,revision,change_id,target,evidence_ref,outcome:"matched"}。revision 取 pending_record.revision，evidence_ref 为实际查询记录标识。核对预览后用 operation_instruction_scope 继续原单，无需再问登记或继续。不得编造标识、用部分通过代替完整核验或把外部记录当成平台验证。
+
+发生缺项、目标变化或新增写入时集中说明受影响项和风险，只问新增决定。wait_for_human 保留本人回执，审批和业务验收由指定人员完成。分别报告应用部署、未完成变更和需求验收。
 
 ## 统一交付回执
 按 `devops-delivery-context/v1` 读取 `delivery_context.task_ref`、`attempt` 和 `evidence`，使用 `delivery_context.decision` 对象里的 `decision`、`next_action`、`evidence_refs`、`changed_ids`、`affected_ids`、`reused_ids`。差异只核对变化项、受影响项和共同条件。accepted 表示请求已接收，prepared 表示准备完成。referenced 要查子回执，recovery_release 仅覆盖原目标。等待人工或审批时跟踪原单。uncertain 只查原编号，禁止重放。按变更、环境与原执行单核对证据，人工处置单列，沿用原授权和权限校验。

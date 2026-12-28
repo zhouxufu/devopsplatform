@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"time"
 )
 
+var evidenceReferenceRE = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{1,127}$`)
 var recoveryCommitRE = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
 
 // These tools expose the existing unified workflow, never a second executor.
@@ -34,10 +36,15 @@ func deliveryTools() []Tool {
 		"nodes":  map[string]any{"type": "array", "maxItems": 30, "items": objectSchema(map[string]any{"id": str("原节点 ID；拆分 SQL 阶段使用新的唯一 ID"), "depends_on": map[string]any{"type": "array", "maxItems": 30, "items": str("前置节点 ID，保留模板强制依赖")}, "sql_group": str("拆分 SQL 时引用预览中的原 SQL 节点 ID"), "change_ids": map[string]any{"type": "array", "items": id, "minItems": 1, "maxItems": 50}}, "id"), "description": "可选的执行顺序与前置依赖：提交原节点 id，可附 depends_on；SQL 拆分可附 sql_group 和 change_ids。服务端保留原节点类型、目标、脚本和审核，不能增添其他节点或改写执行内容。"},
 		"reason": str("此次交付目的"), "order_confirmed": map[string]any{"type": "boolean"}, "code_confirmed": map[string]any{"type": "boolean"},
 	}, "environment")
+	publication := maps.Clone(request)
+	props := maps.Clone(mapValue(request["properties"]))
+	props["technical_checks"] = map[string]any{"type": "array", "maxItems": 30, "description": "仅联合构建发布，按原指令明确列出本人独立技术核验。sql_schema 只复用同应用同单全部跳过的建表回读，external_readback 只记录指定资源的完整只读结果。不得用于业务验收、写操作、权限缺项或初始化。", "items": objectSchema(map[string]any{"change_id": id, "kind": map[string]any{"type": "string", "enum": []string{"sql_schema", "external_readback"}}, "sql_change_id": id, "target": str("外部核验对象，须为已登记的资源名")}, "change_id", "kind")}
+	publication["properties"] = props
+	readback := objectSchema(map[string]any{"task_id": str("原发布任务 ID"), "revision": id, "change_id": id, "target": str("冻结的外部资源名"), "evidence_ref": str("当前核验记录标识，非凭据"), "outcome": map[string]any{"type": "string", "enum": []string{"matched"}}}, "task_id", "revision", "change_id", "target", "evidence_ref", "outcome")
 	phase := map[string]any{"type": "string", "enum": []string{"preparation", "release"}, "description": "preparation=环境绑定流程的范围确认/代码准备阶段；release=完成准备后的环境预检/发布阶段"}
 	makeTool := func(name, title, scope string, props map[string]any, required ...string) Tool {
 		t := Tool{Name: name, Title: title, Description: title + "。仅开发/测试；保留现有审批、资源预检和制品来源校验。写入只生成冻结预览，展示实际目标并明确同意后确认；未知结果查询原操作/执行单，不自动重试。", Scope: scope, InputSchema: objectSchema(props, required...), Annotations: readonly(title)}
-		if name == "publish_delivery" {
+		if name == "publish_delivery" || name == "record_delivery_manual_step" {
 			t.Description = title
 		}
 		if isWriteScope(scope) {
@@ -48,13 +55,13 @@ func deliveryTools() []Tool {
 	return []Tool{
 		makeTool("preview_delivery", "只读核对交付准备范围或环境预检。用户要发布时用 publish_delivery，可以携带本人独立草稿和已就绪项的全部编号直接生成发布预览", "delivery:read", map[string]any{"phase": phase, "request": request}, "phase", "request"),
 		makeTool("create_delivery_run", "仅用户明确要求单独建单时使用。要完成发布请用 publish_delivery 或 deploy_service", "delivery:write", map[string]any{"phase": phase, "request": request}, "phase", "request"),
-		makeTool("publish_delivery", "联合发布到非受保护开发/测试环境。blocked 时按 checks 一次报告所有独立阻塞和待验证项，不改范围、不转为确认请求。SQL 按 sql_write_review 判断写入审核，整单审批看 requires_review。需求/Bug 用 work_item_ids 和 selected_change_ids，全批原编号含本人草稿；只有独立变更才用 source_change_ids。本人草稿随发布原子校验就绪，失败排查原阻塞，勿另调就绪工具。按应用选 direct/merge。核对冻结预览、资源写入和顺序与用户发布指令匹配后，携带 release_instruction 直接 confirm_platform_action，无需再询问。差异只询问受影响项；按原批准顺序推进，人工节点暂停，未知结果核对原编号。", "delivery:execute", map[string]any{"request": request}, "request"),
+		makeTool("publish_delivery", "联合发布到非受保护开发/测试环境。blocked 时按 checks 一次报告所有独立阻塞和待验证项，不改范围、不转为确认请求。SQL 按 sql_write_review 判断写入审核，整单审批看 requires_review。需求/Bug 用 work_item_ids 和 selected_change_ids，全批原编号含本人草稿；只有独立变更才用 source_change_ids。本人草稿随发布原子校验就绪，失败排查原阻塞，勿另调就绪工具。按应用选 direct/merge。核对冻结预览、资源写入和顺序与用户发布指令匹配后，携带 release_instruction 直接 confirm_platform_action，无需再询问。差异只询问受影响项；原范围只读核验按 technical_checks 声明，审批与正式验收仍由指定人员处理。未知结果核对原编号。", "delivery:execute", map[string]any{"request": publication}, "request"),
 		makeTool("advance_delivery", "仅用于人工逐步维护原执行单。普通发布由 publish_delivery 后台推进", "delivery:execute", map[string]any{"run_id": id, "environment": str("执行单实际环境")}, "run_id", "environment"),
 		makeTool("resume_code_preparation", "按解决提交预览原任务恢复。确认后校验远端并构建，已授权的整次发布继续执行", "delivery:prepare", map[string]any{"preparation_id": str("原代码准备任务ID"), "environment": str("任务实际环境"), "publication_task_id": str("如来自整次发布，填等待冲突处理的原发布任务ID"), "expected_revision": id, "scope_digest": str("读取冲突上下文返回的冻结范围摘要"), "target_commits": map[string]any{"type": "array", "items": str("按repository_index顺序，解决后远端目标分支完整SHA"), "minItems": 1, "maxItems": 100}}, "preparation_id", "environment", "expected_revision", "scope_digest", "target_commits"),
 		makeTool("start_code_preparation", "预览开始已冻结的统一流程代码任务；确认后可能合并、推送和构建，不执行部署", "delivery:prepare", map[string]any{"preparation_id": str("由统一交付代码节点生成的原任务ID"), "environment": str("代码任务实际环境")}, "preparation_id", "environment"),
 		makeTool("retry_prepared_builds", "从原任务已合并的提交和原构建配置续跑失败构建，保留成功制品，不重新合并或发布", "delivery:prepare", map[string]any{"preparation_id": str("原代码准备任务ID"), "environment": str("原开发或测试环境")}, "preparation_id", "environment"),
 		makeTool("confirm_delivery_scope", "仅维护未由整次发布接管的范围节点；展示冻结范围并获用户明确同意后调用confirm_platform_action；不代他人确认、不审批、不执行构建或部署", "delivery:prepare", map[string]any{"run_id": id, "environment": str("准备单实际环境"), "comment": str("本人确认的范围说明"), "work_item_ids": map[string]any{"type": "array", "items": id, "minItems": 1, "maxItems": 100}}, "run_id", "environment", "comment"),
-		makeTool("record_delivery_manual_step", "预览登记当前人工步骤的实际回执；不是机器验证、不允许代审范围确认或审批", "delivery:execute", map[string]any{"run_id": id, "environment": str("执行单实际环境"), "comment": str("已人工处理的内容、结果和凭据/记录地址；不填密码或Token")}, "run_id", "environment", "comment"),
+		makeTool("record_delivery_manual_step", "预览登记当前回执。仅 collect_readback 且原发布明确授权、全部核验匹配时传 readback 并按 operation_instruction_scope 复用。普通人工记录需本人确认，缺项先询问，不代审。", "delivery:execute", map[string]any{"readback": readback, "run_id": id, "environment": str("执行单实际环境"), "comment": str("已人工处理的内容、结果和凭据/记录地址；不填密码或Token")}, "run_id", "environment", "comment"),
 		makeTool("mark_work_item_changes_ready", "仅用户只要求就绪且不发布时使用；发布指令直接走 publish_delivery(work_item_ids + selected_change_ids)，失败不回退本工具。预览将本人指定变更校验并标记就绪；原文/摘要冻结，不执行环境预检或发布", "changes:write", map[string]any{"work_item_id": id, "change_ids": map[string]any{"type": "array", "items": id, "minItems": 1, "maxItems": 50}}, "work_item_id", "change_ids"),
 	}
 }
@@ -316,6 +323,9 @@ func (s *ToolService) prepareDeliveryAction(ctx context.Context, t *AccessToken,
 				return err
 			}
 		}
+		if req["technical_checks"] != nil {
+			return fmt.Errorf("技术核验声明仅适用于含构建的联合发布")
+		}
 		v, err := s.deliveryPreview(ctx, t, phase, req, name == "publish_delivery")
 		if err != nil {
 			return err
@@ -496,7 +506,7 @@ func (s *ToolService) prepareDeliveryAction(ctx context.Context, t *AccessToken,
 			}
 			continue
 		}
-		if stringArg(step, "status") != "success" {
+		if stringArg(step, "status") != "success" && stringArg(step, "status") != "skipped" {
 			next = step
 			break
 		}
@@ -523,6 +533,29 @@ func (s *ToolService) prepareDeliveryAction(ctx context.Context, t *AccessToken,
 	a.Path = "/api/delivery/mcp/runs/" + id + "/advance"
 	a.Body = map[string]any{"revision": run["revision"], "digest": run["digest"], "node_id": next["node_id"], "service": next["service"], "manual": manual, "comment": comment}
 	a.Preview = map[string]any{"environment": env, "run_id": run["id"], "revision": run["revision"], "digest": run["digest"], "current_step": next, "plan": plan, "manual_receipt": manual, "comment": comment, "verification": map[bool]string{true: "人工记录，不是机器验证", false: "仅推进冻结的当前节点，不自动推进后续节点"}[manual]}
+	if args["readback"] != nil {
+		if !manual || stringArg(run, "owner") != t.Owner || !t.HasScope("delivery:read") {
+			return fmt.Errorf("仅本人可提交本单核验记录")
+		}
+		proof := mapValue(args["readback"])
+		taskID := stringArg(proof, "task_id")
+		taskResult, err := s.callServiceDeployment(ctx, t, "get_service_deployment", map[string]any{"task_id": taskID})
+		if err != nil {
+			return err
+		}
+		task := mapValue(taskResult)
+		pending := mapValue(task["pending_record"])
+		check := mapValue(pending["check"])
+		if taskID == "" || stringArg(check, "target") == "" || stringArg(task, "state") != "running" || stringArg(task, "stage") != "delivery" || stringArg(task, "authority") != "mcp" || t.ID == "" || stringArg(task, "authority_key_id") != t.ID || stringArg(mapValue(mapValue(task["grant"])["spec"]), "environment") != env ||
+			intArg(proof, "revision", 0) != intArg(run, "revision", -1) || intArg(pending, "run_id", 0) != intArg(run, "id", -1) || intArg(pending, "revision", 0) != intArg(run, "revision", -1) || stringArg(pending, "node_id") != stringArg(next, "node_id") ||
+			stringArg(check, "kind") != "external_readback" || intArg(check, "change_id", 0) != intArg(proof, "change_id", -1) || stringArg(check, "target") != stringArg(proof, "target") ||
+			stringArg(proof, "outcome") != "matched" || !evidenceReferenceRE.MatchString(stringArg(proof, "evidence_ref")) || stringArg(proof, "evidence_ref") == stringArg(proof, "target") {
+			return fmt.Errorf("外部核验与原发布授权或当前节点不一致")
+		}
+		a.Body["readback"] = cloneJSON(proof)
+		a.Preview["readback"] = a.Body["readback"]
+		a.Preview["verification"] = "原发布范围内的外部只读记录，不代表平台机器验证或业务验收"
+	}
 	return nil
 }
 

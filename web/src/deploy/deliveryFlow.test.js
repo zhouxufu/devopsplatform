@@ -54,4 +54,6 @@ test('原回执待核对优先于旧动作，人工与审批分开',()=>{
  assert.match(serviceProgress(run,{}),/审批/)
  delivery_context.decision={decision:'in_progress',next_action:'wait_for_human'}
  assert.match(serviceProgress(run,{}),/指定人员处理/)
+ delivery_context.decision={decision:'in_progress',next_action:'collect_readback'}
+ assert.equal(serviceProgress(run,{}),'等待外部资源核验')
 })

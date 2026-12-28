@@ -5,7 +5,7 @@ import ChangeEventList from '../../workbench/ChangeEventList.vue'
 import {openWorkspace} from '../../research/api.js'
 import {changeKinds} from '../../research/workChangeOverview.js'
 
-const props=defineProps({developmentReview:Object,hints:Array,changes:Array,checklist:Array,editable:Boolean,busy:Boolean})
+const props=defineProps({developmentReview:Object,hints:Array,changes:Array,technicalChecks:Array,checklist:Array,editable:Boolean,busy:Boolean})
 const emit=defineEmits(['include','writing'])
 const api=inject('api')
 const active=ref(0), adjusted=ref({}), writing=ref(false)
@@ -20,7 +20,11 @@ const rows=computed(()=>(props.hints||[]).map(h=>adjusted.value[h.work_item_id]|
 const summary=computed(()=>{
   const counts=new Map()
   const applied=new Set((props.checklist||[]).filter(s=>s.kind==='mysql').flatMap(s=>s.items||[]).filter(i=>i.status==='applied').map(i=>i.id))
-  for(const c of props.changes||[])counts.set(c.kind,(counts.get(c.kind)||0)+1)
+  const checks=new Set((props.technicalChecks||[]).map(item=>item.change_id))
+  for(const c of props.changes||[]){
+    const kind=c.kind==='manual'&&checks.has(c.id)?'技术核验':c.kind
+    counts.set(kind,(counts.get(kind)||0)+1)
+  }
   return [...counts].map(([kind,count])=>(changeKinds[kind]||kind)+' '+count+' 项'+(kind==='mysql'&&applied.size?'（已执行 '+applied.size+' 项）':'')).join(' · ')
 })
 function reviewed(id,state){
