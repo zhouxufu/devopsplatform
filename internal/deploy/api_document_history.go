@@ -23,12 +23,14 @@ func scanDocument(row documentScanner) (APIDocumentSnapshot, error) {
 	var comparison, raw string
 	e := row.Scan(&v.ID, &v.ApplicationID, &v.Environment, &v.Service, &v.RunID, &v.ArtifactID, &v.ArtifactDigest, &v.Commit, &v.Provider, &v.ProviderVersion, &v.Digest, &v.CreatedAt, &v.BaselineID, &comparison, &raw, &v.DefaultMaintainer, &v.Protocol)
 	v.Document = json.RawMessage(raw)
-	var diff apidoc.Comparison
-	_ = json.Unmarshal([]byte(comparison), &diff)
-	v.Changes = diff.Summary
-	var metadata map[string]json.RawMessage
+	var metadata struct {
+		Summary json.RawMessage `json:"summary"`
+	}
 	_ = json.Unmarshal([]byte(comparison), &metadata)
-	v.Compared = metadata["summary"] != nil
+	v.Compared = metadata.Summary != nil
+	if v.Compared {
+		_ = json.Unmarshal(metadata.Summary, &v.Changes)
+	}
 	return v, e
 }
 func (s *Store) apiDocumentSnapshot(app string, id int64) (APIDocumentSnapshot, error) {
@@ -425,10 +427,55 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 		if !ok {
 			return
 		}
+		// Editors need the original bytes but not a second index, lineage or comparison.
+		if r.URL.Query().Get("view") == "source" {
+			if !admin(w, r) {
+				return
+			}
+			wj(w, map[string]any{"id": v.ID, "digest": v.Digest, "service": v.Service, "environment": v.Environment, "document_text": string(v.Document)})
+			return
+		}
+		operation := r.URL.Query().Get("field_operation")
+		partial := r.URL.Query().Get("view") == "operation"
+		if partial {
+			if operation == "" {
+				fail(w, 400, "请选择接口")
+				return
+			}
+			if v.Protocol == "http" {
+				projected, err := apidoc.HTTPView(v.Document, operation)
+				if err != nil {
+					fail(w, 500, err)
+					return
+				}
+				if projected == nil {
+					fail(w, 404, "接口不属于该快照")
+					return
+				}
+				v.Document = projected
+			}
+		}
 		d, ops, _, e := apidoc.Parse(v.Document)
 		if e != nil {
 			fail(w, 500, e)
 			return
+		}
+		var methodIndex int
+		if operation != "" {
+			methodIndex = -1
+			for i, entry := range ops {
+				if entry.ID == operation {
+					methodIndex = i
+					break
+				}
+			}
+			if methodIndex < 0 {
+				fail(w, 404, "接口不属于该快照")
+				return
+			}
+			if partial {
+				ops = ops[methodIndex : methodIndex+1]
+			}
 		}
 		owners, e := loadDocumentMaintainers(st.db, v.ID)
 		if e != nil {
@@ -444,20 +491,6 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 			ops[i].MaintainerName = names.Name(ops[i].Maintainer)
 		}
 		sort.Slice(ops, func(i, j int) bool { return ops[i].ID < ops[j].ID })
-		operation := r.URL.Query().Get("field_operation")
-		if operation != "" {
-			found := false
-			for _, entry := range ops {
-				if entry.ID == operation {
-					found = true
-					break
-				}
-			}
-			if !found {
-				fail(w, 404, "接口不属于该快照")
-				return
-			}
-		}
 		added, changeContext, err := st.operationFieldAdditions(v, operation)
 		fieldWarning := ""
 		if err != nil {
@@ -465,13 +498,38 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 			added = []DocumentFieldAddition{}
 		}
 		raw := v.Document
+		if partial && v.Protocol == "dubbo" {
+			// Field pointers include the original method index. Trim only after analysis.
+			var root map[string]json.RawMessage
+			var methods []json.RawMessage
+			if json.Unmarshal(raw, &root) != nil || json.Unmarshal(root["methods"], &methods) != nil || methodIndex >= len(methods) {
+				fail(w, 500, "无法读取 Dubbo 方法")
+				return
+			}
+			root["methods"], _ = json.Marshal(methods[methodIndex : methodIndex+1])
+			raw, _ = json.Marshal(root)
+		}
 		v.Document = nil
 		lineage, lineageErr := loadDocumentLineage(st.db, v.ID)
 		lineageWarning := lineage.AnalysisError
 		if lineageErr != nil {
 			lineageWarning = lineageErr.Error()
 		}
-		wj(w, map[string]any{"update_info": st.documentUpdateInfo(v), "id": v.ID, "info": d.Info, "operations": ops, "document": raw, "digest": v.Digest, "environment": v.Environment, "baseline_id": v.BaselineID, "snapshot": v, "field_scope": operation, "field_additions": added, "change_context": changeContext, "field_additions_error": fieldWarning, "lineage": lineage, "lineage_error": lineageWarning})
+		scope := ""
+		if partial {
+			scope = operation
+			lineage.restrictTo(operation)
+			if changeContext != nil {
+				fields := map[string]DocumentRequirement{}
+				for _, f := range added {
+					if ref, ok := changeContext.Fields[f.Pointer]; ok {
+						fields[f.Pointer] = ref
+					}
+				}
+				changeContext.Fields = fields
+			}
+		}
+		wj(w, map[string]any{"partial": partial, "update_info": st.documentUpdatesFor(v, lineage, scope), "id": v.ID, "info": d.Info, "operations": ops, "document": raw, "digest": v.Digest, "environment": v.Environment, "baseline_id": v.BaselineID, "snapshot": v, "field_scope": operation, "field_additions": added, "change_context": changeContext, "field_additions_error": fieldWarning, "lineage": lineage, "lineage_error": lineageWarning})
 	})
 	mux.HandleFunc("GET /api/api-documents/{id}/comparison", func(w http.ResponseWriter, r *http.Request) {
 		v, ok := find(w, r)

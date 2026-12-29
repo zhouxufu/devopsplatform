@@ -167,6 +167,20 @@ func recordDocumentLineageUnavailable(tx *deployTx, id int64, context *DocumentC
 	}
 	return nil
 }
+func (lineage *DocumentLineage) restrictTo(operation string) {
+	for key, origin := range lineage.Origins {
+		if origin.Operation != operation {
+			delete(lineage.Origins, key)
+		}
+	}
+	events := []DocumentEvent{}
+	for _, event := range lineage.Events {
+		if event.Operation == operation {
+			events = append(events, event)
+		}
+	}
+	lineage.Events = events
+}
 func registerDocumentTraceRoutes(mux *http.ServeMux, st *Store, wj func(http.ResponseWriter, any), fail func(http.ResponseWriter, int, any), service func(http.ResponseWriter, *http.Request) *Service) {
 	mux.HandleFunc("GET /api/api-documents/{id}/operation", func(w http.ResponseWriter, r *http.Request) {
 		sv := service(w, r)
@@ -208,18 +222,7 @@ func registerDocumentTraceRoutes(mux *http.ServeMux, st *Store, wj func(http.Res
 					fail(w, 500, e)
 					return
 				}
-				for key, origin := range lineage.Origins {
-					if origin.Operation != op.ID {
-						delete(lineage.Origins, key)
-					}
-				}
-				events := []DocumentEvent{}
-				for _, event := range lineage.Events {
-					if event.Operation == op.ID {
-						events = append(events, event)
-					}
-				}
-				lineage.Events = events
+				lineage.restrictTo(op.ID)
 				added, _, analysisErr := st.operationFieldAdditions(v, op.ID)
 				warning := ""
 				if analysisErr != nil {

@@ -133,7 +133,7 @@ func Parse(raw []byte) (*Document, []Operation, string, error) {
 			return nil, nil, "", fmt.Errorf("接口路径必须以 / 开头")
 		}
 		for method, def := range methods {
-			if !map[string]bool{"get": true, "put": true, "post": true, "delete": true, "options": true, "head": true, "patch": true, "trace": true}[method] {
+			if !httpMethod(method) {
 				continue
 			}
 			var v struct {

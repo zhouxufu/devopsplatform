@@ -116,16 +116,23 @@ func (s *Store) completeOperationUpdate(app, env, protocol string, v DocumentOpe
 	return v
 }
 func (s *Store) documentUpdateInfo(v APIDocumentSnapshot) map[string]any {
+	lineage, _ := loadDocumentLineage(s.db, v.ID)
+	return s.documentUpdatesFor(v, lineage, "")
+}
+func (s *Store) documentUpdatesFor(v APIDocumentSnapshot, lineage DocumentLineage, operation string) map[string]any {
 	var current int64
 	_ = s.db.QueryRow(`SELECT id FROM api_document_versions WHERE application_id=? AND environment=? AND `+documentProtocolSQL+`=? ORDER BY id DESC LIMIT 1`, v.ApplicationID, v.Environment, v.Protocol).Scan(&current)
-	lineage, e := loadDocumentLineage(s.db, v.ID)
-	updates := map[string]DocumentOperationUpdate{}
-	if e == nil {
-		updates = documentOperationUpdates(lineage, v.ID)
-	}
+	updates := documentOperationUpdates(lineage, v.ID)
 	var stored string
 	if e := s.db.QueryRow(`SELECT document FROM api_document_operation_updates WHERE snapshot_id=?`, v.ID).Scan(&stored); e == nil {
 		_ = json.Unmarshal([]byte(stored), &updates)
+	}
+	if operation != "" {
+		update, ok := updates[operation]
+		updates = map[string]DocumentOperationUpdate{}
+		if ok {
+			updates[operation] = update
+		}
 	}
 	cache := map[int64]DocumentOperationUpdate{}
 	for key, u := range updates {

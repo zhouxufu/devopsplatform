@@ -127,7 +127,7 @@ func localPointer(root any, ref string) (any, bool) {
 	}
 	v := root
 	for _, part := range strings.Split(ref[2:], "/") {
-		key := strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
+		key := unescapePointerPart(part)
 		switch x := v.(type) {
 		case map[string]any:
 			var ok bool

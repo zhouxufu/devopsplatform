@@ -56,6 +56,12 @@ func TestAPIDocumentSearchBrowserFixture(t *testing.T) {
 		props["history"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "integer", "description": "历史项编号"}}}}
 		operation["parameters"] = []any{map[string]any{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "default": 1}, "description": "分页查询参数"}}
 		operation["responses"].(map[string]any)["200"] = map[string]any{"description": "成功", "content": map[string]any{"application/json": map[string]any{"schema": schema}}}
+		if os.Getenv("DOCUMENT_LARGE_FIXTURE") == "1" && app == "orders" && env == "test" {
+			paths := candidate["paths"].(map[string]any)
+			for i := 1; i < 4873; i++ {
+				paths[fmt.Sprintf("/other/%04d", i)] = map[string]any{"get": map[string]any{"summary": fmt.Sprintf("Other %04d", i), "description": strings.Repeat("x", 1200), "responses": map[string]any{"200": map[string]string{"description": "ok"}}}}
+			}
+		}
 		encoded, _ := json.Marshal(candidate)
 		doc = string(encoded)
 

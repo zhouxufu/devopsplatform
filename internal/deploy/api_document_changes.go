@@ -175,6 +175,12 @@ func (s *Store) operationFieldAdditions(v APIDocumentSnapshot, operation string)
 			return nil, nil, fmt.Errorf("文档基线环境不匹配")
 		}
 		before = base.Document
+		if operation != "" && v.Protocol == "http" && base.Protocol == "http" {
+			before, e = apidoc.HTTPView(before, operation)
+			if e != nil {
+				return nil, nil, e
+			}
+		}
 	}
 	context, e := s.documentChangeContext(v.ID)
 	if e != nil {
