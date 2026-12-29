@@ -222,7 +222,14 @@ func (s *Storage) visibleLogKeys(events []queuedLog) (map[string]bool, error) {
 		for _, e := range events[start:end] {
 			ids = append(ids, vlQuote(e.Key))
 		}
-		rows, err := s.query(s.ctx, "event_key:in("+strings.Join(ids, ",")+") | uniq event_key", 0, 0)
+		// Keys identify immutable events whose timestamps are known. Do not
+		// search the entire retention period on every confirmation.
+		lo, hi := events[start].Event.Ts, events[start].Event.Ts
+		for _, e := range events[start:end] {
+			lo = min(lo, e.Event.Ts)
+			hi = max(hi, e.Event.Ts)
+		}
+		rows, err := s.query(s.ctx, "event_key:in("+strings.Join(ids, ",")+") | uniq event_key", lo, hi)
 		if err != nil {
 			return nil, err
 		}
@@ -244,78 +251,169 @@ func (s *Storage) verifyBatch(events []queuedLog) (bool, error) {
 	}
 	return true, nil
 }
+
+// The original query sorted the entire queue to get one row. Each lane now
+// walks an ordered index. A zero checked_at also covers manual rechecks.
+// The last lane includes any overdue pending batch as well as replay copies.
+const (
+	deliveryColumns = "SELECT id,payload,sent_at,attempts FROM log_batches "
+	deliveryOrder   = " ORDER BY checked_at,created_at LIMIT 64"
+	firstDelivery   = deliveryColumns + "WHERE checked_at=0" + deliveryOrder
+	confirmDelivery = deliveryColumns + "WHERE visible_at=0 AND checked_at>0 AND checked_at<?" + deliveryOrder
+	replayDelivery  = deliveryColumns + "WHERE checked_at>0 AND checked_at<?" + deliveryOrder
+)
+
+type deliveryBatch struct {
+	id       string
+	sent     int64
+	attempts int
+	events   []queuedLog
+	missing  bool
+}
+
+// Bound the work per turn without splitting an agent's durable receipt.
+// Release the only database connection before contacting VictoriaLogs.
+func (s *Storage) deliveryGroup(query string, args ...any) ([]deliveryBatch, error) {
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var group []deliveryBatch
+	count, size := 0, 0
+	for rows.Next() {
+		var b deliveryBatch
+		var packed []byte
+		if err = rows.Scan(&b.id, &packed, &b.sent, &b.attempts); err != nil {
+			return nil, err
+		}
+		b.events, err = unpackLogs(packed)
+		if err != nil {
+			return nil, fmt.Errorf("持久队列载荷损坏，保留原记录，未确认投递")
+		}
+		for _, e := range b.events {
+			size += len(e.Event.Message) + len(e.Event.Path) + len(e.Event.TraceID) + len(e.Event.Host) + 512
+		}
+		group = append(group, b)
+		count += len(b.events)
+		if count >= 400 || size >= 1<<20 {
+			break
+		}
+	}
+	return group, rows.Err()
+}
+
 func (s *Storage) deliverOne() (bool, error) {
 	s.deliveryMu.Lock()
 	defer s.deliveryMu.Unlock()
-	var id string
-	var packed []byte
-	var sent, created int64
-	var attempts int
-	// Recently sent payloads are periodically reconciled; unknown outcomes retain
-	// their original identities. Old sent data is pruned only after verification.
-	err := s.db.QueryRow(`SELECT id,payload,sent_at,created_at,attempts FROM log_batches WHERE (visible_at=0 AND checked_at<?) OR checked_at<? ORDER BY (visible_at=0) DESC,checked_at,created_at LIMIT 1`, time.Now().Add(-time.Second).UnixMilli(), time.Now().Add(-time.Minute).UnixMilli()).Scan(&id, &packed, &sent, &created, &attempts)
-	if err == sql.ErrNoRows {
-		return false, nil
+	return s.deliverTurn()
+}
+
+// Caller holds deliveryMu.
+func (s *Storage) deliverTurn() (bool, error) {
+	// Give confirmations and replay their own turns even during a sustained
+	// influx. If a lane is empty, immediately use the next one.
+	for i := 0; i < 3; i++ {
+		turn := s.deliveryTurn
+		s.deliveryTurn = (turn + 1) % 3
+		var group []deliveryBatch
+		var err error
+		switch turn {
+		case 0:
+			group, err = s.deliveryGroup(firstDelivery)
+		case 1:
+			group, err = s.deliveryGroup(confirmDelivery, time.Now().Add(-time.Second).UnixMilli())
+		case 2:
+			group, err = s.deliveryGroup(replayDelivery, time.Now().Add(-time.Minute).UnixMilli())
+		}
+		if err != nil {
+			return false, err
+		}
+		if len(group) == 0 {
+			continue
+		}
+		err = s.deliverGroup(group)
+		return err == nil, err
 	}
+	return false, nil
+}
+
+func (s *Storage) deliverGroup(group []deliveryBatch) error {
+	var all, missing []queuedLog
+	for _, b := range group {
+		all = append(all, b.events...)
+	}
+	visible, err := s.visibleLogKeys(all)
 	if err != nil {
-		return false, err
+		return err
 	}
-	events, err := unpackLogs(packed)
-	if err != nil {
-		return false, fmt.Errorf("持久队列载荷损坏，保留原记录，未确认投递")
-	}
-	visible, err := s.verifyBatch(events)
-	if err != nil {
-		return false, err
-	}
-	if !visible {
-		// A successful HTTP status can omit bad lines. Identify missing keys,
-		// retain their original payloads in quarantine, and unblock valid logs.
-		if attempts >= 5 {
-			if err = s.quarantineUnconfirmed(id, events); err != nil {
-				return false, err
+	for i := range group {
+		b := &group[i]
+		for _, e := range b.events {
+			if !visible[e.Key] {
+				b.missing = true
+				if b.attempts < 5 {
+					missing = append(missing, e)
+				}
 			}
-			return true, nil
 		}
-		wire, e := logsWire(events)
-		if e != nil {
-			return false, e
+		if b.missing && b.attempts >= 5 {
+			if err = s.quarantineUnconfirmed(b.id, b.events); err != nil {
+				return err
+			}
 		}
-		resp, e := s.request(s.ctx, "POST", "/insert/jsonline", url.Values{"_stream_fields": {"application_id,environment,host"}}, wire, "application/x-ndjson")
-		if e != nil {
-			_, _ = s.db.Exec(`UPDATE log_batches SET last_error=? WHERE id=?`, e.Error(), id)
-			return false, e
+	}
+	if len(missing) > 0 {
+		wire, err := logsWire(missing)
+		if err != nil {
+			return err
+		}
+		resp, err := s.request(s.ctx, "POST", "/insert/jsonline", url.Values{"_stream_fields": {"application_id,environment,host"}}, wire, "application/x-ndjson")
+		if err != nil {
+			for _, b := range group {
+				if b.missing && b.attempts < 5 {
+					_, _ = s.db.Exec("UPDATE log_batches SET last_error=? WHERE id=?", err.Error(), b.id)
+					break
+				}
+			}
+			return err
 		}
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 	}
-	now := time.Now().UnixMilli()
-	if !visible {
-		sent = now
+
+	// A 2xx response is not evidence of visibility. Keep each original
+	// payload until all its keys are observed after the replay window.
+	now := time.Now()
+	stamp := now.UnixMilli()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
 	}
-	if visible && sent > 0 && time.Since(time.UnixMilli(sent)) >= s.opts.ReplayWindow {
-		s.mu.Lock()
-		_, err = s.db.Exec(`DELETE FROM log_batches WHERE id=? AND sent_at=?`, id, sent)
-		s.mu.Unlock()
-		return true, err
-	}
-	if sent == 0 {
-		sent = now
-	}
-	_, err = s.db.Exec(`UPDATE log_batches SET sent_at=?,checked_at=?,visible_at=?,attempts=?,last_error='' WHERE id=?`, sent, now, func() int64 {
-		if visible {
-			return now
+	defer tx.Rollback()
+	for _, b := range group {
+		switch {
+		case b.missing && b.attempts >= 5:
+			continue // handled atomically by quarantineUnconfirmed
+		case b.missing:
+			_, err = tx.Exec("UPDATE log_batches SET sent_at=?,checked_at=?,visible_at=0,attempts=attempts+1,last_error='' WHERE id=?", stamp, stamp, b.id)
+		case b.sent > 0 && now.Sub(time.UnixMilli(b.sent)) >= s.opts.ReplayWindow:
+			_, err = tx.Exec("DELETE FROM log_batches WHERE id=? AND sent_at=?", b.id, b.sent)
+		default:
+			if b.sent == 0 {
+				b.sent = stamp
+			}
+			_, err = tx.Exec("UPDATE log_batches SET sent_at=?,checked_at=?,visible_at=?,attempts=0,last_error='' WHERE id=?", b.sent, stamp, stamp, b.id)
 		}
-		return 0
-	}(), func() int {
-		if visible {
-			return 0
+		if err != nil {
+			return err
 		}
-		return attempts + 1
-	}(), id)
-	_ = created
-	return true, err
+	}
+	return tx.Commit()
 }
+
 func (s *Storage) maintainQueue() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

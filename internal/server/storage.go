@@ -25,6 +25,7 @@ type Storage struct {
 	base          *url.URL
 	mu            sync.Mutex
 	deliveryMu    sync.Mutex
+	deliveryTurn  int // guarded by deliveryMu
 	healthMu      sync.Mutex
 	healthAt      time.Time
 	health        vlHealth
@@ -90,6 +91,8 @@ func OpenVictoriaLogs(dir string, o StorageOptions) (*Storage, error) {
  id TEXT PRIMARY KEY, source_hash TEXT NOT NULL, payload BLOB NOT NULL, created_at INTEGER NOT NULL,
  sent_at INTEGER NOT NULL DEFAULT 0, checked_at INTEGER NOT NULL DEFAULT 0, visible_at INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '');
  CREATE INDEX IF NOT EXISTS log_batches_delivery ON log_batches(sent_at,checked_at);
+ CREATE INDEX IF NOT EXISTS log_batches_due ON log_batches(checked_at,created_at);
+ CREATE INDEX IF NOT EXISTS log_batches_pending ON log_batches(visible_at,checked_at,created_at);
  CREATE TABLE IF NOT EXISTS log_batch_receipts (id TEXT PRIMARY KEY,source_hash TEXT NOT NULL,created_at INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS log_batch_receipts_expiry ON log_batch_receipts(created_at);
  CREATE TABLE IF NOT EXISTS log_receipts (event_key TEXT PRIMARY KEY, payload_hash TEXT NOT NULL, batch_id TEXT NOT NULL, created_at INTEGER NOT NULL);
