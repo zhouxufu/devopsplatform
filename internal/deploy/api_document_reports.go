@@ -182,6 +182,9 @@ func finishDocumentReport(tx *deployTx, id string, snapshot, baseline int64, sta
 }
 
 func finishDuplicateDocumentReport(tx *deployTx, sv *Service, snap APIDocumentSnapshot, raw []byte, protocol string, id int64) (int64, error) {
+	if err := validateDuplicateFieldRefs(raw, snap.ChangeContext); err != nil {
+		return 0, err
+	}
 	var baseline int64
 	var before string
 	e := tx.QueryRow(`SELECT id,document FROM api_document_versions WHERE application_id=? AND environment=? AND `+documentProtocolSQL+`=? ORDER BY id DESC LIMIT 1`, sv.ApplicationID, snap.Environment, protocol).Scan(&baseline, &before)
@@ -374,11 +377,7 @@ func (s *Store) documentReportHTTP(next http.HandlerFunc, preview bool) http.Han
 			if json.Unmarshal(raw, &submitted) == nil && submitted.Context != nil {
 				// Preview may reuse an older snapshot's lineage in its response.
 				// Link this attempt only to its own explicitly submitted context.
-				candidateRaw := documentRaw
-				if candidate := body["candidate"]; candidate != nil {
-					candidateRaw, _ = json.Marshal(candidate)
-				}
-				resolved, e := s.resolveDocumentChanges(submitted.Context, candidateRaw)
+				resolved, e := s.resolveDocumentChanges(submitted.Context)
 				if e != nil {
 					_, _ = s.db.Exec(`UPDATE api_document_reports SET state='failed',error='需求关联已变化，请重新预览',updated_at=? WHERE id=? AND state='preview'`, time.Now().Unix(), id)
 					http.Error(w, `{"error":"需求关联已变化，请重新预览"}`, 409)

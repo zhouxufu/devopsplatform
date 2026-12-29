@@ -48,11 +48,10 @@ func loadDocumentLineage(q interface{ QueryRow(string, ...any) *sql.Row }, id in
 	return v, nil
 }
 func recordDocumentLineage(tx *deployTx, id, baseline int64, before, after []byte, context *DocumentChangeContext) error {
-	previous, e := apidoc.DocumentEntities(before)
-	if e != nil {
-		return recordDocumentLineageUnavailable(tx, id, context, e)
+	previous, current, e := apidoc.ChangedDocumentEntities(before, after)
+	if e != nil && context != nil {
+		return e
 	}
-	current, e := apidoc.DocumentEntities(after)
 	if e != nil {
 		return recordDocumentLineageUnavailable(tx, id, context, e)
 	}
@@ -60,7 +59,12 @@ func recordDocumentLineage(tx *deployTx, id, baseline int64, before, after []byt
 	if e != nil {
 		return e
 	}
-	next := DocumentLineage{Origins: map[string]DocumentOrigin{}, Events: []DocumentEvent{}, LegacyUnknown: old.LegacyUnknown}
+	// The previous map is freshly decoded. Keep unchanged entries, remove
+	// deleted ones and never infer introductions across a historical gap.
+	next := DocumentLineage{Origins: old.Origins, Events: []DocumentEvent{}, LegacyUnknown: old.LegacyUnknown || old.AnalysisError != ""}
+	if next.Origins == nil {
+		next.Origins = map[string]DocumentOrigin{}
+	}
 	keys := map[string]bool{}
 	for k := range previous {
 		keys[k] = true
@@ -115,6 +119,8 @@ func recordDocumentLineage(tx *deployTx, id, baseline int64, before, after []byt
 				origin.LastWorkItem = ref
 			}
 			next.Origins[key] = origin
+		} else {
+			delete(next.Origins, key)
 		}
 		if change != "" {
 			event := DocumentEvent{Entity: entity, Change: change, WorkItem: ref, Before: prev.Definition}

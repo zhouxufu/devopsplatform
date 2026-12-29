@@ -105,7 +105,7 @@ func registerDocumentReportingRoutes(mux *http.ServeMux, st *Store, wj func(http
 			fail(w, 400, err)
 			return
 		}
-		changeContext, err = st.resolveDocumentChanges(changeContext, raw)
+		changeContext, err = st.resolveDocumentChanges(changeContext)
 		if err != nil {
 			fail(w, 400, err)
 			return
@@ -128,6 +128,10 @@ func registerDocumentReportingRoutes(mux *http.ServeMux, st *Store, wj func(http
 			existing, e := st.apiDocumentSnapshot(sv.ApplicationID, duplicateID)
 			if e != nil {
 				fail(w, 500, e)
+				return
+			}
+			if err := validateDuplicateFieldRefs(raw, changeContext); err != nil {
+				fail(w, 400, err)
 				return
 			}
 			defaultMaintainer = existing.DefaultMaintainer

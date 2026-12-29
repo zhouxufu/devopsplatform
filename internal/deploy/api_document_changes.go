@@ -66,7 +66,7 @@ func readDocumentSubmission(w http.ResponseWriter, r *http.Request, baseline ...
 	}
 	return root["document"], nil, nil
 }
-func (s *Store) resolveDocumentChanges(context *DocumentChangeContext, raw []byte) (*DocumentChangeContext, error) {
+func (s *Store) resolveDocumentChanges(context *DocumentChangeContext) (*DocumentChangeContext, error) {
 	if context == nil || (context.WorkItem == nil && len(context.Fields) == 0) {
 		return nil, nil
 	}
@@ -103,18 +103,9 @@ func (s *Store) resolveDocumentChanges(context *DocumentChangeContext, raw []byt
 	if len(context.Fields) == 0 {
 		return resolved, nil
 	}
-	fields, e := apidoc.DocumentFields(raw)
-	if e != nil {
-		return nil, e
-	}
-	pointers := map[string]bool{}
-	for _, f := range fields {
-		pointers[f.Pointer] = true
-	}
+	// The frozen before/after comparison validates exact pointers and that
+	// they are newly added. Do not expand every unrelated operation here.
 	for pointer, ref := range context.Fields {
-		if !pointers[pointer] {
-			return nil, fmt.Errorf("关联路径不是当前文档字段：%s", pointer)
-		}
 		v, e := resolve(ref)
 		if e != nil {
 			return nil, e
@@ -191,4 +182,26 @@ func (s *Store) operationFieldAdditions(v APIDocumentSnapshot, operation string)
 	}
 	added, e := scopedFieldAdditions(before, v.Document, context, operation)
 	return added, context, e
+}
+
+// Duplicate imports reuse the original context instead of comparing the
+// submitted pointers against a new baseline. Still reject non-field pointers.
+func validateDuplicateFieldRefs(raw []byte, c *DocumentChangeContext) error {
+	if c == nil || len(c.Fields) == 0 {
+		return nil
+	}
+	fields, err := apidoc.DocumentFields(raw)
+	if err != nil {
+		return err
+	}
+	pointers := map[string]bool{}
+	for _, f := range fields {
+		pointers[f.Pointer] = true
+	}
+	for pointer := range c.Fields {
+		if !pointers[pointer] {
+			return fmt.Errorf("关联路径不是当前文档字段：%s", pointer)
+		}
+	}
+	return nil
 }

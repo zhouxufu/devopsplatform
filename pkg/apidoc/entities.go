@@ -19,14 +19,15 @@ type Entity struct {
 // DocumentEntities separates each field's own definition from its children.
 // Adding a nested property must not claim that every ancestor was modified.
 func DocumentEntities(raw []byte) (map[string]Entity, error) {
+	root, ops, err := decodeDocument(raw)
+	if err != nil {
+		return nil, err
+	}
+	return (fieldDocument{root, ops}).entities(nil)
+}
+func (d fieldDocument) entities(selected map[string]bool) (map[string]Entity, error) {
+	root, ops := d.root, d.ops
 	out := map[string]Entity{}
-	if len(raw) == 0 {
-		return out, nil
-	}
-	root, ops, e := decodeDocument(raw)
-	if e != nil {
-		return nil, e
-	}
 	add := func(v Entity, definition any) {
 		b, _ := json.Marshal(definition)
 		v.Digest = fmt.Sprintf("%x", sha256.Sum256(b))
@@ -36,16 +37,20 @@ func DocumentEntities(raw []byte) (map[string]Entity, error) {
 		out[v.Key] = v
 	}
 	for _, op := range ops {
+		if selected != nil && !selected[op.ID] {
+			continue
+		}
 		var def any
 		d := json.NewDecoder(strings.NewReader(string(op.Definition)))
 		d.UseNumber()
 		_ = d.Decode(&def)
 		add(Entity{Key: "operation:" + op.ID, Kind: "operation", Operation: op.ID}, def)
 	}
-	fields, e := DocumentFields(raw)
+	fields, e := d.fields(selected)
 	if e != nil {
 		return nil, e
 	}
+	byOperation := map[string]map[string]string{}
 	for _, f := range fields {
 		value, _ := localPointer(root, f.Pointer)
 		m, _ := value.(map[string]any)
@@ -107,16 +112,22 @@ func DocumentEntities(raw []byte) (map[string]Entity, error) {
 		}
 		copy := f
 		add(Entity{Key: "field:" + f.Key(), Kind: "field", Operation: f.Operation, Field: &copy}, own)
+		if byOperation[f.Operation] == nil {
+			byOperation[f.Operation] = map[string]string{}
+		}
+		key := "field:" + f.Key()
+		byOperation[f.Operation][key] = out[key].Digest
 	}
 	// A referenced schema change is also a change to its consuming interface.
 	for _, op := range ops {
+		if selected != nil && !selected[op.ID] {
+			continue
+		}
 		key := "operation:" + op.ID
 		v := out[key]
-		dependencies := map[string]string{}
-		for k, f := range out {
-			if f.Kind == "field" && f.Operation == op.ID {
-				dependencies[k] = f.Digest
-			}
+		dependencies := byOperation[op.ID]
+		if dependencies == nil {
+			dependencies = map[string]string{}
 		}
 		b, _ := json.Marshal(struct {
 			Definition json.RawMessage

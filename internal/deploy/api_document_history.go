@@ -315,7 +315,7 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 			fail(w, 400, "文档超过 8 MiB 或无法读取")
 			return
 		}
-		context, e = st.resolveDocumentChanges(context, raw)
+		context, e = st.resolveDocumentChanges(context)
 		if e != nil {
 			fail(w, 400, e)
 			return

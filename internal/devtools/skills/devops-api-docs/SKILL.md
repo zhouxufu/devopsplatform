@@ -2,7 +2,7 @@
 name: devops-api-docs
 description: 自动生成、增量更新和查看需求对接清单。通过研发效能平台 MCP 按应用和环境查询、整理、比较或上报 OpenAPI 接口文档，检查业务分组与接口标题，处理重复快照及确认回执。适用于接口文档同步、版本差异和文档上报请求；普通接口编码或接口测试不自动上传。
 metadata:
-  version: "1.8.0"
+  version: "1.8.1"
 ---
 
 # 接口文档维护
@@ -77,6 +77,10 @@ metadata:
 本地候选文档需要上报/预览时，按 [references/document-reporting.md](references/document-reporting.md) 调用 `report_api_document`。返回的是候选差异与确认编号，文档尚未入库。展示新增、修改、删除、未变数量，必要时列出受影响接口和字段；返回 truncated 时明确差异被截断，不把摘要当成完整变化。
 
 ## 新增字段与需求归属
+
+大文档局部修订直接使用 patch_api_document，保留 change_context.work_item 和已明确的字段例外。平台按冻结基线计算受影响接口，包含共享引用和路径级参数。读取历史的 lineage.analysis_error 只表示当时的来源缺口，不代表本次增量失败。按本次预览的 field_additions、field_additions_error 和变更范围判断。
+
+预算超限时不询问是否去掉需求归属，不降级为无关联上报。确认未保存的预览失败后，按原授权处理能独立拆分的修订，逐批回读最新基线，保留各批对应归属。共享定义及其调用方一起核对。单接口仍超限或无法安全拆分时保留草稿并明确受阻范围，继续独立且已授权的清单工作。结果未知只查原回执。
 
 - 继续上报完整 OpenAPI 文档，不能为了展示新增字段裁剪旧接口或 schema。服务端以同应用、同环境的冻结基线比较新增字段；参数重排、字段类型修改不等同于新增。
 - 用户要求关联需求时，使用已经核对的工作项引用 ID，通过 change_context.work_item 设置本次默认需求或 Bug，通过 change_context.fields 按完整 JSON Pointer 为具体新增字段分别关联。先查询已有真实引用；未登记的来源项先按现有工作项流程取得引用，不猜编号，不为了上报批量导入记录。

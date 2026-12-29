@@ -25,7 +25,7 @@ func TestDocumentLineagePersistsOriginsAndFrozenRequirementDeltas(t *testing.T) 
 		t.Helper()
 		var context *DocumentChangeContext
 		if ref != nil {
-			context, _ = st.resolveDocumentChanges(&DocumentChangeContext{WorkItem: &DocumentRequirement{ID: ref.ID}}, []byte(raw))
+			context, _ = st.resolveDocumentChanges(&DocumentChangeContext{WorkItem: &DocumentRequirement{ID: ref.ID}})
 		}
 		id, e := st.recordAPIDocument(sv, APIDocumentSnapshot{Environment: "test", Provider: "openapi-edit", ChangeContext: context}, []byte(raw), baseline)
 		if e != nil {

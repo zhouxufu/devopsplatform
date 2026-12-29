@@ -26,11 +26,15 @@ func AddedDocumentFields(before, after []byte) ([]DocumentField, error) {
 	return AddedOperationFields(before, after, "")
 }
 func AddedOperationFields(before, after []byte, operation string) ([]DocumentField, error) {
-	previous, err := operationFields(before, operation)
+	a, b, changed, err := fieldDelta(before, after, operation)
 	if err != nil {
 		return nil, err
 	}
-	current, err := operationFields(after, operation)
+	previous, err := a.fields(changed)
+	if err != nil {
+		return nil, err
+	}
+	current, err := b.fields(changed)
 	if err != nil {
 		return nil, err
 	}
@@ -47,16 +51,14 @@ func AddedOperationFields(before, after []byte, operation string) ([]DocumentFie
 	return added, nil
 }
 func DocumentFields(raw []byte) ([]DocumentField, error) {
-	return operationFields(raw, "")
-}
-func operationFields(raw []byte, operation string) ([]DocumentField, error) {
-	if len(raw) == 0 {
-		return []DocumentField{}, nil
-	}
 	root, ops, err := decodeDocument(raw)
 	if err != nil {
 		return nil, err
 	}
+	return (fieldDocument{root, ops}).fields(nil)
+}
+func (d fieldDocument) fields(selected map[string]bool) ([]DocumentField, error) {
+	root, ops := d.root, d.ops
 	out := []DocumentField{}
 	var cost, steps int
 	var first int
@@ -66,8 +68,11 @@ func operationFields(raw []byte, operation string) ([]DocumentField, error) {
 			return nil
 		}
 		cost += 192 + len(f.Operation) + len(f.Pointer) + len(f.Name) + len(f.FieldPath) + len(f.Media) + len(f.Status)
-		if len(out)-first >= 20000 || cost > 24<<20 {
-			return fmt.Errorf("字段分析超出单接口或快照预算，请按接口查看：%s", f.Operation)
+		if len(out)-first >= 20000 {
+			return fmt.Errorf("接口 %s 超过 20000 个字段，无法完整分析，请保留需求关联并核对结构", f.Operation)
+		}
+		if cost > 24<<20 {
+			return fmt.Errorf("本次字段展开超过 24 MiB，请保留需求关联并按独立接口拆分修订（%s）", f.Operation)
 		}
 		seenFields[f.Key()] = true
 		out = append(out, f)
@@ -160,7 +165,7 @@ func operationFields(raw []byte, operation string) ([]DocumentField, error) {
 	}
 	paths := object(root["paths"])
 	for opIndex, op := range ops {
-		if operation != "" && op.ID != operation {
+		if selected != nil && !selected[op.ID] {
 			continue
 		}
 		first = len(out)
