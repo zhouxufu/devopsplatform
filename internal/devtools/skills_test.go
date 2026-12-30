@@ -28,7 +28,7 @@ func TestWorkflowSkillCatalogCompatibilityAndArchive(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &catalog) != nil || len(catalog) != 5 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	wantVersions := map[string]string{"devops-work-loop": "1.19.1", "devops-code-recovery": "1.2.5", "devops-change-report": "2.19.9", "devops-api-docs": "1.8.1", "devops-api-testing": "1.10.3"}
+	wantVersions := map[string]string{"devops-work-loop": "1.19.2", "devops-code-recovery": "1.2.5", "devops-change-report": "2.19.9", "devops-api-docs": "1.8.1", "devops-api-testing": "1.10.3"}
 	for _, skill := range catalog {
 		if !skill.Compatible || len(skill.MissingTools) > 0 || skill.Version != wantVersions[skill.ID] || !strings.Contains(skill.Prompt, "$"+skill.ID) {
 			t.Fatal(skill)

@@ -764,8 +764,9 @@ func (m *ReleaseManager) startNextBatch(id int64) {
 	}
 	ids, err := m.dp.StartArtifactReleaseBatch(target.Apply(sv), hosts, *artifact, o.Environment, o.Reason, o.Actor, target.MaxParallel)
 	if err != nil {
+		// StartArtifactReleaseBatch launches workers only on a nil error.
 		m.st.SetReleaseStatus(id, "failed", "", true)
-		m.st.Audit(o.Actor, "fail", "release", fmt.Sprint(id), map[string]any{"error": err.Error()})
+		m.st.Audit(o.Actor, "fail", "release", fmt.Sprint(id), map[string]any{"error": err.Error(), "dispatch": "not_dispatched", "artifact_id": artifact.ID})
 		return
 	}
 	_ = m.st.AttachReleaseDeploys(id, batchNo, ids)

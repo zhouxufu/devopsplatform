@@ -32,7 +32,11 @@ type changeDeploymentGrant struct {
 }
 
 func (s *Store) previewServiceDeploymentRequest(r *http.Request, m *ReleaseManager, spec ServiceDeploymentSpec) (*ServiceDeploymentGrant, error) {
-	return s.previewChangeDeployment(r, m, spec, nil)
+	g, err := s.previewChangeDeployment(r, m, spec, nil)
+	if err == nil {
+		err = s.bindFailedPublication(r, g)
+	}
+	return g, err
 }
 
 func (s *Store) previewChangeDeployment(r *http.Request, m *ReleaseManager, spec ServiceDeploymentSpec, retry *DeliveryRun) (*ServiceDeploymentGrant, error) {
@@ -218,7 +222,7 @@ func (s *Store) previewChangeDeployment(r *http.Request, m *ReleaseManager, spec
 
 // Recover an existing preparation when the caller knows only the change ID.
 func (s *Store) pendingChangePreparation(owner string, spec ServiceDeploymentSpec) (int64, error) {
-	rows, err := s.db.Query(`SELECT id,plan FROM delivery_runs WHERE owner=? AND status IN ('waiting_confirmation','approved','pending_approval','running','blocked') ORDER BY id DESC`, owner)
+	rows, err := s.db.Query(`SELECT id,plan FROM delivery_runs WHERE owner=? AND status IN ('waiting_confirmation','approved','pending_approval','running','blocked') AND NOT EXISTS (SELECT 1 FROM delivery_runs final WHERE json_extract(final.plan,'$.preparation_run_id')=delivery_runs.id) ORDER BY id DESC`, owner)
 	if err != nil {
 		return 0, err
 	}
@@ -392,6 +396,7 @@ func claimPublicationChange(tx *deployTx, key string, t *ServiceDeployment) (*Se
 		if e = json.Unmarshal([]byte(raw), &prior); e != nil {
 			return nil, e
 		}
+		projectRecoveredTask(tx, &prior)
 		if prior.Owner != t.Owner && prior.State == "running" {
 			return nil, fmt.Errorf("本次变更有正在进行的发布，请在原执行单查看进度")
 		}
@@ -399,26 +404,32 @@ func claimPublicationChange(tx *deployTx, key string, t *ServiceDeployment) (*Se
 		if same && (prior.State == "running" || prior.State == "success") {
 			return &prior, nil
 		}
-		if prior.State == "running" || prior.LeaseUntil != 0 || prior.State == "blocked" && prior.DeliveryID != 0 {
-			return nil, fmt.Errorf("已有发布任务 %s，请核对原执行结果", previous)
-		}
-		if prior.PreparationID != 0 && prior.State != "success" && spec.PreparationID != prior.PreparationID {
-			var status string
-			if e = tx.QueryRow(`SELECT status FROM delivery_runs WHERE id=?`, prior.PreparationID).Scan(&status); e != nil {
-				return nil, e
+		if t.Grant.Replaces != nil {
+			if err := retireFailedPublication(tx, &prior, t, raw); err != nil {
+				return nil, err
 			}
-			if status != "canceled" && status != "rejected" {
-				return nil, fmt.Errorf("请核对原准备单 #%d，不能另起流程", prior.PreparationID)
+		} else {
+			if prior.State == "running" || prior.LeaseUntil != 0 || prior.State == "blocked" && prior.DeliveryID != 0 {
+				return nil, fmt.Errorf("已有发布任务 %s，请核对原执行结果", previous)
 			}
-		}
-		if prior.CodeID != "" && prior.State != "success" && spec.PreparationID == prior.PreparationID {
-			var data string
-			var p CodePreparation
-			if e = tx.QueryRow(`SELECT value FROM deploy_meta WHERE key=?`, "code_preparation:"+prior.CodeID).Scan(&data); e != nil {
-				return nil, e
+			if prior.PreparationID != 0 && prior.State != "success" && spec.PreparationID != prior.PreparationID {
+				var status string
+				if e = tx.QueryRow(`SELECT status FROM delivery_runs WHERE id=?`, prior.PreparationID).Scan(&status); e != nil {
+					return nil, e
+				}
+				if status != "canceled" && status != "rejected" {
+					return nil, fmt.Errorf("请核对原准备单 #%d，不能另起流程", prior.PreparationID)
+				}
 			}
-			if json.Unmarshal([]byte(data), &p) != nil || p.State != "preview" {
-				return nil, fmt.Errorf("原代码任务已有执行记录，请先核对")
+			if prior.CodeID != "" && prior.State != "success" && spec.PreparationID == prior.PreparationID {
+				var data string
+				var p CodePreparation
+				if e = tx.QueryRow(`SELECT value FROM deploy_meta WHERE key=?`, "code_preparation:"+prior.CodeID).Scan(&data); e != nil {
+					return nil, e
+				}
+				if json.Unmarshal([]byte(data), &p) != nil || p.State != "preview" {
+					return nil, fmt.Errorf("原代码任务已有执行记录，请先核对")
+				}
 			}
 		}
 		updated, err := tx.Exec(`UPDATE deploy_meta SET value=? WHERE key=? AND value=?`, t.ID, key, previous)
@@ -430,6 +441,9 @@ func claimPublicationChange(tx *deployTx, key string, t *ServiceDeployment) (*Se
 			return nil, ErrRunConflict
 		}
 	case errors.Is(err, sql.ErrNoRows):
+		if t.Grant.Replaces != nil {
+			return nil, ErrRunConflict
+		}
 		if _, e = tx.Exec(`INSERT INTO deploy_meta(key,value) VALUES(?,?)`, key, t.ID); e != nil {
 			return nil, fmt.Errorf("同范围发布已被提交，请查看原任务：%w", e)
 		}

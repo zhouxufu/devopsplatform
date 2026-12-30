@@ -25,6 +25,9 @@ type Builder struct {
 }
 
 func NewBuilder(st *Store, dataDir string, hub *logHub) *Builder {
+	if real, err := filepath.EvalSymlinks(dataDir); err == nil && st != nil && real == st.dataDir {
+		dataDir = real
+	}
 	artifacts := filepath.Join(dataDir, "artifacts")
 	workspace := filepath.Join(dataDir, "workspace")
 	os.MkdirAll(artifacts, 0o755)

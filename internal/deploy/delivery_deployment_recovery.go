@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ type deliveryDeploymentRecoveryRequest struct {
 }
 
 type deliveryDeploymentRetry struct {
+	Dispatch   string   `json:"dispatch,omitempty"`
 	ReleaseID  int64    `json:"release_id"`
 	Revision   int64    `json:"revision"`
 	Digest     string   `json:"digest"`
@@ -64,7 +66,7 @@ func (s *Store) deploymentRecoveryStep(v *DeliveryRun, req deliveryDeploymentRec
 			break
 		}
 	}
-	if step == nil || step.Kind != "deploy" || step.NodeID != req.NodeID || step.Service != req.Service || step.ReleaseID <= 0 || step.ReleaseID != req.ReleaseID {
+	if step == nil || step.SupersededBy != "" || step.Kind != "deploy" || step.NodeID != req.NodeID || step.Service != req.Service || step.ReleaseID <= 0 || step.ReleaseID != req.ReleaseID {
 		return nil, nil, nil, fmt.Errorf("只能处理当前未完成的应用发布节点，不能跳过前置步骤")
 	}
 	child := s.GetReleaseOrder(step.ReleaseID)
@@ -96,6 +98,28 @@ func (s *Store) deploymentRecoveryStep(v *DeliveryRun, req deliveryDeploymentRec
 	return step, app, child, nil
 }
 
+// An empty instance list alone is never proof that no worker ran. For older
+// records accept only the exact local-artifact validation failure for this URI.
+func provenUndispatched(db publicationReader, o *ReleaseOrder) bool {
+	if o == nil || o.Status != "failed" || o.NextIndex != 0 || o.Succeeded != 0 || o.Failed != 0 || len(o.Hosts) == 0 || o.Total != len(o.Hosts) || o.Target.ManualTarget() || deploymentAgentTarget(o.Target.DeployConfig) {
+		return false
+	}
+	var detail, uri string
+	var count int
+	err := db.QueryRow(`SELECT detail,(SELECT uri FROM artifacts WHERE id=?),(SELECT COUNT(*) FROM release_order_deploys WHERE release_id=?) FROM audit_events WHERE resource_type='release' AND resource_id=? AND action='fail' ORDER BY id DESC LIMIT 1`, o.ArtifactID, o.ID, strconv.FormatInt(o.ID, 10)).Scan(&detail, &uri, &count)
+	var failure struct {
+		Error, Dispatch string
+		ArtifactID      int64 `json:"artifact_id"`
+	}
+	if err != nil || count != 0 || json.Unmarshal([]byte(detail), &failure) != nil || failure.Error == "" {
+		return false
+	}
+	if failure.Dispatch != "" {
+		return failure.Dispatch == "not_dispatched" && failure.ArtifactID == o.ArtifactID
+	}
+	return uri != "" && failure.Error == "制品文件不可用: "+uri
+}
+
 func (s *Store) previewDeploymentRetry(v *DeliveryRun, req deliveryDeploymentRecoveryRequest) (*deliveryDeploymentRetry, error) {
 	_, app, child, err := s.deploymentRecoveryStep(v, req)
 	if err != nil {
@@ -121,8 +145,24 @@ func (s *Store) previewDeploymentRetry(v *DeliveryRun, req deliveryDeploymentRec
 	observed := map[string]bool{}
 	successful := map[string]bool{}
 	ids := s.ReleaseDeployIDs(child.ID)
+	dispatch := ""
 	if len(ids) == 0 {
-		return nil, fmt.Errorf("缺少完整实例执行记录，请先核实实际结果，再使用手动处理入口")
+		if !provenUndispatched(s.db, child) {
+			return nil, fmt.Errorf("缺少完整实例执行记录，无法证明未派发，请先核实实际结果")
+		}
+		if artifact := s.GetArtifact(child.ArtifactID); artifact == nil || artifact.Digest == "" || artifact.Digest != app.Artifact.Digest {
+			return nil, fmt.Errorf("原制品不可用，请核对制品")
+		} else if artifact.Kind != ArtifactOCI {
+			if err := requireLocalArtifact(*artifact, artifact.Kind); err != nil {
+				return nil, err
+			}
+		}
+		for _, host := range child.Hosts {
+			if s.ActiveDeploy(child.Service, host) != nil {
+				return nil, fmt.Errorf("原目标已有在途或待核实的实例任务")
+			}
+		}
+		dispatch = "not_dispatched"
 	}
 	for _, id := range ids {
 		d := s.GetDeploy(id)
@@ -148,7 +188,7 @@ func (s *Store) previewDeploymentRetry(v *DeliveryRun, req deliveryDeploymentRec
 	if len(targets) == 0 {
 		return nil, fmt.Errorf("没有失败或尚未开始的目标可重试，请核对后记录处理结果")
 	}
-	return &deliveryDeploymentRetry{ReleaseID: child.ID, Revision: v.Revision, Digest: v.Digest, NodeID: req.NodeID, Service: app.Service, ArtifactID: app.Artifact.ID, Version: app.Artifact.Version, Targets: targets, Skipped: len(child.Hosts) - len(targets)}, nil
+	return &deliveryDeploymentRetry{ReleaseID: child.ID, Revision: v.Revision, Digest: v.Digest, NodeID: req.NodeID, Service: app.Service, ArtifactID: app.Artifact.ID, Version: app.Artifact.Version, Targets: targets, Dispatch: dispatch, Skipped: len(child.Hosts) - len(targets)}, nil
 }
 
 func validateRetryReleaseTx(tx *deployTx, id int64, expected string) error {
@@ -248,6 +288,40 @@ func (s *Store) resolveDeliveryDeployment(v *DeliveryRun, req deliveryDeployment
 	return v, nil
 }
 
+// The original coordinator can be paused or its grant expired. Observe only
+// the child created by this retry; never dispatch the next business step.
+func (s *Store) observeRetriedRelease(runID, releaseID int64) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	deadline := time.NewTimer(30 * time.Minute)
+	defer deadline.Stop()
+	for {
+		child := s.GetReleaseOrder(releaseID)
+		if child == nil {
+			return
+		}
+		if !releaseStatusActive(child.Status) {
+			v := s.deliveryRunLedger(runID)
+			if v == nil || v.Status != "running" || v.Plan.Environment.Name != child.Environment {
+				return
+			}
+			i := slices.IndexFunc(v.Steps, func(step DeliveryStep) bool {
+				return step.ReleaseID == releaseID && step.Kind == "deploy" && step.Service == child.Service && len(step.PreviousReleaseIDs) > 0 && step.Status == "waiting"
+			})
+			if i < 0 || s.recordReleaseResult(v, &v.Steps[i], child) == nil {
+				return
+			}
+		}
+		select {
+		case <-s.deploymentAgentStop:
+			return
+		case <-deadline.C:
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func registerDeliveryDeploymentRecoveryRoutes(mux *http.ServeMux, s *Store, m *ReleaseManager) {
 	owned := func(w http.ResponseWriter, r *http.Request) *DeliveryRun {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -332,7 +406,10 @@ func registerDeliveryDeploymentRecoveryRoutes(mux *http.ServeMux, s *Store, m *R
 			var next *DeliveryRun
 			var err error
 			if action == "retry-deployment" {
-				next, err = s.retryDeliveryDeployment(v, req, deliveryActor(r), m, func(id int64) { go m.startNextBatch(id) })
+				runID := v.ID
+				next, err = s.retryDeliveryDeployment(v, req, deliveryActor(r), m, func(id int64) {
+					go func() { m.startNextBatch(id); s.observeRetriedRelease(runID, id) }()
+				})
 			} else {
 				next, err = s.resolveDeliveryDeployment(v, req, deliveryActor(r))
 			}

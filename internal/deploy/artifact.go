@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -105,6 +106,7 @@ func (s *Store) RegisterArtifact(a *Artifact) error {
 	if a == nil {
 		return fmt.Errorf("制品为空")
 	}
+	a.URI = s.persistentArtifactURI(*a)
 	if a.CreatedAt == 0 {
 		a.CreatedAt = time.Now().Unix()
 	}
@@ -172,7 +174,7 @@ func (s *Store) RegisterArtifact(a *Artifact) error {
 			if err = tx.QueryRow(`SELECT service,version,uri FROM artifacts WHERE id=?`, id).Scan(&service, &version, &uri); err != nil {
 				return err
 			}
-			if service != a.Service || version != a.Version || uri != a.URI {
+			if service != a.Service || version != a.Version || s.persistentArtifactURI(Artifact{URI: uri, Kind: a.Kind, Digest: a.Digest}) != a.URI {
 				return fmt.Errorf("同一构建制品摘要已登记，不能改写原始身份")
 			}
 			_, err = tx.Exec(`UPDATE artifacts SET metadata=? WHERE id=?`, string(metadata), a.ID)
@@ -194,6 +196,25 @@ func (s *Store) RegisterArtifact(a *Artifact) error {
 	return tx.Commit()
 }
 
+// Resolve only the installer's historical releases/<version>/runtime alias.
+// Do not follow links in an obsolete release or rewrite approved snapshots.
+func (s *Store) persistentArtifactURI(a Artifact) string {
+	data := filepath.Dir(s.dataDir)
+	if a.Kind == ArtifactOCI || a.Digest == "" || filepath.Base(s.dataDir) != "deploy-data" || filepath.Base(data) != "data" || !filepath.IsAbs(a.URI) || filepath.Clean(a.URI) != a.URI {
+		return a.URI
+	}
+	rel, err := filepath.Rel(filepath.Join(filepath.Dir(data), "releases"), a.URI)
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if err != nil || len(parts) < 5 || parts[0] == ".." || parts[1] != "runtime" || parts[2] != "deploy-data" || parts[3] != "artifacts" {
+		return a.URI
+	}
+	candidate := filepath.Join(s.dataDir, filepath.Join(parts[3:]...))
+	if path, err := s.managedArtifactPath(candidate); err == nil && path == candidate {
+		return path
+	}
+	return a.URI
+}
+
 func (s *Store) GetArtifact(id int64) *Artifact {
 	if id <= 0 {
 		return nil
@@ -205,6 +226,7 @@ func (s *Store) GetArtifact(id int64) *Artifact {
 		return nil
 	}
 	_ = json.Unmarshal([]byte(metadata), &a.Metadata)
+	a.URI = s.persistentArtifactURI(a)
 	if a.Source == "pipeline-run" {
 		a.SourceNumber = s.PipelineRunNumber(a.SourceID, a.Service)
 	}
@@ -239,6 +261,7 @@ func (s *Store) Artifacts(service string, limit int) []Artifact {
 	}
 	rows.Close()
 	for i := range out {
+		out[i].URI = s.persistentArtifactURI(out[i])
 		if out[i].Source == "pipeline-run" {
 			out[i].SourceNumber = s.PipelineRunNumber(out[i].SourceID, out[i].Service)
 		}

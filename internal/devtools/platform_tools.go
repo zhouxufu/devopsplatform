@@ -271,7 +271,7 @@ func (s *ToolService) callPlatform(ctx context.Context, t *AccessToken, name str
 			return nil, err
 		}
 		ctxView, _ := existing["delivery_context"].(*deliverycontext.Context)
-		if existing["state"] == "running" || existing["retry_preparation_digest"] != nil || existing["recovery"] != nil || ctxView != nil && ctxView.Decision.Decision == "uncertain" {
+		if existing["state"] == "running" && existing["failed_deployment"] != true || existing["retry_preparation_digest"] != nil || existing["recovery"] != nil || ctxView != nil && ctxView.Decision.Decision == "uncertain" {
 			return existing, nil
 		}
 	}

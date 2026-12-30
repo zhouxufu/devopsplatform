@@ -62,7 +62,13 @@ func OpenDatabase(dir string, cfg DatabaseConfig) (*Store, error) {
 		return nil, err
 	}
 	dir = absDir
-	os.MkdirAll(dir, 0o755)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	// The packaged runtime is a per-release symlink to the persistent data tree.
+	if real, err := filepath.EvalSymlinks(dir); err == nil && filepath.Base(real) == "deploy-data" && filepath.Base(filepath.Dir(real)) == "data" {
+		dir = real
+	}
 	cfg.Driver = strings.ToLower(strings.TrimSpace(cfg.Driver))
 	if cfg.Driver == "" {
 		cfg.Driver = "sqlite"

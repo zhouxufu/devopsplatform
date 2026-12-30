@@ -110,9 +110,10 @@ func (s *Store) canFollowBuildRetry(task *ServiceDeployment, preparation *CodePr
 }
 
 type deploymentReceipt struct {
-	PendingRecord *pendingChangeRecord     `json:"pending_record,omitempty"`
-	PollAfter     int                      `json:"poll_after_seconds,omitempty"`
-	Context       *deliverycontext.Context `json:"delivery_context"`
+	FailedDeployment bool                     `json:"failed_deployment,omitempty"`
+	PendingRecord    *pendingChangeRecord     `json:"pending_record,omitempty"`
+	PollAfter        int                      `json:"poll_after_seconds,omitempty"`
+	Context          *deliverycontext.Context `json:"delivery_context"`
 	*ServiceDeployment
 	Recovery           *attentionRecovery `json:"recovery,omitempty"`
 	RetryDigest        string             `json:"retry_preparation_digest,omitempty"`
@@ -134,7 +135,24 @@ func (s *Store) serviceDeploymentReceipt(task *ServiceDeployment) deploymentRece
 }
 
 func (s *Store) deploymentDetails(task *ServiceDeployment) deploymentReceipt {
-	receipt := deploymentReceipt{ServiceDeployment: task}
+	failedDeployment := false
+	// An application-only retry updates the execution ledger, even after
+	// the original preparation grant expired. Follow its current child.
+	if task.DeliveryID > 0 && !task.ReceiptUnknown {
+		if v := s.deliveryRunLedger(task.DeliveryID); v != nil && v.Owner == task.Owner && v.Plan.Environment.Name == task.Grant.Spec.Environment && len(v.Steps) == 1 {
+			step := v.Steps[0]
+			if step.Kind == "deploy" && step.Service == task.Grant.Spec.Service && step.ReleaseID > 0 && v.Plan.PreparationRunID == task.PreparationID && len(v.Plan.Services) == 1 && v.Plan.Services[0].Artifact.ID == task.ArtifactID {
+				failedDeployment = step.Status == "failed" && step.SupersededBy == "" && task.Stage != "superseded" && !v.Plan.Environment.Protected && (v.Plan.Environment.Purpose == "development" || v.Plan.Environment.Purpose == "test")
+				current := *task
+				current.ReleaseID = step.ReleaseID
+				if v.Status == "success" {
+					projectRecoveredTask(s.db, &current)
+				}
+				task = &current
+			}
+		}
+	}
+	receipt := deploymentReceipt{ServiceDeployment: task, FailedDeployment: failedDeployment}
 	if task.ReceiptUnknown {
 		return receipt
 	}

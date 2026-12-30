@@ -2,7 +2,7 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿，按授权生成和增量更新接口对接清单。收到发开发、发测试等明确指令时直接推进对应发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.19.1"
+  version: "1.19.2"
 ---
 
 # 需求与 Bug 跟进
@@ -34,6 +34,8 @@ metadata:
 执行单仍为 running 时也要检查 steps。deploy 节点明确 failed 时，按 get_delivery_run 的 deployment_recovery 调用 get_release_diagnostics，核实实例终态、回滚和故障恢复依据。不要反复 advance_delivery、重新发布整单、重启调度或要求网页登录。工具未直列时先 find_platform_tools，再按 via 调用。
 
 使用 preview_delivery_deployment_retry(run_id, environment, release_id) 只读核对实际执行单、原应用发布单、冻结制品、targets 和 skipped。单个失败应用可省略 release_id，多项按原范围逐项核对。明确失败且已有恢复依据、与原开发或测试发布授权一致时，用 retry_delivery_deployment 同参预览，按 release_instruction_scope 直接确认一次。只重试未成功的实例，不重放之前的业务步骤，人工和审批不代办。
+
+先区分恢复原制品和发新提交。get_service_deployment 的 failed_deployment 以执行单当前子发布为准。dispatch=not_dispatched 表示平台核实派发前已失败，空实例列表本身不能证明未派发。原提交在制品校验通过、故障已恢复且原发布指令仍适用时直接按 next_action 重试。用户已要求发布新提交时，按原变更和目标重新调用 deploy_service 或 publish_delivery，预览含 replaces_failed_publication 表示平台将原子接替已回滚或未派发的单代码任务。按匹配的 release_instruction_scope 一次提交，不先重跑旧制品或另行终止旧任务，不要求网页登录或重复确认。仅凭旧授权过期、409 或缺少回执不能推断可重放，也不能把未发布标为人工成功。
 
 回读原执行单的 previous_release_ids 和新 release_id，跟踪新实例至终态。新单已派发不等于成功。结果未知只查原 confirmation_id 和原执行单，不重复派发。没有新恢复证据不循环重试。权限、目标或制品发生变化时只说明实际差异。
 

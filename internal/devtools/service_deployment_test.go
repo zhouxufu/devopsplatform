@@ -419,3 +419,61 @@ func TestPreparationRetryUsesOriginalTaskAcrossPublicationTools(t *testing.T) {
 		t.Fatal("expected one resumed dispatch", writes.Load())
 	}
 }
+func TestMCPFailedPublicationWithoutSecondPrompt(t *testing.T) {
+	var creates atomic.Int32
+	var changed atomic.Bool
+	id := strings.Repeat("a", 32)
+	spec := map[string]any{"service": "orders", "environment": "test", "mode": "change", "change_id": 93}
+	previous := map[string]any{"id": id, "owner": "alice", "state": "blocked", "stage": "delivery", "failed_deployment": true, "release_id": 153, "delivery_id": 90, "revision": 1, "grant": map[string]any{"spec": spec, "digest": "old"}}
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := json.NewEncoder(w).Encode
+		switch r.URL.Path {
+		case "/api/environments":
+			encode([]map[string]any{{"name": "test", "purpose": "test", "protected": false}})
+		case "/api/service-deployments/by-change", "/api/service-deployments/" + id:
+			encode(previous)
+		case "/api/service-deployments/preview":
+			if !changed.Load() {
+				encode(map[string]any{"original_task_id": id, "spec": spec, "digest": "old"})
+				return
+			}
+			encode(map[string]any{"spec": spec, "digest": "new", "change": map[string]any{"source_commit": "fresh"}, "replaces_failed_publication": map[string]any{"task_id": id, "run_id": 90, "release_id": 153}})
+		case "/api/service-deployments":
+			var body map[string]any
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body["expected_digest"] != "new" {
+				t.Error("request not bound to recovery")
+			}
+			creates.Add(1)
+			encode(map[string]any{"id": body["id"], "state": "running", "owner": "alice", "grant": map[string]any{"spec": spec}})
+		default:
+			t.Error(r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer up.Close()
+	store, _ := OpenTokenStore(t.TempDir())
+	svc := NewToolService(Upstreams{Deploy: up.URL})
+	svc.actions = store
+	tok := workflowToken(t, store)
+	tok.Scopes = []string{"delivery:execute", "delivery:write", "delivery:read", "delivery:prepare", "builds:trigger", "builds:read", "changes:read", "releases:read"}
+	call := func(name string, args map[string]any) map[string]any {
+		return mapValue(docCall(t, svc, tok, name, args))
+	}
+	old := call("deploy_service", spec)
+	next := mapValue(old["next_action"])
+	if old["confirmation_id"] != nil || next["tool"] != "preview_delivery_deployment_retry" || intArg(mapValue(next["arguments"]), "release_id", 0) != 153 || next["on_matching_release_instruction"] != "submit_without_prompt" {
+		t.Fatal(old)
+	}
+	changed.Store(true)
+	p := call("deploy_service", spec)
+	assertReleasePromptPolicy(t, p)
+	if creates.Load() != 0 || p["release_instruction_scope"] == nil {
+		t.Fatal("unexpected dispatch or missing instruction")
+	}
+	confirm := map[string]any{"confirmation_id": p["confirmation_id"], "confirm": true, "release_instruction": p["release_instruction_scope"]}
+	call("confirm_platform_action", confirm)
+	call("confirm_platform_action", confirm)
+	if creates.Load() != 1 {
+		t.Fatalf("created %d", creates.Load())
+	}
+}

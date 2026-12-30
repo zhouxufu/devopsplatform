@@ -85,6 +85,9 @@ func (s *Store) releaseDiagnostics(w http.ResponseWriter, r *http.Request) {
 	}
 	result := map[string]any{"release_id": id, "service": service, "environment": environment, "status": order.Status, "artifact_id": order.ArtifactID, "targets": targets, "next_after_deploy_id": next}
 	if order.Status == "failed" {
+		if provenUndispatched(s.db, &order) {
+			result["dispatch"] = "not_dispatched"
+		}
 		if proof := s.releaseRecovery(s.GetReleaseOrder(id)); proof != nil {
 			result["recovery"] = proof
 		}

@@ -142,6 +142,7 @@ type DeliveryManualRecovery struct {
 }
 
 type DeliveryStep struct {
+	SupersededBy       string                  `json:"superseded_by,omitempty"`
 	TechnicalReceipt   *TechnicalReceipt       `json:"technical_receipt,omitempty"`
 	RefReadFailed      bool                    `json:"ref_read_failed,omitempty"`
 	Disposition        *DeliveryDisposition    `json:"disposition,omitempty"`
@@ -1501,19 +1502,7 @@ func (s *Store) advanceSelectedDeliveryStep(v *DeliveryRun, actor string, confir
 			if child == nil {
 				return nil, fmt.Errorf("子发布单不存在")
 			}
-			if child.Status == "success" {
-				step.Status = "success"
-				step.EndedAt = time.Now().Unix()
-			} else if !releaseStatusActive(child.Status) {
-				step.Status, v.Status = "failed", deliveryFailureStatus(v)
-				if child.Status == "failed" {
-					v.Status = "running"
-				}
-				step.EndedAt = time.Now().Unix()
-			} else {
-				return nil, fmt.Errorf("当前应用尚未发布完成；分批暂停请在子发布单中继续")
-			}
-			if err := s.saveDeliveryRun(v); err != nil {
+			if err := s.recordReleaseResult(v, step, child); err != nil {
 				return nil, err
 			}
 			return v, nil
@@ -1670,6 +1659,25 @@ func (s *Store) advanceSelectedDeliveryStep(v *DeliveryRun, actor string, confir
 		return nil, err
 	}
 	return v, nil
+}
+
+func (s *Store) recordReleaseResult(v *DeliveryRun, step *DeliveryStep, child *ReleaseOrder) error {
+	if child.Status == "success" {
+		step.Status = "success"
+		step.EndedAt = time.Now().Unix()
+	} else if !releaseStatusActive(child.Status) {
+		step.Status, v.Status = "failed", deliveryFailureStatus(v)
+		if child.Status == "failed" {
+			v.Status = "running"
+		}
+		step.EndedAt = time.Now().Unix()
+	} else {
+		return fmt.Errorf("当前应用尚未发布完成；分批暂停请在子发布单中继续")
+	}
+	if step.Status == "success" && len(v.Steps) == 1 && len(step.PreviousReleaseIDs) > 0 {
+		v.Status = deliveryCompletedStatus(v)
+	}
+	return s.saveDeliveryRun(v)
 }
 
 func registerDeliveryRoutes(mux *http.ServeMux, st *Store, manager *ReleaseManager) {

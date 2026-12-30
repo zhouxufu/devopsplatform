@@ -28,6 +28,8 @@ type ServiceDeploymentSpec struct {
 	Reason        string           `json:"reason"`
 }
 type ServiceDeploymentGrant struct {
+	originalTaskID      string
+	Replaces            *failedPublication     `json:"replaces_failed_publication,omitempty"`
 	Review              *publicationReview     `json:"publication_review,omitempty"`
 	Change              *changeDeploymentGrant `json:"change,omitempty"`
 	Spec                ServiceDeploymentSpec  `json:"spec"`
@@ -387,6 +389,13 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 			deliveryWriteError(w, 409, e)
 			return
 		}
+		if g.originalTaskID != "" {
+			deliveryJSON(w, struct {
+				*ServiceDeploymentGrant
+				OriginalTaskID string `json:"original_task_id"`
+			}{g, g.originalTaskID})
+			return
+		}
 		var hints []sqlReviewHint
 		var review *developmentReview
 		if g.Change != nil {
@@ -434,7 +443,7 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 			deliveryWriteError(w, 409, e)
 			return
 		}
-		if req.ExpectedDigest == "" || g.Digest != req.ExpectedDigest {
+		if g.originalTaskID != "" || req.ExpectedDigest == "" || g.Digest != req.ExpectedDigest {
 			deliveryWriteError(w, 409, "部署范围或分支提交已变化，请重新预览")
 			return
 		}

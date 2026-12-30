@@ -48,7 +48,10 @@ func runContext(run *DeliveryRun) *deliverycontext.Context {
 		if step.Status == "uncertain" || step.Status == "timed_out" || step.Status == "needs_review" {
 			c.Decide(deliverycontext.DecisionForRunState("uncertain"))
 		}
-		if step.Kind == "deploy" && step.Status == "failed" && step.ReleaseID > 0 && step.ManualRecovery == nil && c.Decision.Decision != "uncertain" && (run.Status == "failed" || run.Status == "running") {
+		if step.SupersededBy != "" {
+			c.Decide(deliverycontext.Decision{Decision: "blocked", NextAction: "get_service_deployment", Reason: "原失败发布已由新任务接替，跟踪任务 " + step.SupersededBy})
+		}
+		if step.SupersededBy == "" && step.Kind == "deploy" && step.Status == "failed" && step.ReleaseID > 0 && step.ManualRecovery == nil && c.Decision.Decision != "uncertain" && (run.Status == "failed" || run.Status == "running") {
 			c.Decide(deliverycontext.Decision{Decision: "blocked", NextAction: "get_release_diagnostics", Reason: fmt.Sprintf("应用 %s 的发布单 #%d 失败，请核对原实例回执，不能普通推进或重放已完成步骤", step.Service, step.ReleaseID)})
 		}
 		key := fmt.Sprintf("delivery:%d/node:%s", run.ID, step.NodeID)

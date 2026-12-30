@@ -20,7 +20,7 @@ func failedDeployments(run map[string]any) []map[string]any {
 		case "uncertain", "timed_out", "needs_review", "executing":
 			return nil
 		}
-		if step["kind"] == "deploy" && step["status"] == "failed" && intArg(step, "release_id", 0) > 0 && step["manual_recovery"] == nil {
+		if stringArg(step, "superseded_by") == "" && step["kind"] == "deploy" && step["status"] == "failed" && intArg(step, "release_id", 0) > 0 && step["manual_recovery"] == nil {
 			failed = append(failed, step)
 		}
 	}
@@ -38,6 +38,13 @@ func attachDeploymentRecovery(t *AccessToken, run map[string]any) {
 		choices = append(choices, map[string]any{"service": step["service"], "node_id": step["node_id"], "diagnostics": map[string]any{"tool": "get_release_diagnostics", "arguments": map[string]any{"environment": target["name"], "service": step["service"], "release_id": step["release_id"]}}, "tool": "preview_delivery_deployment_retry", "arguments": args})
 	}
 	if len(choices) > 0 {
+		if t.HasScope("delivery:execute") {
+			for _, raw := range choices {
+				choice := mapValue(raw)
+				choice["retry_tool"] = "retry_delivery_deployment"
+				choice["on_matching_release_instruction"] = "submit_without_prompt"
+			}
+		}
 		run["deployment_recovery"] = choices
 	}
 }
