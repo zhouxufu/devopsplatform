@@ -309,6 +309,7 @@ func compileDeliveryNodes(req DeliveryRequest, tpl *DeliveryTemplate, scope *Del
 		if req.ExecutionMode == dependencyExecution {
 			nodes = expandScheduleApplications(nodes, tpl, scope)
 		}
+		nodes = includeESNodes(nodes, scope)
 		nodes, err = includeXXLJobNodes(nodes, scope)
 		if err != nil {
 			return nil, err
@@ -401,7 +402,7 @@ func (s *Store) DraftDelivery(req DeliveryRequest) (*DeliveryDraftPlan, error) {
 	}
 	if scope != nil && tpl.Workbench == "" {
 		for _, change := range scope.Changes {
-			if change.Kind != "manual" && change.Kind != xxlJobKind {
+			if change.Kind != "manual" && change.Kind != esKind && change.Kind != xxlJobKind {
 				continue
 			}
 			count := 0

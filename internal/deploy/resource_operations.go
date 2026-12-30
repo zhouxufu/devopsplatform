@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -148,15 +149,6 @@ func (s *Store) esOperation(r *http.Request, in boundOperation, execute bool) (a
 	if expected != digest {
 		return nil, fmt.Errorf("索引、连接或映射已变化，请核对原目标")
 	}
-	path := "/" + before.Index + "/_mapping"
-	payload := map[string]any{"properties": props}
-	if in.Mode == "create" {
-		path = "/" + before.Index
-		payload = map[string]any{"mappings": payload}
-		if before.Alias != "" {
-			payload["aliases"] = map[string]any{before.Alias: map[string]bool{"is_write_index": true}}
-		}
-	}
 	key := "es-mapping:" + s.privateResourceDigest([]any{deliveryActor(r), in.RequestID})
 	res, err := s.db.Exec("INSERT OR IGNORE INTO deploy_meta(key,value) VALUES(?,?)", key, digest)
 	if err != nil {
@@ -166,12 +158,8 @@ func (s *Store) esOperation(r *http.Request, in boundOperation, execute bool) (a
 		return nil, fmt.Errorf("此请求已登记，请核对原映射，不重复发送")
 	}
 	s.Audit(deliveryActor(r), "mapping-"+in.Mode, "elasticsearch", before.Index, map[string]any{"service": in.Service, "environment": in.Environment, "request_id": in.RequestID, "digest": digest})
-	data, _, err := esHTTP(r.Context(), c, path, payload)
-	var ack struct {
-		Acknowledged bool `json:"acknowledged"`
-	}
-	if err != nil || json.Unmarshal(data, &ack) != nil || !ack.Acknowledged {
-		return nil, fmt.Errorf("未取得 ES 写入确认，需回读原索引，禁止重放")
+	if err := putESMapping(r.Context(), c, before, props); err != nil {
+		return nil, err
 	}
 	after, err := s.readES(r.Context(), c, b)
 	if err != nil || !after.Exists || before.Exists && before.uuid != after.uuid || after.Alias != "" && (!after.AliasBound || in.Mode == "create" && !after.WriteIndex) {
@@ -185,4 +173,24 @@ func (s *Store) esOperation(r *http.Request, in boundOperation, execute bool) (a
 		}
 	}
 	return after, nil
+}
+
+func putESMapping(ctx context.Context, c *ResourceConnection, before esSnapshot, props map[string]*esProperty) error {
+	path := "/" + before.Index + "/_mapping"
+	payload := map[string]any{"properties": props}
+	if !before.Exists {
+		path = "/" + before.Index
+		payload = map[string]any{"mappings": payload}
+		if before.Alias != "" {
+			payload["aliases"] = map[string]any{before.Alias: map[string]bool{"is_write_index": true}}
+		}
+	}
+	data, _, err := esHTTP(ctx, c, path, payload)
+	var ack struct {
+		Acknowledged bool `json:"acknowledged"`
+	}
+	if err != nil || json.Unmarshal(data, &ack) != nil || !ack.Acknowledged {
+		return fmt.Errorf("未取得 ES 写入确认，需回读原索引，禁止重放")
+	}
+	return nil
 }

@@ -26,7 +26,7 @@ const candidates=computed(()=>new Map(rows.value.map(row=>[row.ref,row.changes.f
 const pendingIDs=row=>candidates.value.get(row.ref)||[]
 const disabled=computed(()=>loading.value||saving.value||uncertain.value)
 const selection=computed(()=>active.value?pendingIDs(active.value).filter(id=>chosen.value.includes(id)):[])
-const icons={code:GitBranchIcon,mysql:DatabaseIcon,redis:DatabaseIcon,nacos:Settings2Icon,xxl_job:ClockIcon,artifact:PackageIcon}
+const icons={code:GitBranchIcon,mysql:DatabaseIcon,redis:DatabaseIcon,nacos:Settings2Icon,elasticsearch:DatabaseIcon,xxl_job:ClockIcon,artifact:PackageIcon}
 const status={draft:'草稿',ready:'已就绪',archived:'已归档'}
 let request,hidden=false
 function show(row){

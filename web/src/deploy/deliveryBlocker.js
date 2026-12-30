@@ -8,7 +8,7 @@ export function blockerDestination(message, changes=[]) {
  if(/(未绑定|尚未绑定|缺少.*绑定|找不到.*绑定|未配置.*资源)/.test(message)){
   const bindings=new Map()
   for(const change of relevant){
-   const alias=(change.sql||change.nacos||change.redis||change.xxl_job)?.resource_alias
+   const alias=(change.sql||change.nacos||change.redis||change.elasticsearch||change.xxl_job)?.resource_alias
    if(!alias||!change.service||(!id&&!words.has(alias)))continue
    bindings.set(JSON.stringify([change.service,alias]),{service:change.service,alias})
   }

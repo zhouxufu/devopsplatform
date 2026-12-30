@@ -50,7 +50,7 @@ func deliveryReviewRequired(p *DeliveryPlan) bool {
 	}
 	if p.Environment.Purpose == "production" {
 		for _, node := range p.Nodes {
-			if node.Kind == xxlJobKind {
+			if node.Kind == esKind || node.Kind == xxlJobKind {
 				return true
 			}
 		}

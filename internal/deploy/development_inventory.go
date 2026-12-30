@@ -62,7 +62,7 @@ func (row *developmentSession) mergeFindings(tx *deployTx, actor string, updates
 			return fmt.Errorf("全部目标已核对仅用于说明 SQL 排除依据")
 		}
 		switch f.Kind {
-		case "code", "mysql", "nacos", "redis", xxlJobKind, "manual", "artifact", "api":
+		case "code", "mysql", "nacos", "redis", esKind, xxlJobKind, "manual", "artifact", "api":
 		default:
 			return fmt.Errorf("不支持的线索类型")
 		}

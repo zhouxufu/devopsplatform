@@ -48,6 +48,7 @@ def category(path):
 # Match only changed source lines; never emit the source, keys or literal values.
 SIGNALS = {
     "nacos": (r"@(?:Value|ConfigurationProperties)\b|(?:getProperty|getRequiredProperty)\(", "配置引用发生变化"),
+    "elasticsearch": (r'''@IndexName\s*\(|@Document\s*\(.*(?:indexName|index_name)|FieldType\.Nested|\b(?:putMapping|PutMappingRequest|CreateIndexRequest)\b|["']mappings["']\s*:''', "核对 ES 索引与 Mapping 字段"),
     "xxl_job": (r"@XxlJob\b|IJobHandler\b", "定时任务处理器发生变化"),
     "redis": (r"(?i)redis(?:Template|Client|Operations)?\s*\.|redisson\s*\.", "Redis 调用发生变化"),
     "api": (r"@(?:Get|Post|Put|Delete|Patch|Request)Mapping\b|@(?:RestController|ApiOperation)\b", "接口声明发生变化"),
@@ -73,6 +74,8 @@ def inventory(path, root, head, service, preexisting):
     if hint in labels:
         kind, label = labels[hint]
         found[kind] = label
+    if path.lower().endswith(".json") and re.search(r"(?:mapping|elasticsearch)", path, re.I):
+        found["elasticsearch"] = "ES Mapping 文件变动"
     if path.lower().endswith((".java", ".kt", ".go", ".ts", ".js", ".py", ".vue", ".xml")):
         found["code"] = "应用代码变动"
         file = Path(path)
@@ -97,6 +100,8 @@ def inventory(path, root, head, service, preexisting):
         key = hashlib.sha256(os.fsencode(token)).hexdigest()[:24]
         item = {"key": key, "label": label, "kind": kind, "state": "review",
                 "reason": "开发前已有修改，需区分本轮范围" if preexisting else "需对照实际差异确认交付意图"}
+        if kind == "elasticsearch":
+            item["reason"] += "，核对索引资源别名、字段类型和嵌套路径，使用 elasticsearch 变更"
         if kind == "xxl_job":
             item["reason"] += "，核对 Handler 和执行周期，明确手动任务才用 NONE"
         if service:

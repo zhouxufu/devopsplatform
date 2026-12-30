@@ -60,6 +60,10 @@ func reviewPublication(plan *DeliveryPlan, shared any, repositories ...PreparedR
 			add(change.ChangeID, stage.NodeID, change)
 		}
 	}
+	for _, es := range plan.ESPlans {
+		add(es.ChangeID, es.NodeID, es)
+	}
+	common.ESPlans = nil
 	for _, job := range plan.XXLJobPlans {
 		add(job.ChangeID, job.NodeID, job)
 	}

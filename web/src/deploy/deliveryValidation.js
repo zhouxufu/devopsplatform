@@ -1,5 +1,7 @@
 // UI validation identifies an editor row, not a flattened database record.
 // Server validation remains authoritative (SQL grammar, permissions, conflicts).
+export const esFieldTypes=['keyword','text','byte','short','integer','long','float','double','boolean','date','object','nested','geo_point','ip']
+const esName=/^[a-zA-Z][a-zA-Z0-9_-]{0,127}$/
 const text = value => String(value ?? '').trim()
 const resourceName = /^[A-Za-z0-9_.-]+$/
 const nacosKey = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/
@@ -13,10 +15,23 @@ export function validateDeliveryChange(change, rowKey, requireBranch=true) {
     if(!text(change.service))return fail('services','请选择至少一个影响应用')
     if(requireBranch&&!text(change.reference))return fail('reference','请补齐关联分支后再就绪')
   }
-  if(['mysql','nacos','redis','xxl_job'].includes(change.kind)){
+  if(['mysql','nacos','redis','elasticsearch','xxl_job'].includes(change.kind)){
     if(!text(change.service))return fail('service','请选择应用')
-    const payload=change.sql||change.nacos||change.redis||change.xxl_job
+    const payload=change.sql||change.nacos||change.redis||change.elasticsearch||change.xxl_job
     if(!resourceName.test(text(payload?.resource_alias)))return fail('resource','请选择逻辑资源')
+  }
+  if(change.kind==='elasticsearch'){
+    const fields=change.elasticsearch.fields
+    const invalid=message=>fail('elasticsearch',message)
+    if(!Array.isArray(fields)||!fields.length||fields.length>256)return invalid('请填写 1–256 个字段')
+    const types=new Map(fields.map(f=>[f.path,f.type]))
+    if(types.size!==fields.length)return invalid('字段路径不能重复')
+    for(const {path,type,analyzer} of fields){
+      const parts=String(path||'').split('.')
+      if(parts.length>12||!parts.every(p=>esName.test(p))||!esFieldTypes.includes(type))return invalid('请核对字段路径和类型')
+      if(analyzer&&(type!=='text'||!esName.test(analyzer)))return invalid('仅 text 字段支持合法分词器')
+      if(parts.length>1&&!['object','nested'].includes(types.get(parts.slice(0,-1).join('.'))))return invalid('请声明父字段为 object 或 nested')
+    }
   }
   if(change.kind==='xxl_job'){
     const job=change.xxl_job,config=job.config||{}
@@ -70,7 +85,7 @@ export function locateDeliveryServerError(message, changes, origins) {
   if(!match)return null // Network, permission and optimistic-lock errors have no field location.
   const index=Number(match[1])-1,c=changes[index],rowKey=origins[index]
   if(!c||!rowKey)return null
-  let field=({code:'reference',mysql:'sql',nacos:'entries',redis:'commands',xxl_job:'xxl_job'})[c.kind]||'reference'
+  let field=({code:'reference',mysql:'sql',nacos:'entries',redis:'commands',elasticsearch:'elasticsearch',xxl_job:'xxl_job'})[c.kind]||'reference'
   if(/应用不存在/.test(message))field=c.kind==='code'?'services':'service'
   else if(/未声明.*资源|资源别名|请选择.*资源/.test(message))field='resource'
   else if(/SQL 环境|环境专用脚本/.test(message))field='sql_environment_overrides'

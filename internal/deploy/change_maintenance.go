@@ -113,7 +113,7 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 		return nil, fmt.Errorf("数据同步计划已冻结，请重新生成")
 	}
 	var touched int
-	if err = tx.QueryRow(`SELECT (SELECT COUNT(*) FROM sql_execution_ledger WHERE change_id=?) + (SELECT COUNT(*) FROM nacos_execution_ledger WHERE change_id=?) + (SELECT COUNT(*) FROM redis_execution_ledger WHERE change_id=?) + (SELECT COUNT(*) FROM release_version_changes WHERE change_id=?) + (SELECT COUNT(*) FROM deploy_meta WHERE key=?)`, id, id, id, id, xxlChangeTouchKey(id)).Scan(&touched); err != nil {
+	if err = tx.QueryRow(`SELECT (SELECT COUNT(*) FROM sql_execution_ledger WHERE change_id=?) + (SELECT COUNT(*) FROM nacos_execution_ledger WHERE change_id=?) + (SELECT COUNT(*) FROM redis_execution_ledger WHERE change_id=?) + (SELECT COUNT(*) FROM release_version_changes WHERE change_id=?) + (SELECT COUNT(*) FROM deploy_meta WHERE key IN (?,?))`, id, id, id, id, xxlChangeTouchKey(id), esChangeTouchKey(id)).Scan(&touched); err != nil {
 		return nil, err
 	}
 	if !descriptionOnly && touched > 0 {
@@ -156,6 +156,8 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 			alias = next.SQL.ResourceAlias
 		case next.Kind == "redis" && next.Redis != nil:
 			alias = next.Redis.ResourceAlias
+		case next.Kind == esKind && next.Elasticsearch != nil:
+			alias = next.Elasticsearch.ResourceAlias
 		case next.Kind == xxlJobKind && next.XXLJob != nil:
 			alias = next.XXLJob.ResourceAlias
 		default:
@@ -206,6 +208,7 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 			allowed := map[string]bool{"title": true, "reference": true, "summary": true, "risk_level": true, "rollback_plan": true, "sql": true, "nacos": true, "redis": true, "delivery_ownership": true}
 			allowed["prerequisites"] = true
 			allowed[xxlJobKind] = true
+			allowed[esKind] = true
 			if len(req.Patch) == 0 {
 				return nil, fmt.Errorf("修改字段不能为空")
 			}
@@ -247,6 +250,9 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 		}
 		if next.Redis != nil {
 			alias, kind = next.Redis.ResourceAlias, "redis"
+		}
+		if next.Elasticsearch != nil {
+			alias, kind = next.Elasticsearch.ResourceAlias, esKind
 		}
 		if next.XXLJob != nil {
 			alias, kind = next.XXLJob.ResourceAlias, xxlJobKind

@@ -198,20 +198,39 @@ func discoverSelectedGitBranches(ctx context.Context, repository string, c *Reso
 			args = append(args, "refs/heads/"+branch)
 		}
 	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, 2*time.Second
-	var stdout, stderr gitOutputLimit
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err = cmd.Run(); err != nil {
+	// Only retry read-only discovery. Never repeat a checkout, push or deployment.
+	for attempt := 0; ; attempt++ {
+		read, cancel := context.WithTimeout(ctx, 10*time.Second)
+		cmd := exec.CommandContext(read, "git", args...)
+		cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, 2*time.Second
+		var stdout, stderr gitOutputLimit
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err = cmd.Run()
+		timedOut := read.Err() == context.DeadlineExceeded
+		cancel()
+		if err == nil {
+			return parseGitBranches(stdout.String())
+		}
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("分支同步超时或已取消，请检查平台到仓库的网络")
 		}
 		if _, ok := err.(*exec.Error); ok {
 			return nil, fmt.Errorf("平台执行环境未安装 Git，无法同步分支")
 		}
-		return nil, gitDiscoveryError(stderr.String())
+		msg := strings.ToLower(stderr.String())
+		transient := timedOut || strings.Contains(msg, "could not resolve") || strings.Contains(msg, "connection timed out") || strings.Contains(msg, "failed to connect") || strings.Contains(msg, "connection reset")
+		if attempt >= 2 || !transient || strings.Contains(msg, "authentication failed") || strings.Contains(msg, "permission denied") || strings.Contains(msg, "403") || strings.Contains(msg, "401") {
+			if timedOut {
+				return nil, fmt.Errorf("分支同步超时，请检查平台到仓库的网络")
+			}
+			return nil, gitDiscoveryError(msg)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("分支同步超时或已取消，请检查平台到仓库的网络")
+		case <-time.After(time.Duration(attempt+1) * 200 * time.Millisecond):
+		}
 	}
-	return parseGitBranches(stdout.String())
 }
 
 func registerGitBranchRoutes(mux *http.ServeMux, s *Store) {

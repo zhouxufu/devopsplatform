@@ -1,6 +1,7 @@
 <script setup>
 import {computed,ref,watch} from 'vue'
 import {MessagesSquareIcon, RefreshCwIcon, TablePropertiesIcon} from '@lucide/vue'
+import ESPlanPreview from '../../deploy/components/ESPlanPreview.vue'
 import SQLCode from '../../shared/components/SQLCode.vue'
 import MarkdownContent from '../../shared/components/MarkdownContent.vue'
 import WorkDeliveryMatrix from './WorkDeliveryMatrix.vue'
@@ -67,6 +68,7 @@ function clear(){application.value='';kind.value='';query.value='';state.value='
     <h4 class="border-b pb-3 text-base font-semibold break-words">{{appLabel(group.service)}} <span class="font-normal text-muted-foreground">· {{group.changes.length}} 项</span></h4>
     <article v-for="change in group.changes" :key="change.id" class="min-w-0 space-y-4 border-b pb-6 last:border-b-0" :aria-label="'变更 #'+change.id+' '+change.title">
      <header class="space-y-2"><div class="flex flex-wrap items-center gap-2"><Badge variant="secondary">{{changeKinds[change.kind]||change.kind}}</Badge><h5 class="min-w-0 break-words font-medium">#{{change.id}} · {{change.title}}</h5><Badge variant="secondary">{{change.status==='ready'?'已就绪':change.status==='draft'?'草稿':change.status}}</Badge></div>
+      <ESPlanPreview v-if="change.elasticsearch" :plans="[change.elasticsearch]"/>
       <dl v-if="change.kind==='xxl_job'" class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
        <div v-for="[label,value] in jobDetails(change)" :key="label" class="flex min-w-0 items-baseline gap-2">
         <dt class="shrink-0 text-muted-foreground">{{label}}</dt>

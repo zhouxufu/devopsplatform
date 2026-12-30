@@ -1,5 +1,5 @@
 export function canDispose(node, nodes = []) {
-  return !!node && !['approval','xxl_job'].includes(node.kind) && !node.xxl_job_verification &&
+  return !!node && !['approval','elasticsearch','xxl_job'].includes(node.kind) && !node.xxl_job_verification &&
     !nodes.some(item => item.xxl_job_verification && item.depends_on?.includes(node.id)) &&
     !node.approvers?.length && !node.monitor && !(node.kind === 'verify' && node.verification?.mode === 'manual')
 }

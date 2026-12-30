@@ -82,6 +82,7 @@ type Change struct {
 	WorkItems         []WorkItem               `json:"work_items,omitempty"`
 	SQL               *SQLChange               `json:"sql,omitempty"`
 	Nacos             *NacosChange             `json:"nacos,omitempty"`
+	Elasticsearch     *ESMappingChange         `json:"elasticsearch,omitempty"`
 	Redis             *RedisChange             `json:"redis,omitempty"`
 	XXLJob            *XXLJobChange            `json:"xxl_job,omitempty"`
 }
@@ -592,6 +593,9 @@ func normalizeChangeForSave(v *Change, sqlDraft bool) error {
 			return err
 		}
 	}
+	if v.Kind == esKind || v.Elasticsearch != nil {
+		return validateESChange(v)
+	}
 	if v.Kind == xxlJobKind || v.XXLJob != nil {
 		return normalizeXXLJobChange(v)
 	}
@@ -609,7 +613,7 @@ func (s *Store) CreateChange(v *Change) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err = s.checkXXLChangeDeclaration(tx, v); err != nil {
+	if err = s.checkBoundChangeDeclaration(tx, v); err != nil {
 		return err
 	}
 	res, err := tx.Exec(`INSERT INTO changes(kind,title,service,reference,summary,risk_level,rollback_plan,status,owner,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
@@ -732,7 +736,7 @@ func (s *Store) UpdateChange(v *Change) error {
 	if err = saveSQLPayload(tx, v); err != nil {
 		return err
 	}
-	if err = s.checkXXLChangeDeclaration(tx, v); err != nil {
+	if err = s.checkBoundChangeDeclaration(tx, v); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -847,14 +851,14 @@ func (s *Store) SetChangeReady(id int64, ready bool) (*Change, error) {
 				return nil, fmt.Errorf("SQL 尚未通过就绪校验：%w", e)
 			}
 		}
-		if change.Kind == xxlJobKind {
+		if change.Kind == xxlJobKind || change.Kind == esKind {
 			if e = loadChangePayload(tx, &change); e != nil {
 				return nil, e
 			}
-			if e = normalizeXXLJobChange(&change); e != nil {
+			if e = normalizeChange(&change); e != nil {
 				return nil, e
 			}
-			if e = s.checkXXLChangeDeclaration(tx, &change); e != nil {
+			if e = s.checkBoundChangeDeclaration(tx, &change); e != nil {
 				return nil, e
 			}
 		}
@@ -1370,4 +1374,28 @@ func (s *Store) SaveApplicationResources(service string, resources ApplicationRe
 		}
 	}
 	return tx.Commit()
+}
+
+func (s *Store) checkBoundChangeDeclaration(tx *deployTx, change *Change) error {
+	if change.Elasticsearch != nil {
+		kinds, err := s.workDeliveryResourceKinds(tx, change.Service)
+		if err != nil {
+			return err
+		}
+		if kinds[change.Elasticsearch.ResourceAlias] != esKind {
+			return fmt.Errorf("应用 %s 未声明 ES 资源 %s", change.Service, change.Elasticsearch.ResourceAlias)
+		}
+		return nil
+	}
+	if change.XXLJob == nil {
+		return nil
+	}
+	kinds, err := s.workDeliveryResourceKinds(tx, change.Service)
+	if err != nil {
+		return err
+	}
+	if kinds[change.XXLJob.ResourceAlias] != xxlJobKind {
+		return fmt.Errorf("应用 %s 未声明定时任务执行器资源 %s", change.Service, change.XXLJob.ResourceAlias)
+	}
+	return nil
 }

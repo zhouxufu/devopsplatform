@@ -24,7 +24,7 @@ const nodeTypeValue=n=>n.kind==='extension'?`extension@${n.extension?.provider}@
 function openDocumentSources(n){const d=pluginDescriptor(n),hash='#'+(d?.binding_path||'/documents')+(n.service?'?service='+encodeURIComponent(n.service):'');if(window.parent!==window)window.parent.postMessage({type:'workspace.open',plugin:'api-center',hash},location.origin);else window.open('/api/plugins/api-center/ui'+hash,'_blank','noopener')}
 const required=n=>props.requiredIds.includes(n.id)
 const recordLocked=n=>props.lockRecords&&n.kind==='manual'&&n.change_ids?.length
-const scopeGenerated=n=>n?.kind==='xxl_job'||n?.xxl_job_verification
+const scopeGenerated=n=>n?.kind==='elasticsearch'||n?.kind==='xxl_job'||n?.xxl_job_verification
 function canMove(nodes,i,j){
  if(!nodes[i]||!nodes[j]||scopeGenerated(nodes[i])||scopeGenerated(nodes[j]))return false
  if(props.research)return true

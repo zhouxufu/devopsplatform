@@ -41,6 +41,10 @@ func TestESSourceDiscoveryAndBinding(t *testing.T) {
 			t.Error("wrong credentials or method")
 		}
 		switch r.URL.Path {
+		case "/fresh_v1":
+			http.Error(w, `{"error":{"type":"index_not_found_exception","index":"fresh_v1"}}`, 404)
+		case "/_alias/fresh_read":
+			http.Error(w, `{"status":404,"error":"alias [fresh_read] missing"}`, 404)
 		case "/pool_read", "/pool_v1", "/_alias/pool_read":
 			if multi.Load() {
 				fmt.Fprint(w, `{"one":{},"two":{}}`)
@@ -115,6 +119,10 @@ func TestESSourceDiscoveryAndBinding(t *testing.T) {
 	}
 	if discover("prod")["applyable"] != false || calls.Load() != 0 {
 		t.Fatal("protected environment")
+	}
+	fresh := call(base+"discover", map[string]any{"environments": []string{"test"}, "es_target": "fresh_read", "es_index": "fresh_v1"}, 200)["items"].([]any)[0].(map[string]any)
+	if fresh["applyable"] != true || fresh["binding"].(map[string]any)["config"].(map[string]any)["index"] != "fresh_v1" {
+		t.Fatal(fresh)
 	}
 	multi.Store(true)
 	if discover("test")["applyable"] != false {

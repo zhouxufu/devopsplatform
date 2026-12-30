@@ -1,4 +1,4 @@
-const groupNames = {nacos:'Nacos 配置',mysql:'MySQL 变更',redis:'Redis 命令',xxl_job:'定时任务',manual:'人工处理'}
+const groupNames = {nacos:'Nacos 配置',mysql:'MySQL 变更',redis:'Redis 命令',elasticsearch:'ES Mapping',xxl_job:'定时任务',manual:'人工处理'}
 
 export function resourceContentGroups(changes = []) {
   const groups = new Map()
@@ -22,6 +22,7 @@ export function resourceContentSummary(change, environment) {
   if (change.kind === 'nacos') return change.nacos?.restore?'恢复历史配置快照':`${change.nacos?.entries?.length || 0} 个配置项`
   if (change.kind === 'mysql') return sqlContentSelection(change,environment).label
   if (change.kind === 'redis') return `${String(change.redis?.commands || '').split(/\r?\n/).filter(line => line.trim()).length} 行命令`
+  if (change.kind === 'elasticsearch') return (change.elasticsearch?.fields?.length||0)+' 个字段'
   if (change.kind === 'xxl_job') {
     const job=change.xxl_job
     const action={create:'创建（初始停用）',update:'修改配置',enable:'启用',disable:'停用'}[job?.action]
@@ -42,6 +43,7 @@ export function nodeContentTargets(node, changes = [], applications = []) {
 // Keep the reviewed target/diff for this change only; never mix another node's changes into a card.
 export function resourceChangePreview(preview, change) {
   const id = change.id
+  if (change.kind === 'elasticsearch') return (preview?.elasticsearch_plans||[]).filter(p=>p.change_id===id)
   if (change.kind === 'nacos') return (preview?.nacos_plans || []).map(plan => ({...plan,configs:(plan.configs || []).filter(item => item.change_id === id)})).filter(plan => plan.configs.length)
   if (change.kind === 'redis') return (preview?.redis_plans || []).map(plan => ({...plan,changes:(plan.changes || []).filter(item => item.change_id === id)})).filter(plan => plan.changes.length)
   if (change.kind === 'mysql') return (preview?.sql_plans || []).map(plan => ({...plan,

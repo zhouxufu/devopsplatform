@@ -183,13 +183,13 @@ func validESReference(resources ApplicationResources, b ApplicationEnvironmentRe
 func (s *Store) discoverES(ctx context.Context, service string, req resourceDiscoveryRequest) (resourceDiscoveryResult, error) {
 	out := resourceDiscoveryResult{Source: "应用已绑定的 Nacos 配置", Items: []resourceCandidate{}, Warnings: []string{}}
 	target := req.ESTarget
-	if !esIndexName.MatchString(target) || !validResourceName(target) {
+	if req.ESIndex != "" && !esIndexName.MatchString(req.ESIndex) || !esIndexName.MatchString(target) || !validResourceName(target) {
 		return out, fmt.Errorf("请填写精确的 ES 索引或别名，不能使用通配符")
 	}
 	resources := s.ApplicationResources(service)
 	for _, env := range req.Environments {
 		item := resourceCandidate{Kind: esKind, Alias: target, Environment: env, Supported: true, Source: out.Source, State: "needs_scope", ID: digestJSON([]string{service, env, target})}
-		err := s.matchES(ctx, service, env, req.ESSource, resources, &item)
+		err := s.matchES(ctx, service, env, req.ESSource, req.ESIndex, resources, &item)
 		if err != nil {
 			item.Message = err.Error()
 		}
@@ -198,7 +198,7 @@ func (s *Store) discoverES(ctx context.Context, service string, req resourceDisc
 	return out, nil
 }
 
-func (s *Store) matchES(ctx context.Context, service, env, sourceAlias string, resources ApplicationResources, item *resourceCandidate) error {
+func (s *Store) matchES(ctx context.Context, service, env, sourceAlias, expectedIndex string, resources ApplicationResources, item *resourceCandidate) error {
 	if !s.allowsBoundResourceWrite(service, env) {
 		return fmt.Errorf("仅支持非保护开发或测试环境的 ES 自动绑定")
 	}
@@ -214,21 +214,29 @@ func (s *Store) matchES(ctx context.Context, service, env, sourceAlias string, r
 	target := item.Alias
 	// Resolve only the supplied name. Never enumerate all cluster aliases or
 	// automatically try a different index when a business alias is absent.
-	raw, status, err := esHTTP(ctx, c, "/"+target+"?filter_path=*.settings.index.uuid,*.aliases."+target, nil)
-	if err != nil {
-		if status == 404 {
-			return fmt.Errorf("目标索引或别名尚未找到，未创建资源")
-		}
-		return err
-	}
-	var matches map[string]json.RawMessage
-	if json.Unmarshal(raw, &matches) != nil || len(matches) != 1 {
-		return fmt.Errorf("目标必须唯一对应一个物理索引")
-	}
 	cfg := map[string]string{}
-	for index := range matches {
-		cfg["index"] = index
-		if index != target {
+	if expectedIndex == "" {
+		raw, status, err := esHTTP(ctx, c, "/"+target+"?filter_path=*.settings.index.uuid,*.aliases."+target, nil)
+		if err != nil {
+			if status == 404 {
+				return fmt.Errorf("目标索引或别名尚未找到，未创建资源")
+			}
+			return err
+		}
+		var matches map[string]json.RawMessage
+		if json.Unmarshal(raw, &matches) != nil || len(matches) != 1 {
+			return fmt.Errorf("目标必须唯一对应一个物理索引")
+		}
+		for index := range matches {
+			cfg["index"] = index
+			if index != target {
+				cfg["index_alias"] = target
+			}
+		}
+	} else {
+		// In a fresh environment the logical alias cannot reveal the physical name.
+		cfg["index"] = expectedIndex
+		if target != expectedIndex {
 			cfg["index_alias"] = target
 		}
 	}
@@ -237,7 +245,7 @@ func (s *Store) matchES(ctx context.Context, service, env, sourceAlias string, r
 	if err != nil {
 		return err
 	}
-	if !mapping.Exists || mapping.Alias != "" && !mapping.AliasBound {
+	if !mapping.Exists && expectedIndex == "" || mapping.Exists && mapping.Alias != "" && !mapping.AliasBound {
 		return fmt.Errorf("索引或别名未能回读")
 	}
 	cfg["nacos_alias"] = source.Alias
@@ -265,5 +273,8 @@ func (s *Store) matchES(ctx context.Context, service, env, sourceAlias string, r
 	item.Binding = &b
 	item.Requirement = &ApplicationResourceRequirement{Service: service, Kind: esKind, Alias: target, Description: "复用 Nacos 中的 Elasticsearch 配置"}
 	item.Message = "已核对物理索引 " + mapping.Index + "，沿用 Nacos 认证"
+	if !mapping.Exists {
+		item.Message = "物理索引 " + mapping.Index + " 尚未创建，仅绑定明确目标，随 ES 变更交付"
+	}
 	return nil
 }

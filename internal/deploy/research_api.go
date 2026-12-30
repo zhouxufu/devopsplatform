@@ -475,7 +475,7 @@ func registerResearchRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, ma
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 		defer cancel()
-		accounts, enabled, err := s.researchPeople(ctx, r)
+		accounts, enabled, err := s.researchPeople(ctx, r, v)
 		if err != nil {
 			write(w, nil, err)
 			return
@@ -504,7 +504,7 @@ func registerResearchRoutes(mux *http.ServeMux, s *Store, pr *PipelineRunner, ma
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 		defer cancel()
-		accounts, enabled, err := s.researchPeople(ctx, r)
+		accounts, enabled, err := s.researchPeople(ctx, r, v.DeliveryRequest)
 		if err != nil {
 			write(w, nil, err)
 			return

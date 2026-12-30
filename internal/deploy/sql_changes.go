@@ -124,7 +124,8 @@ func saveSQLPayload(tx *deployTx, v *Change) error {
 		Nacos         *NacosChange         `json:"nacos,omitempty"`
 		Redis         *RedisChange         `json:"redis,omitempty"`
 		XXLJob        *XXLJobChange        `json:"xxl_job,omitempty"`
-	}{v.Prerequisites, v.SQL, v.Nacos, v.Redis, v.XXLJob})
+		Elasticsearch *ESMappingChange     `json:"elasticsearch,omitempty"`
+	}{v.Prerequisites, v.SQL, v.Nacos, v.Redis, v.XXLJob, v.Elasticsearch})
 	_, err := tx.Exec(`INSERT INTO change_payloads(change_id,document) VALUES(?,?) ON CONFLICT(change_id) DO UPDATE SET document=excluded.document`, v.ID, string(doc))
 	return err
 }
@@ -150,12 +151,14 @@ func decodeChangePayload(doc string, v *Change) error {
 		Nacos         *NacosChange         `json:"nacos"`
 		Redis         *RedisChange         `json:"redis"`
 		XXLJob        *XXLJobChange        `json:"xxl_job"`
+		Elasticsearch *ESMappingChange     `json:"elasticsearch"`
 	}
 	if err := json.Unmarshal([]byte(doc), &payload); err != nil {
 		return err
 	}
 	v.Prerequisites, v.SQL, v.Nacos, v.Redis = payload.Prerequisites, payload.SQL, payload.Nacos, payload.Redis
 	v.XXLJob = payload.XXLJob
+	v.Elasticsearch = payload.Elasticsearch
 	return validateChangePrerequisites(v)
 }
 func digestJSON(v any) string {

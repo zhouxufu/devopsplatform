@@ -1,4 +1,4 @@
-export const changeKinds = {code:'代码',mysql:'SQL',nacos:'Nacos',redis:'Redis',xxl_job:'定时任务',manual:'人工操作',artifact:'制品','data-sync':'数据同步'}
+export const changeKinds = {code:'代码',mysql:'SQL',nacos:'Nacos',redis:'Redis',elasticsearch:'ES Mapping',xxl_job:'定时任务',manual:'人工操作',artifact:'制品','data-sync':'数据同步'}
 function executionPeriod(job) {
  const type = job?.config?.scheduleType
  const rule = String(job?.config?.scheduleConf ?? '').trim()
@@ -42,6 +42,7 @@ export function overviewGroups(changes=[], {application='',kind='',query='',stat
   if (term) {
    const content = [change.id, change.title, change.service, change.reference, change.summary,
     change.sql, change.nacos, change.redis, change.owner]
+   if(change.elasticsearch) content.push(change.elasticsearch.resource_alias,...change.elasticsearch.fields.map(f=>[f.path,f.type,f.analyzer].join(' ')))
    if (change.kind === 'xxl_job') content.push(...jobDetails(change).map(([,value]) => value))
    if (!JSON.stringify(content).toLocaleLowerCase().includes(term)) continue
   }

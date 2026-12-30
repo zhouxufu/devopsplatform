@@ -152,3 +152,19 @@ func TestDeliveryMCPEnvironmentWorkflowAndWorkItemSource(t *testing.T) {
 		t.Fatal("invalid requests reached executor")
 	}
 }
+
+func TestESChangeReportPreview(t *testing.T) {
+	svc, tok, _, wid, writes := changesFixture(t)
+	tok.Applications = []string{"*"}
+	fields := []any{map[string]any{"path": "items", "type": "nested"}, map[string]any{"path": "items.id", "type": "long"}}
+	es := map[string]any{"resource_alias": "orders_read", "fields": fields}
+	change := map[string]any{"kind": "elasticsearch", "title": "订单索引", "elasticsearch": es}
+	p := docCall(t, svc, tok, "report_changes", map[string]any{"service": "orders", "work_item_id": wid, "changes": []any{change}})
+	if mapValue(p)["preview"] == nil || writes.Load() != 0 {
+		t.Fatal(p)
+	}
+	es["endpoint"] = "rejected"
+	if validateChangeShape(changeDraftSchema(), change, "changes") == nil {
+		t.Fatal("endpoint accepted")
+	}
+}

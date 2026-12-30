@@ -200,3 +200,20 @@ func TestGitBranchAPIRejectsInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+func TestGitDiscoveryTransient(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("ATTEMPT", filepath.Join(bin, "attempt"))
+	script := `#!/bin/sh
+case "$*" in *ls-remote*) ;; *) exit 1;; esac
+if [ ! -f "$ATTEMPT" ]; then touch "$ATTEMPT"; echo invalid; echo "Could not resolve host" >&2;exit 128;fi
+printf '%s\trefs/heads/main\n' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := discoverGitBranches(context.Background(), "https://example.test/repo", nil); err != nil || len(got.Branches) != 1 {
+		t.Fatal(got, err)
+	}
+}

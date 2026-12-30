@@ -102,7 +102,19 @@ func researchScopeDigest(scope *DeliveryScope) string {
 	return digestJSON(fields)
 }
 
-func (s *Store) researchPeople(ctx context.Context, r *http.Request) (map[string]string, []string, error) {
+func (s *Store) researchPeople(ctx context.Context, r *http.Request, req DeliveryRequest) (map[string]string, []string, error) {
+	tpl := s.DeliveryTemplate(req.TemplateID)
+	if tpl == nil {
+		return nil, nil, fmt.Errorf("请选择准备流程")
+	}
+	scope, _, err := s.selectDeliveryScope(req, tpl)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.researchPeopleForScope(ctx, r, scope)
+}
+
+func (s *Store) researchPeopleForScope(ctx context.Context, r *http.Request, scope *DeliveryScope) (map[string]string, []string, error) {
 	var identities []struct {
 		Source string `json:"source"`
 		ID     string `json:"external_id"`
@@ -120,9 +132,20 @@ func (s *Store) researchPeople(ctx context.Context, r *http.Request) (map[string
 		allow[name] = true
 	}
 	accounts := map[string]string{}
+	sources := map[string]bool{}
+	if scope != nil {
+		for _, w := range scope.WorkItems {
+			if strings.HasPrefix(w.Source, "zentao:") {
+				sources[w.Source] = true
+			}
+		}
+	}
+	if len(sources) == 0 {
+		return accounts, enabled, nil
+	}
 	endpoints := map[string]string{}
 	for _, c := range s.Connections() {
-		if c.Kind != "zentao" {
+		if c.Kind != "zentao" || !sources["zentao:"+c.Name] {
 			continue
 		}
 		endpoints[c.Name] = digestJSON(c.Endpoint)

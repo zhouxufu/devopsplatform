@@ -543,7 +543,7 @@ func (s *Store) advanceChangeDeployment(mux *http.ServeMux, r *http.Request, t *
 			var accounts map[string]string
 			if g.Batch != nil {
 				var err error
-				accounts, enabled, err = s.researchPeople(r.Context(), r)
+				accounts, enabled, err = s.researchPeople(r.Context(), r, req)
 				if err != nil {
 					return err
 				}

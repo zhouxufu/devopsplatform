@@ -29,6 +29,7 @@ func resourceTools() []Tool {
 	patch["bindings"] = map[string]any{"type": "array", "minItems": 0, "maxItems": 100, "items": binding}
 	discovery := props()
 	discovery["es_target"] = str("按需求或源码中的精确索引名或别名识别现有 ES 绑定，自动复用本应用该环境的 Nacos。无需配置连接、地址和密码，不创建索引")
+	discovery["es_index"] = str("首次创建时显式提供准确物理索引名，es_target 为预期别名或相同索引名。只读校验，不创建索引")
 	discovery["es_source"] = str("仅有多个来源或配置文件名非标准时指定已有 Nacos 逻辑别名")
 	discovery["connection"] = str("可选已保存 Nacos 连接名")
 	discovery["profile"] = str("源码配置 profile")
@@ -67,7 +68,7 @@ func resourceTools() []Tool {
 		p["request_id"] = map[string]any{"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{15,63}$", "description": "同一操作固定使用同一编号。结果未知只核对原回执，禁止重发"}
 	}
 	apply["mode"] = map[string]any{"type": "string", "enum": []string{"create", "add_fields"}}
-	apply["fields"] = map[string]any{"type": "array", "minItems": 1, "maxItems": 256, "items": objectSchema(map[string]any{"path": str("点分路径，父对象也需显式声明"), "type": map[string]any{"type": "string", "enum": []string{"keyword", "text", "byte", "short", "integer", "long", "float", "double", "boolean", "date", "object", "nested", "geo_point", "ip"}}, "analyzer": str("仅 text 支持")}, "path", "type")}
+	apply["fields"] = esFieldsSchema()
 	trigger["task_id"] = runs["task_id"]
 	trigger["handler"] = str("原任务的准确 BEAN Handler")
 	trigger["parameters"] = map[string]any{"type": "string", "minLength": 0, "maxLength": 512, "description": "本次参数，最多 512 字节，空字符串表示不覆盖调度中心默认参数，禁止凭据"}
@@ -187,12 +188,12 @@ func (s *ToolService) callResourceRead(ctx context.Context, t *AccessToken, name
 		if target := stringArg(args, "es_target"); target != "" {
 			for k := range args {
 				switch k {
-				case "service", "environment", "es_target", "es_source":
+				case "service", "environment", "es_target", "es_index", "es_source":
 				default:
 					return nil, fmt.Errorf("识别 ES 直接复用应用配置，不接受其他来源参数")
 				}
 			}
-			return s.platformRequest(ctx, t, "POST", path+"/discover", nil, map[string]any{"environments": []string{environment}, "es_target": target, "es_source": stringArg(args, "es_source")})
+			return s.platformRequest(ctx, t, "POST", path+"/discover", nil, map[string]any{"environments": []string{environment}, "es_target": target, "es_index": stringArg(args, "es_index"), "es_source": stringArg(args, "es_source")})
 		}
 		initial := false
 		// A token limited to one environment cannot use a different environment's
@@ -374,4 +375,11 @@ func boundOperationPath(name string) string {
 }
 func canExecuteResource(t *AccessToken) bool {
 	return t.HasScope("resources:read") && t.HasScope("resources:write") && t.HasScope("delivery:execute")
+}
+
+func esFieldsSchema() map[string]any {
+	str := func(desc string) map[string]any {
+		return map[string]any{"type": "string", "description": desc, "maxLength": 512}
+	}
+	return map[string]any{"type": "array", "minItems": 1, "maxItems": 256, "items": objectSchema(map[string]any{"path": str("点分路径，父对象也需显式声明"), "type": map[string]any{"type": "string", "enum": []string{"keyword", "text", "byte", "short", "integer", "long", "float", "double", "boolean", "date", "object", "nested", "geo_point", "ip"}}, "analyzer": str("仅 text 支持")}, "path", "type")}
 }

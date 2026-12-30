@@ -52,3 +52,11 @@
 - `action: "create"` 的 `config` 至少提供 `jobDesc`、`author`、`executorHandler`、`scheduleType`。`CRON` 和 `FIX_RATE` 还需 `scheduleConf`，固定频率用秒数字符串。创建后调度保持停用。`NONE` 仅表示明确手动触发。周期未确认时在原会话提交 `review` 线索，并写明 Handler 与待核对原因。
 - `action: "update"` 用 `target_title` 和 `target_handler` 唯一定位已有任务，`config` 只提供修改项。省略字段保留原值，`executorParam: ""` 显式清空。参数不得包含密钥。
 - `action: "enable"` 或 `"disable"` 不带 `config`。启用本次新建任务时改用 `created_by_change_id` 引用本次创建变更，并在 `prerequisites` 写入该编号。若需等新版服务，在同一 `prerequisites` 加入实际提供 Handler 的代码变更。
+
+## Elasticsearch 索引及 Mapping
+
+```json
+{"kind":"elasticsearch","service":"orders","title":"订单索引字段","elasticsearch":{"resource_alias":"orders_read","fields":[{"path":"items","type":"nested"},{"path":"items.id","type":"long"},{"path":"name","type":"text","analyzer":"standard"}]}}
+```
+
+交付目标使用同一应用在各环境的逻辑别名。字段定义来自代码或明确设计，每项 1–256 个字段。只支持追加，禁止以删除、重建或切换别名解决冲突。同一目标合并为一项变更。差异预检后随应用交付，按原执行单核对字段回读凭据。既有人工记录先核实范围和历史回执，不重复登记或自动归档。

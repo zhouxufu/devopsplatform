@@ -29,7 +29,7 @@ func nodeByID(nodes []DeliveryNode, id string) *DeliveryNode {
 	return nil
 }
 func disposableNode(n *DeliveryNode) bool {
-	return n != nil && n.Kind != "approval" && n.Kind != xxlJobKind && !n.XXLJobVerification && len(n.Approvers) == 0 && n.Monitor == nil && !(n.Kind == "verify" && n.Verification != nil && n.Verification.Mode == "manual")
+	return n != nil && n.Kind != "approval" && n.Kind != esKind && n.Kind != xxlJobKind && !n.XXLJobVerification && len(n.Approvers) == 0 && n.Monitor == nil && !(n.Kind == "verify" && n.Verification != nil && n.Verification.Mode == "manual")
 }
 
 func xxlJobReleaseDependency(nodes []DeliveryNode, id string) bool {

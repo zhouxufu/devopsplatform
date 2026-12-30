@@ -105,6 +105,9 @@ func publicationResourceDigest(p *DeliveryPlan) string {
 	if p.SQLWriteReview != "" {
 		snapshot = append(snapshot, p.SQLWriteReview)
 	}
+	if len(p.ESPlans) > 0 {
+		snapshot = append(snapshot, p.ESPlans)
+	}
 	if len(p.XXLJobPlans) != 0 {
 		snapshot = append(snapshot, p.XXLJobPlans)
 	}
@@ -325,7 +328,7 @@ func (s *Store) previewPublicationScope(r *http.Request, m *ReleaseManager, spec
 		}
 		batch.Applications = append(batch.Applications, a)
 	}
-	accounts, enabled, e := s.researchPeople(r.Context(), r)
+	accounts, enabled, e := s.researchPeopleForScope(r.Context(), r, draft.Scope)
 	if e != nil {
 		return nil, e
 	}
@@ -480,6 +483,9 @@ func publicationDifferences(p *DeliveryPlan) []publicationDifference {
 				}
 			}
 		}
+	}
+	for _, es := range p.ESPlans {
+		result = append(result, publicationDifference{Node: es.NodeID, Target: es.Index, ChangeID: es.ChangeID, Content: es.summary()})
 	}
 	for _, job := range p.XXLJobPlans {
 		target := job.Connection + " / " + job.AppName

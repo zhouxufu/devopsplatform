@@ -19,6 +19,7 @@ import (
 )
 
 type resourceDiscoveryRequest struct {
+	ESIndex                 string            `json:"es_index,omitempty"`
 	ESTarget                string            `json:"es_target,omitempty"`
 	ESSource                string            `json:"es_source,omitempty"`
 	RuntimeName             string            `json:"runtime_name,omitempty"`

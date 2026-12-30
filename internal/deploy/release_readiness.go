@@ -287,6 +287,19 @@ func (s *Store) ReleaseReadiness(id int64, environment string) (*ReleaseReadines
 	} else {
 		for i := range v.Changes {
 			c := &v.Changes[i]
+			if c.Kind == esKind {
+				state, message := "blocked", "请核对 ES 资源声明和环境绑定"
+				if validateESChange(c) == nil {
+					resources := s.ApplicationResources(c.Service)
+					for _, b := range resources.Bindings {
+						if resources.Error == "" && b.Environment == environment && b.Alias == c.Elasticsearch.ResourceAlias && (validESReference(resources, b) || validateESBinding(s.GetConnection(b.Connection), b) == nil) {
+							state, message = "pass", "已绑定 "+b.Config["index"]+"，索引和字段待正式预检"
+						}
+					}
+				}
+				add(fmt.Sprintf("resource-%d", c.ID), state, "ES Mapping 资源", fmt.Sprintf("变更 #%d · %s", c.ID, message), "change", c.Service, c.ID)
+				continue
+			}
 			if c.Kind != "mysql" && c.Kind != "nacos" && c.Kind != "redis" {
 				continue
 			}

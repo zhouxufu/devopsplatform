@@ -57,3 +57,20 @@ test('code drafts can omit the branch until ready',()=>{
  assert.equal(validateDeliveryChange(change,'ready',true).field,'reference')
  assert.equal(validateDeliveryChange({...change,service:''},'draft',false).field,'services')
 })
+
+import {resourceChangePreview,resourceContentSummary} from './deliveryContentPresentation.js'
+test('ES mapping keeps the active contract, nested paths and only its own preview',()=>{
+ const fields=[{path:'items',type:'nested'},{path:'items.id',type:'long'}]
+ const es={resource_alias:'orders_read',fields}
+ const payload=deliveryChangePayload({kind:'elasticsearch',service:'orders',id:72,title:'index',elasticsearch:es,redis:{commands:'ignored'}})
+ assert.equal(payload.redis,undefined)
+ assert.equal(validateDeliveryChange(payload,'draft'),null)
+ assert.equal(resourceContentSummary(payload),'2 个字段')
+ for (const invalid of [[],fields.slice(1),[...fields,fields[0]],[{path:'items',type:'long',analyzer:'standard'}]]){
+   assert.equal(validateDeliveryChange({...payload,elasticsearch:{...es,fields:invalid}},'draft').field,'elasticsearch')
+ }
+ const one={change_id:72,fields,missing:fields.slice(1)}
+ assert.deepEqual(resourceChangePreview({elasticsearch_plans:[one,{change_id:73}]},payload),[one])
+ const row={...payload,key:'draft',originals:[payload],elasticsearch:{...es,fields:fields.slice(0,1)}}
+ assert.equal(expandDeliveryRows([row],'index')[0].elasticsearch.fields.length,1)
+})

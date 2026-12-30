@@ -98,20 +98,6 @@ func normalizeXXLJobChange(change *Change) error {
 	return nil
 }
 
-func (s *Store) checkXXLChangeDeclaration(tx *deployTx, change *Change) error {
-	if change.XXLJob == nil {
-		return nil
-	}
-	kinds, err := s.workDeliveryResourceKinds(tx, change.Service)
-	if err != nil {
-		return err
-	}
-	if kinds[change.XXLJob.ResourceAlias] != xxlJobKind {
-		return fmt.Errorf("应用 %s 未声明定时任务执行器资源 %s", change.Service, change.XXLJob.ResourceAlias)
-	}
-	return nil
-}
-
 func xxlChangeTouchKey(id int64) string {
 	return fmt.Sprintf("xxl-job-change:%d", id)
 }

@@ -53,6 +53,9 @@ type deliveryWorkPage struct {
 
 func deliveryWorkProof(c Change) string {
 	fields := []any{c.Kind, c.Title, c.Service, c.Reference, c.Summary, c.RiskLevel, c.RollbackPlan, c.SQL, c.Nacos, c.Redis}
+	if c.Elasticsearch != nil {
+		fields = append(fields, c.Elasticsearch)
+	}
 	if c.XXLJob != nil {
 		fields = append(fields, c.XXLJob)
 	}
