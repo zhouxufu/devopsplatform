@@ -474,6 +474,16 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 	if e != nil {
 		return nil, e
 	}
+	if stored.State == "uncertain" && s.reconcilePublication(ctx, t, stored.ID) {
+		receipt, err := s.actions.actionStatus(t, stored.ID)
+		if err != nil || mapValue(receipt)["state"] != "not_submitted" {
+			return receipt, err
+		}
+		stored, e = s.actions.storeAction(a)
+		if e != nil {
+			return nil, e
+		}
+	}
 	a = stored
 	if a.State != "preview" {
 		return s.actions.actionStatus(t, a.ID)
@@ -603,6 +613,13 @@ func (s *TokenStore) actionStatus(t *AccessToken, id string) (any, error) {
 				}
 			}
 			attachActionContext(t, a, receipt)
+			if a.State == "not_submitted" || mapValue(a.Result)["admission"] == "success" {
+				if err := releasePreviewAccess(t, a); err != nil {
+					return nil, err
+				}
+				describeAdmission(a, receipt)
+				return receipt, nil
+			}
 			if a.State == "uncertain" && a.Path == "/api/service-deployments" && strings.Contains(a.Error, "不能另起流程") {
 				review := publicationReviewRows(publicationActionReview(a))
 				if len(review) == 1 {
@@ -755,7 +772,14 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 		return nil, e
 	}
 	if !claimed {
-		return s.actions.actionStatus(t, id)
+		return s.publicationStatus(ctx, t, id)
+	}
+	// Consent was validated and durably claimed. A disconnected MCP client
+	// must not cancel the preflight or cut the deployment POST in half.
+	if a.serviceAdmission() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 210*time.Second)
+		defer cancel()
 	}
 	if a.renewablePublication() && a.ExpiresAt <= time.Now().Unix() && instruction == nil {
 		if err := s.checkConfirmationEnvironment(ctx, t, a.Query.Get("environment"), true); err != nil {
@@ -938,6 +962,9 @@ func (s *ToolService) confirmAction(ctx context.Context, t *AccessToken, args ma
 		return nil, fmt.Errorf("结果记录失败，请核对平台记录，不得自动重试")
 	}
 	if e != nil {
+		if a.serviceAdmission() && s.reconcilePublication(context.WithoutCancel(ctx), t, id) {
+			return s.actions.actionStatus(t, id)
+		}
 		return nil, fmt.Errorf("结果待核对，勿自动重放；confirmation_id=%s: %w", id, e)
 	}
 	return s.actions.actionStatus(t, id)

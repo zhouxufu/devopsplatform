@@ -96,7 +96,14 @@ func (s *Store) saveServiceDeployment(t *ServiceDeployment) error {
 		return e
 	}
 	if t.raw == "" {
-		_, e = s.db.Exec(`INSERT INTO deploy_meta(key,value) VALUES(?,?)`, "service_deployment:"+t.ID, string(b))
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if e = insertDeploymentTask(tx, t, b); e == nil {
+			e = tx.Commit()
+		}
 	} else {
 		r, err := s.db.Exec(`UPDATE deploy_meta SET value=? WHERE key=? AND value=?`, string(b), "service_deployment:"+t.ID, t.raw)
 		e = err
@@ -365,6 +372,7 @@ func registerServiceDeploymentRoutes(mux *http.ServeMux, s *Store, pr *PipelineR
 		}
 		return t
 	}
+	mux.HandleFunc("POST /api/service-deployments/{id}/reconcile", s.reconcileDeploymentRequest)
 	mux.HandleFunc("POST /api/service-deployments/preview", func(w http.ResponseWriter, r *http.Request) {
 		var spec ServiceDeploymentSpec
 		if !decode(w, r, &spec) {

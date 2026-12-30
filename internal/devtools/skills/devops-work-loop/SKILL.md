@@ -2,12 +2,14 @@
 name: devops-work-loop
 description: 设计、接手、接续或交接 DevOps 平台需求和 Bug 时找回本人任务，开发中自动维护变更草稿，按授权生成和增量更新接口对接清单。收到发开发、发测试等明确指令时直接推进对应发布、回归和来源回写。只读排查不创建任务。
 metadata:
-  version: "1.19.2"
+  version: "1.19.3"
 ---
 
 # 需求与 Bug 跟进
 
 「发开发」「发测试」就是发布当前明确范围的指令。按应用已有的环境用途和绑定解析目标，复用原工作项、变更清单和分支策略。只要与非受保护开发或测试环境的冻结预览一致，Agent 直接调用 confirm_platform_action，把 release_instruction_scope 原值传给 release_instruction。不要弹窗、列发布选项、要求再次回复或单独确认就绪、合并和构建。confirmation_id 是接口参数。恢复会话用 get_platform_action 回读原编号，decision.on_matching_release_instruction 为 submit_without_prompt 且原指令匹配时直接继续。已提交或结果未知只查原回执。
+
+开发或测试发布遇到超时、连接中断、context canceled 或 uncertain 时，直接用 get_platform_action 查询原 confirmation_id。平台会核对原请求是否受理。已受理按 next_action 跟踪原任务，受理不代表部署成功。仅当平台明确返回 not_submitted，旧编号已封存，才按 next_action 重新预检完整范围。原指令仍有效且新预览 digest 与 previous_digest 一致时，直接以新编号和 release_instruction_scope 提交一次，无需再次询问、登录控制台或人工解锁。若摘要变化，先核对实际差异。仍为 executing 或 uncertain 时只查原编号，不凭 404、草稿、空列表或无构建记录判断未提交。
 
 仅问缺失的目标、无法确定的范围或新增差异。不把可选的启用调度、额外数据写入与已授权发布捆绑询问，不为推进发布擅自删除原批次依赖。已明确授权同一项启用时沿用原决定。单纯说测试、排查或看预览不代表发布。生产、保护环境、审批、人工验收仍按原流程。
 

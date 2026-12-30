@@ -376,7 +376,7 @@ func (s *Store) createChangeDeployment(t *ServiceDeployment) error {
 	if e != nil {
 		return e
 	}
-	if _, e = tx.Exec(`INSERT INTO deploy_meta(key,value) VALUES(?,?)`, "service_deployment:"+t.ID, string(b)); e != nil {
+	if e = insertDeploymentTask(tx, t, b); e != nil {
 		return e
 	}
 	return tx.Commit()

@@ -90,6 +90,8 @@ func actionContext(a PlatformAction) *deliverycontext.Context {
 		c.Decision = deliverycontext.Decision{Decision: "requires_confirmation", NextAction: "confirm_platform_action"}
 	case "success":
 		c.Decision = deliverycontext.Decision{Decision: "accepted", NextAction: "inspect_original_receipt"}
+	case "not_submitted":
+		c.Decision = deliverycontext.Decision{Decision: "not_submitted", NextAction: a.Tool, Reason: "原请求已封存，按原指令重新预检"}
 	case "stale", "failed", "superseded":
 		c.Decision = deliverycontext.DecisionForRunState("blocked")
 	}

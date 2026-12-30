@@ -115,6 +115,14 @@ func OpenTokenStore(dir string) (*TokenStore, error) {
 			return nil, fmt.Errorf("读取开发工具令牌: %w", err)
 		}
 	}
+	// No worker from the previous process can update an executing receipt.
+	for i := range s.data.Actions {
+		a := &s.data.Actions[i]
+		if a.State == "executing" && a.serviceAdmission() {
+			a.State = "uncertain"
+			a.Error = "服务重启，待核实原发布受理回执"
+		}
+	}
 	return s, nil
 }
 

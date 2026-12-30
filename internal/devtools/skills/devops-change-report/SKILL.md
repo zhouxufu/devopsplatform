@@ -2,12 +2,14 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.19.9"
+  version: "2.19.10"
 ---
 
 # 研发变更登记
 
 「发开发」「发测试」就是发布当前明确范围的指令。按应用已有的环境用途和绑定解析目标，复用原工作项、变更清单和分支策略。只要与非受保护开发或测试环境的冻结预览一致，Agent 直接调用 confirm_platform_action，把 release_instruction_scope 原值传给 release_instruction。不要弹窗、列发布选项、要求再次回复或单独确认就绪、合并和构建。confirmation_id 是接口参数。恢复会话用 get_platform_action 回读原编号，decision.on_matching_release_instruction 为 submit_without_prompt 且原指令匹配时直接继续。已提交或结果未知只查原回执。
+
+开发或测试发布遇到超时、连接中断、context canceled 或 uncertain 时，直接用 get_platform_action 查询原 confirmation_id。平台会核对原请求是否受理。已受理按 next_action 跟踪原任务，受理不代表部署成功。仅当平台明确返回 not_submitted，旧编号已封存，才按 next_action 重新预检完整范围。原指令仍有效且新预览 digest 与 previous_digest 一致时，直接以新编号和 release_instruction_scope 提交一次，无需再次询问、登录控制台或人工解锁。若摘要变化，先核对实际差异。仍为 executing 或 uncertain 时只查原编号，不凭 404、草稿、空列表或无构建记录判断未提交。
 
 仅问缺失的目标、无法确定的范围或新增差异。不把可选的启用调度、额外数据写入与已授权发布捆绑询问，不为推进发布擅自删除原批次依赖。已明确授权同一项启用时沿用原决定。单纯说测试、排查或看预览不代表发布。生产、保护环境、审批、人工验收仍按原流程。
 
