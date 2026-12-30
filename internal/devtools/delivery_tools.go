@@ -44,7 +44,7 @@ func deliveryTools() []Tool {
 	phase := map[string]any{"type": "string", "enum": []string{"preparation", "release"}, "description": "preparation=环境绑定流程的范围确认/代码准备阶段；release=完成准备后的环境预检/发布阶段"}
 	makeTool := func(name, title, scope string, props map[string]any, required ...string) Tool {
 		t := Tool{Name: name, Title: title, Description: title + "。仅开发/测试；保留现有审批、资源预检和制品来源校验。写入只生成冻结预览，展示实际目标并明确同意后确认；未知结果查询原操作/执行单，不自动重试。", Scope: scope, InputSchema: objectSchema(props, required...), Annotations: readonly(title)}
-		if name == "publish_delivery" || name == "record_delivery_manual_step" {
+		if name == "publish_delivery" || name == "record_delivery_manual_step" || name == "retry_delivery_deployment" {
 			t.Description = title
 		}
 		if isWriteScope(scope) {
@@ -52,7 +52,10 @@ func deliveryTools() []Tool {
 		}
 		return t
 	}
+	retry := map[string]any{"run_id": id, "environment": str("原执行环境"), "release_id": map[string]any{"type": "integer", "minimum": 1, "description": "失败节点的全局子发布单编号，只有一个失败应用可省略"}}
 	return []Tool{
+		makeTool("preview_delivery_deployment_retry", "只读预检原执行单的失败应用，返回冻结制品、可重试目标和已成功跳过数量，不执行", "delivery:read", retry, "run_id", "environment"),
+		makeTool("retry_delivery_deployment", "在原执行单按冻结制品重试明确失败的应用，仅处理失败、已回滚和未派发目标。按匹配的 release_instruction_scope 直接确认，不重复询问。不重跑构建、调度和已成功的实例。结果未知只查原回执。", "delivery:execute", retry, "run_id", "environment"),
 		makeTool("preview_delivery", "只读核对交付准备范围或环境预检。用户要发布时用 publish_delivery，可以携带本人独立草稿和已就绪项的全部编号直接生成发布预览", "delivery:read", map[string]any{"phase": phase, "request": request}, "phase", "request"),
 		makeTool("create_delivery_run", "仅用户明确要求单独建单时使用。要完成发布请用 publish_delivery 或 deploy_service", "delivery:write", map[string]any{"phase": phase, "request": request}, "phase", "request"),
 		makeTool("publish_delivery", "发开发、发测试即本次发布授权，匹配后不弹窗。联合发布到非受保护开发/测试环境。blocked 时按 checks 一次报告所有独立阻塞和待验证项，不改范围、不转为确认请求。SQL 按 sql_write_review 判断写入审核，整单审批看 requires_review。需求/Bug 用 work_item_ids 和 selected_change_ids，全批原编号含本人草稿；只有独立变更才用 source_change_ids。本人草稿随发布原子校验就绪，失败排查原阻塞，勿另调就绪工具。按应用选 direct/merge。核对冻结预览、资源写入和顺序与用户发布指令匹配后，携带 release_instruction 直接 confirm_platform_action，无需再询问。差异只询问受影响项；原范围只读核验按 technical_checks 声明，审批与正式验收仍由指定人员处理。未知结果核对原编号。", "delivery:execute", map[string]any{"request": publication}, "request"),
@@ -143,8 +146,12 @@ func deliveryPreviewPath(phase string) string {
 }
 
 func (s *ToolService) deliveryPreview(ctx context.Context, t *AccessToken, phase string, req map[string]any, publication bool) (any, error) {
-	props := deliveryTools()[0].InputSchema["properties"].(map[string]any)
-	if err := validateToolArgs(props["request"].(map[string]any), req); err != nil {
+	preview, ok := s.tool("preview_delivery")
+	request := mapValue(mapValue(preview.InputSchema["properties"])["request"])
+	if !ok || request == nil {
+		return nil, fmt.Errorf("发布预检参数定义不可用")
+	}
+	if err := validateToolArgs(request, req); err != nil {
 		return nil, err
 	}
 	if phase != "preparation" && phase != "release" {
@@ -254,6 +261,9 @@ func (s *ToolService) resolveDeliveryMCPRequest(ctx context.Context, t *AccessTo
 }
 
 func (s *ToolService) callDeliveryRead(ctx context.Context, t *AccessToken, name string, args map[string]any) (any, error) {
+	if name == "preview_delivery_deployment_retry" {
+		return s.deploymentRetry(ctx, t, args, nil)
+	}
 	if name == "preview_delivery" {
 		return s.deliveryPreview(ctx, t, stringArg(args, "phase"), mapValue(cloneJSON(args["request"])), false)
 	}
@@ -261,6 +271,10 @@ func (s *ToolService) callDeliveryRead(ctx context.Context, t *AccessToken, name
 }
 
 func (s *ToolService) prepareDeliveryAction(ctx context.Context, t *AccessToken, name string, args map[string]any, a *PlatformAction) error {
+	if name == "retry_delivery_deployment" {
+		_, err := s.deploymentRetry(ctx, t, args, a)
+		return err
+	}
 	if name == "mark_work_item_changes_ready" {
 		return s.prepareChangesReady(ctx, t, args, a)
 	}
@@ -513,6 +527,9 @@ func (s *ToolService) prepareDeliveryAction(ctx context.Context, t *AccessToken,
 	}
 	if next == nil || stringArg(next, "status") == "executing" {
 		return fmt.Errorf("没有可推进节点，或原操作结果待核对")
+	}
+	if next["kind"] == "deploy" && next["status"] == "failed" && intArg(next, "release_id", 0) > 0 {
+		return fmt.Errorf("应用发布失败，请先 get_release_diagnostics 核对实例，再用 preview_delivery_deployment_retry 检查原单，不能普通推进")
 	}
 	manual := name == "record_delivery_manual_step"
 	preparation := plan["preparation_request"] != nil

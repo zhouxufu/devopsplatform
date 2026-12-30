@@ -28,7 +28,7 @@ func TestWorkflowSkillCatalogCompatibilityAndArchive(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &catalog) != nil || len(catalog) != 5 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	wantVersions := map[string]string{"devops-work-loop": "1.19.0", "devops-code-recovery": "1.2.5", "devops-change-report": "2.19.9", "devops-api-docs": "1.8.1", "devops-api-testing": "1.10.3"}
+	wantVersions := map[string]string{"devops-work-loop": "1.19.1", "devops-code-recovery": "1.2.5", "devops-change-report": "2.19.9", "devops-api-docs": "1.8.1", "devops-api-testing": "1.10.3"}
 	for _, skill := range catalog {
 		if !skill.Compatible || len(skill.MissingTools) > 0 || skill.Version != wantVersions[skill.ID] || !strings.Contains(skill.Prompt, "$"+skill.ID) {
 			t.Fatal(skill)
@@ -67,6 +67,13 @@ func TestWorkflowSkillCatalogCompatibilityAndArchive(t *testing.T) {
 			files[strings.TrimPrefix(file.Name, skill.ID+"/")] = raw
 		}
 		entry := files["SKILL.md"]
+		if skill.ID == "devops-work-loop" {
+			for _, term := range []string{"deployment_recovery", "get_release_diagnostics", "preview_delivery_deployment_retry", "retry_delivery_deployment", "previous_release_ids"} {
+				if !bytes.Contains(entry, []byte(term)) {
+					t.Fatalf("原应用重试缺少 %s", term)
+				}
+			}
+		}
 		if skill.ID == "devops-api-docs" || skill.ID == "devops-work-loop" {
 			for _, term := range []string{"list_api_handoffs", "get_api_handoff", "preview_api_handoff", "sync_api_handoff", "unchanged", "handoff_id"} {
 				if !bytes.Contains(entry, []byte(term)) {

@@ -51,6 +51,13 @@ func validBugAction(a string) bool {
 	return false
 }
 func (s *ToolService) actionBaseline(ctx context.Context, t *AccessToken, a *PlatformAction) (string, error) {
+	if a.Tool == "retry_delivery_deployment" {
+		p, err := s.deploymentRetry(ctx, t, map[string]any{"run_id": a.Preview["run_id"], "environment": a.Query.Get("environment"), "release_id": a.Body["release_id"]}, nil)
+		if err != nil {
+			return "", err
+		}
+		return stringArg(p, "retry_digest"), nil
+	}
 	if a.Tool == "sync_api_handoff" {
 		p, err := s.previewHandoff(ctx, t, a.Body)
 		if err != nil {
@@ -174,7 +181,7 @@ func (s *ToolService) prepareAction(ctx context.Context, t *AccessToken, name st
 		if err := s.prepareWorkLoop(ctx, t, args, &a); err != nil {
 			return nil, err
 		}
-	case "create_delivery_run", "publish_delivery", "advance_delivery", "start_code_preparation", "resume_code_preparation", "retry_prepared_builds", "confirm_delivery_scope", "record_delivery_manual_step", "mark_work_item_changes_ready":
+	case "create_delivery_run", "publish_delivery", "advance_delivery", "retry_delivery_deployment", "start_code_preparation", "resume_code_preparation", "retry_prepared_builds", "confirm_delivery_scope", "record_delivery_manual_step", "mark_work_item_changes_ready":
 		if err := s.prepareDeliveryAction(ctx, t, name, args, &a); err != nil {
 			return nil, err
 		}
@@ -500,7 +507,7 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 	// Creates with identical content may express different intent. Only reuse
 	// previews for immutable documents or updates to a known resource.
 	reusable := a.Tool == "sync_api_handoff" || a.Tool == "configure_application_resources" && isNewESReference(a) || boundOperationPath(a.Tool) != "" || a.Method == "PUT" || a.Tool == "report_api_document" || a.Tool == "patch_api_document" || a.Tool == "maintain_change"
-	if a.Tool == "execute_api_test" || (reusable && operationInstruction(a) != "") {
+	if a.Tool == "execute_api_test" || a.Tool == "retry_delivery_deployment" || (reusable && operationInstruction(a) != "") {
 		runDigest = operationReviewDigest(a)
 	}
 	now := time.Now().Unix()
@@ -538,9 +545,11 @@ func (s *TokenStore) storeAction(a PlatformAction) (PlatformAction, error) {
 		live := old.ExpiresAt > now || old.State == "executing"
 		if live || old.renewablePublication() && (old.State == "uncertain" || index >= keepFrom) {
 			if runDigest != "" && old.Tool == a.Tool && old.TokenID == a.TokenID && old.Owner == a.Owner &&
-				(old.State == "preview" || old.State == "executing" || old.State == "uncertain") && operationReviewDigest(old) == runDigest &&
-				(a.Tool == "execute_api_test" || operationInstruction(old) != "" && fingerprint(old.Preview) == fingerprint(a.Preview)) {
-				return old, nil
+				(old.State == "preview" || old.State == "executing" || old.State == "uncertain") && operationReviewDigest(old) == runDigest {
+				authorized := operationInstruction(old) != "" || a.Tool == "retry_delivery_deployment" && releaseInstructionScope(old) != nil
+				if a.Tool == "execute_api_test" || authorized && fingerprint(old.Preview) == fingerprint(a.Preview) {
+					return old, nil
+				}
 			}
 			if a.Tool == "advance_service_deployment" && old.Tool == a.Tool && old.State != "superseded" && old.State != "stale" && old.Owner == a.Owner && old.TokenID == a.TokenID && old.Path == a.Path && old.Baseline == a.Baseline {
 				return old, nil

@@ -16,6 +16,7 @@ type deliveryDeploymentRecoveryRequest struct {
 	Revision        int64  `json:"revision"`
 	Digest          string `json:"digest"`
 	Confirm         bool   `json:"confirm"`
+	RetryDigest     string `json:"retry_digest,omitempty"`
 	ConfirmArtifact bool   `json:"confirm_artifact"`
 	Comment         string `json:"comment"`
 }
@@ -165,10 +166,18 @@ func validateRetryReleaseTx(tx *deployTx, id int64, expected string) error {
 	return nil
 }
 
+// Bind an MCP retry to the exact child, approved artifact and remaining
+// targets. The page uses the same executor and retains its existing contract.
+func retryScopeDigest(v *DeliveryRun, p *deliveryDeploymentRetry) string {
+	return digestJSON([]any{v.ID, v.Plan.Environment.Name, p})
+}
 func (s *Store) retryDeliveryDeployment(v *DeliveryRun, req deliveryDeploymentRecoveryRequest, actor string, m *ReleaseManager, launch func(int64)) (*DeliveryRun, error) {
 	retry, err := s.previewDeploymentRetry(v, req)
 	if err != nil {
 		return nil, err
+	}
+	if req.RetryDigest != "" && (len(retry.Targets) == 0 || req.RetryDigest != retryScopeDigest(v, retry)) {
+		return nil, fmt.Errorf("重试目标已变化，请回读原执行单")
 	}
 	step, _, _, err := s.deploymentRecoveryStep(v, req)
 	if err != nil {
@@ -253,9 +262,25 @@ func registerDeliveryDeploymentRecoveryRoutes(mux *http.ServeMux, s *Store, m *R
 		}
 		return v
 	}
-	mux.HandleFunc("GET /api/delivery/runs/{id}/retry-preview", func(w http.ResponseWriter, r *http.Request) {
+	mcpAllowed := func(v *DeliveryRun, r *http.Request) bool {
+		for _, step := range v.Steps {
+			switch step.Status {
+			case "uncertain", "needs_review", "timed_out", "executing":
+				return false
+			}
+		}
+		env := s.GetEnvironment(v.Plan.Environment.Name)
+		return env != nil && env.Name == r.URL.Query().Get("environment") && !env.Protected && (env.Purpose == "development" || env.Purpose == "test") &&
+			!v.Plan.Environment.Protected && v.Plan.Environment.Purpose == env.Purpose && v.Plan.PreparationRequest == nil
+	}
+	preview := func(w http.ResponseWriter, r *http.Request) {
 		v := owned(w, r)
 		if v == nil {
+			return
+		}
+		mcp := strings.HasPrefix(r.URL.Path, "/api/delivery/mcp/")
+		if mcp && !mcpAllowed(v, r) {
+			deliveryWriteError(w, 403, "仅允许在原非保护开发或测试环境重试")
 			return
 		}
 		rid, _ := strconv.ParseInt(r.URL.Query().Get("release_id"), 10, 64)
@@ -265,11 +290,26 @@ func registerDeliveryDeploymentRecoveryRoutes(mux *http.ServeMux, s *Store, m *R
 			deliveryWriteError(w, 409, err)
 			return
 		}
+		if mcp {
+			if len(p.Targets) == 0 {
+				deliveryWriteError(w, 409, "人工发布请在原单核对，不能通过 MCP 代办")
+				return
+			}
+			deliveryJSON(w, struct {
+				*deliveryDeploymentRetry
+				RunID       int64  `json:"run_id"`
+				Environment string `json:"environment"`
+				RetryDigest string `json:"retry_digest"`
+			}{p, v.ID, v.Plan.Environment.Name, retryScopeDigest(v, p)})
+			return
+		}
 		deliveryJSON(w, p)
-	})
+	}
+	mux.HandleFunc("GET /api/delivery/runs/{id}/retry-preview", preview)
+	mux.HandleFunc("GET /api/delivery/mcp/runs/{id}/retry-preview", preview)
 	for _, action := range []string{"retry-deployment", "resolve-deployment"} {
 		action := action
-		mux.HandleFunc("POST /api/delivery/runs/{id}/"+action, func(w http.ResponseWriter, r *http.Request) {
+		handle := func(w http.ResponseWriter, r *http.Request) {
 			v := owned(w, r)
 			if v == nil {
 				return
@@ -278,6 +318,12 @@ func registerDeliveryDeploymentRecoveryRoutes(mux *http.ServeMux, s *Store, m *R
 			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req) != nil || !req.Confirm {
 				deliveryWriteError(w, 400, "请明确确认处理失败应用")
 				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/api/delivery/mcp/") {
+				if !mcpAllowed(v, r) || req.RetryDigest == "" {
+					deliveryWriteError(w, 403, "请先核对开发或测试环境及原应用重试范围")
+					return
+				}
 			}
 			if err := validateDeliveryReviewerDirectory(&v.Plan, r.Header.Get("X-Reviewer-Directory"), v.Owner); err != nil {
 				deliveryWriteError(w, 409, err)
@@ -295,6 +341,10 @@ func registerDeliveryDeploymentRecoveryRoutes(mux *http.ServeMux, s *Store, m *R
 				return
 			}
 			deliveryJSON(w, next)
-		})
+		}
+		mux.HandleFunc("POST /api/delivery/runs/{id}/"+action, handle)
+		if action == "retry-deployment" {
+			mux.HandleFunc("POST /api/delivery/mcp/runs/{id}/"+action, handle)
+		}
 	}
 }

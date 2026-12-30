@@ -53,7 +53,7 @@ func releasePreviewAccess(t *AccessToken, a PlatformAction) error {
 }
 
 func releaseInstructionScope(action PlatformAction) *releaseInstruction {
-	if (action.Tool != "publish_delivery" && action.Tool != "deploy_service") || action.Preview["difference"] != nil || action.Baseline == "" {
+	if (action.Tool != "publish_delivery" && action.Tool != "deploy_service" && action.Tool != "retry_delivery_deployment") || action.Preview["difference"] != nil || action.Baseline == "" {
 		return nil
 	}
 	if action.Body["confirm_protected"] == true || action.PriorUncertainID != "" {
@@ -79,6 +79,15 @@ func releaseInstructionScope(action PlatformAction) *releaseInstruction {
 		return nil
 	}
 	scope := &releaseInstruction{Environment: env, Digest: action.Baseline}
+	if action.Tool == "retry_delivery_deployment" {
+		service := stringArg(action.Body, "service")
+		scope.ArtifactID = intArg(action.Preview, "artifact_id", 0)
+		if service == "" || service != action.Preview["service"] || env != action.Preview["environment"] || scope.ArtifactID <= 0 || action.Body["retry_digest"] != action.Baseline || action.Preview["retry_digest"] != action.Baseline {
+			return nil
+		}
+		scope.Services = []string{service}
+		return scope
+	}
 	plan := publicationSnapshot(action)
 	target := mapValue(plan["environment"])
 	if name := stringArg(target, "name"); name != "" && name != env {

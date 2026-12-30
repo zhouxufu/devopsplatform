@@ -48,6 +48,9 @@ func runContext(run *DeliveryRun) *deliverycontext.Context {
 		if step.Status == "uncertain" || step.Status == "timed_out" || step.Status == "needs_review" {
 			c.Decide(deliverycontext.DecisionForRunState("uncertain"))
 		}
+		if step.Kind == "deploy" && step.Status == "failed" && step.ReleaseID > 0 && step.ManualRecovery == nil && c.Decision.Decision != "uncertain" && (run.Status == "failed" || run.Status == "running") {
+			c.Decide(deliverycontext.Decision{Decision: "blocked", NextAction: "get_release_diagnostics", Reason: fmt.Sprintf("应用 %s 的发布单 #%d 失败，请核对原实例回执，不能普通推进或重放已完成步骤", step.Service, step.ReleaseID)})
+		}
 		key := fmt.Sprintf("delivery:%d/node:%s", run.ID, step.NodeID)
 		if step.Service != "" {
 			key += "/service:" + step.Service
@@ -149,6 +152,9 @@ func (s *Store) deploymentContext(r *deploymentReceipt) *deliverycontext.Context
 			}
 		}
 		child := runContext(run)
+		if child.Decision.NextAction == "get_release_diagnostics" && t.State == "running" {
+			c.Decide(child.Decision)
+		}
 		if child.Decision.Decision == "uncertain" {
 			unknown = true
 		}
@@ -159,7 +165,7 @@ func (s *Store) deploymentContext(r *deploymentReceipt) *deliverycontext.Context
 			c.Decide(child.Decision)
 		}
 		for _, e := range child.Evidence {
-			if e.Kind == "api_test_run" || e.Kind == "delivery_step" {
+			if e.Kind == "api_test_run" || e.Kind == "delivery_step" || e.Kind == "application_release" {
 				c.AddEvidence(e)
 			}
 		}

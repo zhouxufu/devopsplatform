@@ -227,7 +227,7 @@ func attachActionContext(t *AccessToken, a PlatformAction, out map[string]any) {
 		attachServiceDeploymentContext(t, task)
 		out["result"] = task
 		out["delivery_context"] = task["delivery_context"]
-	} else if deliveryContextID(result, "id") > 0 && mapValue(result["plan"]) != nil && (a.Tool == "publish_delivery" || a.Tool == "create_delivery_run" || a.Tool == "advance_delivery" || a.Tool == "record_delivery_manual_step" || a.Tool == "confirm_delivery_scope") {
+	} else if deliveryContextID(result, "id") > 0 && mapValue(result["plan"]) != nil && (a.Tool == "publish_delivery" || a.Tool == "create_delivery_run" || a.Tool == "advance_delivery" || a.Tool == "retry_delivery_deployment" || a.Tool == "record_delivery_manual_step" || a.Tool == "confirm_delivery_scope") {
 		out["delivery_context"] = deliveryContextFromRun(result)
 	}
 }

@@ -80,6 +80,7 @@ func TestDeliveryDeploymentRetryPreservesSnapshotAndPriorSuccess(t *testing.T) {
 	if !reflect.DeepEqual(preview.Targets, []string{"test-2", "test-3"}) || preview.Skipped != 1 {
 		t.Fatal("retry includes completed instance", preview)
 	}
+	req.RetryDigest = retryScopeDigest(v, preview)
 	var launches atomic.Int64
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -321,4 +322,49 @@ func TestDeliveryManualRecoveryStillRequiresNonemptyEvidenceAndAcknowledgement(t
 			t.Fatal("invalid request mutated state")
 		}
 	}
+}
+
+func TestDeliveryDeploymentMCPRetryPreflight(t *testing.T) {
+	s, m, v, req := deploymentRecoveryFixture(t)
+	mux := http.NewServeMux()
+	registerDeliveryRoutes(mux, s, m)
+	base := "/api/delivery/mcp/runs/" + strconv.FormatInt(v.ID, 10)
+	if d := runContext(v).Decision; d.Decision != "blocked" || d.NextAction != "get_release_diagnostics" {
+		t.Fatal(d)
+	}
+	call := func(method, action, user string, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		body, _ := json.Marshal(req)
+		r := httptest.NewRequest(method, base+action, strings.NewReader(string(body)))
+		r.Header.Set("X-User", user)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != code {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return w
+	}
+	path := "/retry-preview?service=orders&node_id=deploy&release_id=" + strconv.FormatInt(req.ReleaseID, 10) + "&environment="
+	call("GET", path+"prod", "alice", 403)
+	call("GET", path+"test", "bob", 403)
+	var preview struct {
+		RetryDigest string   `json:"retry_digest"`
+		Targets     []string `json:"targets"`
+		Skipped     int      `json:"skipped"`
+	}
+	w := call("GET", path+"test", "alice", 200)
+	if json.Unmarshal(w.Body.Bytes(), &preview) != nil || preview.RetryDigest == "" || len(preview.Targets) != 2 || preview.Skipped != 1 {
+		t.Fatal(w.Body.String())
+	}
+	call("POST", "/retry-deployment?environment=test", "alice", 403)
+	req.RetryDigest = "wrong"
+	call("POST", "/retry-deployment?environment=test", "alice", 409)
+	if s.DeliveryRun(v.ID).Revision != v.Revision {
+		t.Fatal("stale preview executed")
+	}
+	req.RetryDigest = preview.RetryDigest
+	if _, err := s.retryDeliveryDeployment(s.DeliveryRun(v.ID), req, "alice", m, func(int64) {}); err != nil {
+		t.Fatal(err)
+	}
+	call("GET", path+"test", "alice", 409)
 }
