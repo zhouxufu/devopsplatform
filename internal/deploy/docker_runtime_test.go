@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"text/template"
 	"time"
 )
 
@@ -129,28 +131,28 @@ func TestDockerStartupDetectsExitRestartOOMAndTimeout(t *testing.T) {
 				sv.HealthURL = "http://host:8889/ready"
 			}
 			io := dockerHostIO{now: func() time.Time { return clock }, pause: func(d time.Duration) { clock = clock.Add(d) }, emit: func(s string) { logs.WriteString(s) }, health: func() bool { return scenario != "http-timeout" }, exec: func(cmd string, _ time.Duration) (string, error) {
-				if strings.HasPrefix(cmd, "docker logs") {
+				if strings.Contains(cmd, "docker logs --tail") {
 					return "DashScope embedding is enabled but DASHSCOPE_API_KEY is not configured", nil
 				}
 				if strings.Contains(cmd, "json .State") {
 					stateReads++
 					switch scenario {
 					case "exit":
-						return `{"Status":"exited","ExitCode":1}|0`, nil
+						return `{"Status":"exited","ExitCode":1,"Restarts":0}`, nil
 					case "restart":
-						return `{"Status":"running","Running":true}|1`, nil
+						return `{"Status":"running","Running":true,"Restarts":1}`, nil
 					case "oom":
-						return `{"Status":"exited","OOMKilled":true,"ExitCode":137}|0`, nil
+						return `{"Status":"exited","OOMKilled":true,"ExitCode":137,"Restarts":0}`, nil
 					case "unhealthy":
-						return `{"Status":"running","Running":true,"Health":{"Status":"unhealthy"}}|0`, nil
+						return `{"Status":"running","Running":true,"Health":"unhealthy","Restarts":0}`, nil
 					case "created-timeout":
-						return `{"Status":"created"}|0`, nil
+						return `{"Status":"created","Restarts":0}`, nil
 					case "late-exit":
 						if stateReads > 1 {
-							return `{"Status":"restarting","Restarting":true}|1`, nil
+							return `{"Status":"restarting","Restarting":true,"Restarts":1}`, nil
 						}
 					}
-					return `{"Status":"running","Running":true}|0`, nil
+					return `{"Status":"running","Running":true,"Restarts":0}`, nil
 				}
 				if scenario == "late-exit" {
 					return "false 1", nil
@@ -166,6 +168,105 @@ func TestDockerStartupDetectsExitRestartOOMAndTimeout(t *testing.T) {
 			}
 			if scenario == "restart" && stateReads != 1 {
 				t.Fatal("restart loop not detected immediately")
+			}
+		})
+	}
+}
+
+func TestDockerStartupFormat(t *testing.T) {
+	tpl := template.Must(template.New("inspect").Funcs(template.FuncMap{"json": func(v any) (string, error) { b, err := json.Marshal(v); return string(b), err }}).Parse(dockerStartupFormat))
+	state := map[string]any{"Status": "running", "Running": true, "Restarting": false, "ExitCode": 0, "OOMKilled": false}
+	for _, health := range []string{"", "healthy", "unhealthy"} {
+		if health != "" {
+			state["Health"] = map[string]any{"Status": health, "Log": "private | details"}
+		}
+		var out strings.Builder
+		if err := tpl.Execute(&out, map[string]any{"State": state, "RestartCount": 3}); err != nil {
+			t.Fatal(err)
+		}
+		var got dockerContainerState
+		if err := json.Unmarshal([]byte(out.String()), &got); err != nil || !got.valid() || !got.Running || *got.Restarts != 3 || got.Health != health || strings.Contains(out.String(), "private") {
+			t.Fatal(out.String(), err)
+		}
+	}
+}
+
+func TestDockerStartupProbeRecovery(t *testing.T) {
+	const healthy = `{"Status":"running","Running":true,"Restarts":0}`
+	for _, tc := range []struct {
+		name string
+		// Each letter represents one read: r running, t timeout, m malformed,
+		// x exit, p permission denied, c cancellation, d deadline overrun.
+		reads      string
+		httpChecks int
+		success    bool
+		want       string
+	}{
+		{"first-read", "trrr", 0, true, "命令或连接超时"},
+		{"reset-observation", "rrmrrr", 0, true, "状态响应无效"},
+		{"renew-http-proof", "rrrtrrrr", 2, true, "重新观察"},
+		{"exit-after-http", "rrrx", 1, false, "退出码 42"},
+		{"exit-after-gap", "tx", 0, false, "退出码 42"},
+		{"consecutive-limit", "ttt", 0, false, "第 3 次"},
+		{"malformed-limit", "mmm", 0, false, "状态响应无效"},
+		{"permission", "p", 0, false, "访问被拒绝"},
+		{"cancel", "c", 0, false, "操作已取消"},
+		{"deadline", "rrd", 0, false, "超时"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := time.Unix(100, 0)
+			deadline := clock.Add(10 * time.Second)
+			sv := &Service{DeployConfig: map[string]string{"startup_timeout_seconds": "10", "startup_observe_seconds": "2"}}
+			if tc.httpChecks > 0 {
+				sv.HealthURL = "http://host/ready"
+			}
+			var logs strings.Builder
+			reads, checks, logReads := 0, 0, 0
+			io := dockerHostIO{
+				now:    func() time.Time { return clock },
+				pause:  func(d time.Duration) { clock = clock.Add(d) },
+				emit:   func(s string) { logs.WriteString(s) },
+				health: func() bool { checks++; return true },
+				exec: func(cmd string, timeout time.Duration) (string, error) {
+					if strings.Contains(cmd, "docker logs --tail 80") {
+						logReads++
+						if tc.name == "permission" {
+							return "PRIVATE", errors.New("permission denied PRIVATE")
+						}
+						return "", nil
+					}
+					if !strings.HasPrefix(cmd, "docker inspect --format ") || !strings.Contains(cmd, dockerStartupFormat) || reads >= len(tc.reads) || timeout <= 0 || timeout > deadline.Sub(clock) {
+						t.Fatalf("unexpected command at read %d: %s", reads+1, cmd)
+					}
+					step := tc.reads[reads]
+					reads++
+					switch step {
+					case 't':
+						return "PRIVATE", errors.New("i/o timeout PRIVATE")
+					case 'm':
+						return `{"Status":"running","Running":true,"Error":"PRIVATE"}`, nil
+					case 'x':
+						return `{"Status":"exited","ExitCode":42,"Restarts":0}`, nil
+					case 'p':
+						return "permission denied PRIVATE", errors.New("exit status 1")
+					case 'c':
+						return "", context.Canceled
+					case 'd':
+						clock = deadline
+					}
+					return healthy, nil
+				},
+			}
+			ok := dockerStartupCheck("app", sv, io)
+			got := logs.String()
+			if ok != tc.success || reads != len(tc.reads) || checks != tc.httpChecks || !strings.Contains(got, tc.want) || strings.Contains(got, "PRIVATE") {
+				t.Fatalf("ok=%t reads=%d checks=%d: %s", ok, reads, checks, got)
+			}
+			if ok && logReads != 0 || !ok && logReads != 1 {
+				t.Fatalf("log reads=%d", logReads)
+			}
+			if !ok && (strings.Contains(got, "启动日志为空") != (tc.name != "permission") || strings.Contains(got, "读取容器启动日志失败") != (tc.name == "permission")) {
+				t.Fatal(got)
 			}
 		})
 	}

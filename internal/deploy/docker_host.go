@@ -182,10 +182,16 @@ func deployDockerContainer(id int64, sv *Service, a Artifact, io dockerHostIO) s
 		}
 		return "rolled-back"
 	}
-	if _, ok := io.step("启动新容器", dockerRunCommand(name, image, sv), 5*time.Minute); !ok {
+	started, ok := io.step("启动新容器", dockerRunCommand(name, image, sv), 5*time.Minute)
+	if !ok {
 		return rollback()
 	}
-	if !dockerStartupCheck(name, sv, io) {
+	// Prefer the immutable ID returned by docker run, even with CLI warnings.
+	target := name
+	if id := regexp.MustCompile(`(?m)^[0-9a-f]{64}$`).FindString(started); id != "" {
+		target = id
+	}
+	if !dockerStartupCheck(target, sv, io) {
 		return rollback()
 	}
 	if previous != "" {

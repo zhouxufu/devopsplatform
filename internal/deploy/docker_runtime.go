@@ -1,7 +1,9 @@
 package deploy
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -356,80 +358,158 @@ func validateDockerHealthURL(sv *Service) error {
 	return fmt.Errorf("健康检查端口 %s 不在该容器的发布端口中，拒绝使用可能属于旧进程的检查结果", p)
 }
 
+// Project only the fields needed for readiness. Health.Log can contain arbitrary
+// application output, including delimiters, credentials and large payloads.
+const dockerStartupFormat = `{"Status":{{json .State.Status}},"Running":{{.State.Running}},"Restarting":{{.State.Restarting}},"ExitCode":{{.State.ExitCode}},"OOMKilled":{{.State.OOMKilled}},"Restarts":{{.RestartCount}},"Health":{{with index .State "Health"}}{{json .Status}}{{else}}""{{end}}}`
+
 type dockerContainerState struct {
-	Status     string `json:"Status"`
-	Running    bool   `json:"Running"`
-	Restarting bool   `json:"Restarting"`
-	ExitCode   int    `json:"ExitCode"`
-	OOMKilled  bool   `json:"OOMKilled"`
-	Error      string `json:"Error"`
-	Health     *struct {
-		Status string `json:"Status"`
-	} `json:"Health"`
+	Status     string
+	Running    bool
+	Restarting bool
+	ExitCode   int
+	OOMKilled  bool
+	Restarts   *int
+	Health     string
 }
 
-func dockerStartupCheck(name string, sv *Service, io dockerHostIO) bool {
+func (s dockerContainerState) valid() bool {
+	switch s.Status {
+	case "created", "running", "paused", "restarting", "removing", "exited", "dead":
+		return s.Restarts != nil && *s.Restarts >= 0
+	}
+	return false
+}
+
+// Combined SSH output may contain sensitive information. Report a bounded
+// classification and exit status instead of logging the raw response.
+func dockerReadError(out string, err error) (reason string, retry bool) {
+	message := strings.ToLower(err.Error() + "\n" + out)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "操作已取消", false
+	case strings.Contains(message, "permission denied"), strings.Contains(message, "unable to authenticate"):
+		return "访问被拒绝", false
+	case strings.Contains(message, "template parsing error"), strings.Contains(message, "template execution error"):
+		return "Docker 模板执行失败", false
+	case strings.Contains(message, "no such object"), strings.Contains(message, "no such container"):
+		return "找不到目标容器", true
+	case strings.Contains(message, "cannot connect to the docker daemon"):
+		return "Docker 守护进程连接失败", true
+	case errors.Is(err, context.DeadlineExceeded), strings.Contains(message, "timeout"), strings.Contains(message, "timed out"):
+		return "命令或连接超时", true
+	case strings.Contains(message, "connection reset"), strings.Contains(message, "connection refused"), strings.Contains(message, "eof"):
+		return "连接中断或被拒绝", true
+	}
+	var exit interface{ ExitStatus() int }
+	if errors.As(err, &exit) {
+		return fmt.Sprintf("远程命令退出码 %d", exit.ExitStatus()), true
+	}
+	return fmt.Sprintf("远程执行错误（%T）", err), true
+}
+
+func dockerStartupCheck(target string, sv *Service, io dockerHostIO) bool {
 	max := time.Duration(policyInt(sv.DeployConfig, "startup_timeout_seconds", 120)) * time.Second
 	observe := time.Duration(policyInt(sv.DeployConfig, "startup_observe_seconds", 15)) * time.Second
 	now := io.now
 	if now == nil {
 		now = time.Now
 	}
-	deadline := now().Add(max)
-	stable := now()
 	pause := io.pause
 	if pause == nil {
 		pause = time.Sleep
 	}
+	deadline := now().Add(max)
 	diagnose := func(reason string) bool {
-		io.emit("✗ " + reason + "；可在本实例发布日志中查看启动错误\n")
-		// Read only bounded logs; never inspect Config.Env or print credentials.
-		out, _ := io.exec("docker logs --tail 80 "+shellQuote(name)+" 2>&1 | tail -c 16000", 10*time.Second)
-		io.emit("\n━━ 容器启动日志（已脱敏）━━\n" + out + "\n")
+		io.emit("✗ " + reason + "\n")
+		// Preserve the docker logs exit code even when the trailing tail succeeds.
+		cmd := `tmp=$(mktemp) || exit 2; trap 'rm -f "$tmp"' EXIT; docker logs --tail 80 ` + shellQuote(target) + ` >"$tmp" 2>&1 || exit 2; tail -c 16000 "$tmp"`
+		out, err := io.exec(cmd, 10*time.Second)
+		if err != nil {
+			detail, _ := dockerReadError(out, err)
+			io.emit("⚠ 读取容器启动日志失败：" + detail + "\n")
+		} else if strings.TrimSpace(out) == "" {
+			io.emit("容器启动日志为空\n")
+		} else {
+			io.emit("\n━━ 容器启动日志（已脱敏）━━\n" + out + "\n")
+		}
 		return false
 	}
 	io.emit("⏳ 验证新容器启动状态及重启次数\n")
-	for now().Before(deadline) {
-		out, err := io.exec("docker inspect --format '{{json .State}}|{{.RestartCount}}' "+shellQuote(name), 10*time.Second)
-		if err != nil {
-			return diagnose("无法读取新容器状态")
+	inspect := "docker inspect --format " + shellQuote(dockerStartupFormat) + " " + shellQuote(target)
+	const limit = 3
+	var stable time.Time
+	failures := 0
+	// A successful HTTP response may be from an old process. Require another
+	// successful inspect on the same container before accepting it.
+	verifyHTTP := false
+	for {
+		remaining := deadline.Sub(now())
+		if remaining <= 0 {
+			break
 		}
-		parts := strings.SplitN(strings.TrimSpace(out), "|", 2)
+		out, err := io.exec(inspect, min(10*time.Second, remaining))
 		var state dockerContainerState
-		if len(parts) != 2 || json.Unmarshal([]byte(parts[0]), &state) != nil {
-			return diagnose("Docker 状态响应无效")
-		}
-		restarts, e := strconv.Atoi(parts[1])
-		if e != nil {
-			return diagnose("Docker 重启次数响应无效")
-		}
-		if state.Restarting || restarts > 0 || state.Status == "exited" || state.Status == "dead" || state.OOMKilled {
-			return diagnose(fmt.Sprintf("容器启动失败：%s，退出码 %d，重启 %d 次，OOM=%t", state.Status, state.ExitCode, restarts, state.OOMKilled))
-		}
-		if !state.Running {
-			stable = now()
-		} else {
-			if state.Health != nil && state.Health.Status == "unhealthy" {
-				return diagnose("容器健康检查失败")
+		if err != nil || json.Unmarshal([]byte(out), &state) != nil || !state.valid() {
+			reason, retry := "状态响应无效", true
+			if err != nil {
+				reason, retry = dockerReadError(out, err)
 			}
-			ready := state.Health == nil || state.Health.Status == "healthy"
+			failures++
+			message := fmt.Sprintf("无法读取新容器状态（docker inspect 第 %d 次）：%s", failures, reason)
+			if !retry || failures >= limit || !now().Add(time.Second).Before(deadline) {
+				return diagnose(message)
+			}
+			io.emit("⚠ " + message + "，1 秒后重新读取\n")
+			stable = time.Time{}
+			verifyHTTP = false
+			pause(time.Second)
+			continue
+		}
+		if failures > 0 {
+			io.emit("✓ 已重新读取容器状态，重新观察启动稳定性\n")
+		}
+		failures = 0
+		if state.Restarting || *state.Restarts > 0 || state.Status == "restarting" || state.Status == "exited" || state.Status == "dead" || state.OOMKilled {
+			return diagnose(fmt.Sprintf("容器启动失败：%s，退出码 %d，重启 %d 次，OOM=%t", state.Status, state.ExitCode, *state.Restarts, state.OOMKilled))
+		}
+		if state.Health == "unhealthy" {
+			return diagnose("容器健康检查失败")
+		}
+		if !now().Before(deadline) {
+			break
+		}
+		running := state.Running && state.Status == "running"
+		ready := state.Health == "" || state.Health == "healthy"
+		if verifyHTTP {
+			if !running {
+				return diagnose("健康检查后新容器未运行")
+			}
+			if ready {
+				io.emit("✓ 新容器及健康检查通过\n")
+				return true
+			}
+			verifyHTTP = false
+		}
+		if !running {
+			stable = time.Time{}
+		} else {
+			if stable.IsZero() {
+				stable = now()
+			}
 			if ready && now().Sub(stable) >= observe {
 				if sv.HealthURL == "" {
 					io.emit("✓ 容器启动观察通过（未配置 HTTP 检查，不代表业务就绪）\n")
 					return true
 				}
 				if io.health != nil && io.health() {
-					// HTTP may be served by an old process: re-check this container.
-					verify, e := io.exec("docker inspect --format '{{.State.Running}} {{.RestartCount}}' "+shellQuote(name), 10*time.Second)
-					if e == nil && strings.TrimSpace(verify) == "true 0" {
-						io.emit("✓ 新容器及健康检查通过\n")
-						return true
-					}
-					return diagnose("健康检查后新容器已退出或重启")
+					verifyHTTP = true
+					continue
 				}
 			}
 		}
-		pause(time.Second)
+		if remaining := deadline.Sub(now()); remaining > 0 {
+			pause(min(time.Second, remaining))
+		}
 	}
 	return diagnose("容器启动或健康检查超时")
 }

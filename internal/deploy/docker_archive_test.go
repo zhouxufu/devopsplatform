@@ -87,13 +87,15 @@ func TestDockerArchiveRejectsInvalidFiles(t *testing.T) {
 }
 
 func TestDockerArchiveDeploymentSafety(t *testing.T) {
-	for _, scenario := range []string{"success", "upload", "checksum", "load", "architecture", "identity", "start", "health", "no-old"} {
+	for _, scenario := range []string{"success", "upload", "checksum", "load", "architecture", "identity", "start", "health", "no-old", "probe-recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			a, err := describeArtifact("app", "v1", ArtifactDockerArchive, dockerArchiveFixture(t, "amd64"), "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			var commands []string
+			containerID := strings.Repeat("c", 64)
+			reads := 0
 			clock := time.Now()
 			io := dockerHostIO{
 				now:    func() time.Time { return clock },
@@ -145,7 +147,14 @@ func TestDockerArchiveDeploymentSafety(t *testing.T) {
 						return "old-container", nil
 					case strings.HasPrefix(cmd, "docker inspect --format"):
 						if strings.Contains(cmd, "json .State") {
-							return `{"Status":"running","Running":true}|0`, nil
+							if !strings.HasSuffix(cmd, shellQuote(containerID)) {
+								t.Fatal("inspect must target the new ID", cmd)
+							}
+							reads++
+							if scenario == "probe-recovery" && reads == 1 {
+								return "", fmt.Errorf("connection reset")
+							}
+							return `{"Status":"running","Running":true,"Restarts":0}`, nil
 						}
 						if strings.Contains(cmd, ".RestartCount") {
 							return "true 0", nil
@@ -158,6 +167,7 @@ func TestDockerArchiveDeploymentSafety(t *testing.T) {
 						if scenario == "start" {
 							return "", fmt.Errorf("start")
 						}
+						return "WARNING: test\n" + containerID + "\n", nil
 					}
 					return "", nil
 				},
@@ -165,7 +175,10 @@ func TestDockerArchiveDeploymentSafety(t *testing.T) {
 			sv := &Service{Name: "app", HealthURL: "http://host/ready", DeployConfig: map[string]string{"ports": "8888:8888", "run_args": "--mount type=bind,src=/models,dst=/models,readonly"}}
 			status := deployDockerContainer(42, sv, a, io)
 			all := strings.Join(commands, "\n")
-			if scenario == "success" || scenario == "no-old" {
+			if scenario == "probe-recovery" && (strings.Count(all, "docker run -d") != 1 || strings.Contains(all, "docker rm -f") || strings.Contains(all, "docker start 'app'")) {
+				t.Fatal(all)
+			}
+			if scenario == "success" || scenario == "no-old" || scenario == "probe-recovery" {
 				if status != "success" {
 					t.Fatal(status)
 				}
