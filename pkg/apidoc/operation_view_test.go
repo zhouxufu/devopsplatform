@@ -21,3 +21,18 @@ func TestHTTPViewRecursiveAndCrossPathReferences(t *testing.T) {
 		t.Fatal(err, string(view))
 	}
 }
+
+func TestHTTPViewIndexIsReusable(t *testing.T) {
+	raw := []byte(`{"security":[{"bearer":[]}],"paths":{"/x":{"get":{"schema":{"$ref":"#/components/schemas/first"}},"post":{"schema":{"$ref":"#/components/schemas/second"}}}},"components":{"securitySchemes":{"bearer":{"type":"http"}},"schemas":{"first":{"example":9223372036854775807},"second":{"example":1.234567890123456789}}}}`)
+	idx, err := IndexHTTP(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"get /x", "post /x", "get /x"} {
+		view, err := idx.View(op)
+		text := string(view)
+		if err != nil || !strings.Contains(text, `"securitySchemes":{"bearer":`) || strings.Contains(text, "9223372036854775807") != (op == "get /x") || strings.Contains(text, "1.234567890123456789") != (op == "post /x") {
+			t.Fatal(op, err, text)
+		}
+	}
+}

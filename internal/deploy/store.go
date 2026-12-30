@@ -32,6 +32,7 @@ type Store struct {
 	deploymentAgentStop     chan struct{}
 	deploymentAgentWG       sync.WaitGroup
 	apiDocumentMu           sync.Mutex
+	documentDetails         documentDetailCache
 	serviceConfigMu         sync.Mutex
 	resourceConnectionMu    sync.Mutex
 	apiTestOnce             sync.Once

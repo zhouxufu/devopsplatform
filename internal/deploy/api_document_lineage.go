@@ -32,9 +32,12 @@ type DocumentLineage struct {
 }
 
 func loadDocumentLineage(q interface{ QueryRow(string, ...any) *sql.Row }, id int64) (DocumentLineage, error) {
-	v := DocumentLineage{Origins: map[string]DocumentOrigin{}, Events: []DocumentEvent{}}
 	var raw string
 	e := q.QueryRow(`SELECT document FROM api_document_lineage WHERE snapshot_id=?`, id).Scan(&raw)
+	return decodeDocumentLineage([]byte(raw), id, e)
+}
+func decodeDocumentLineage(raw []byte, id int64, e error) (DocumentLineage, error) {
+	v := DocumentLineage{Origins: map[string]DocumentOrigin{}, Events: []DocumentEvent{}}
 	if e == sql.ErrNoRows {
 		v.LegacyUnknown = id > 0
 		return v, nil
@@ -42,7 +45,7 @@ func loadDocumentLineage(q interface{ QueryRow(string, ...any) *sql.Row }, id in
 	if e != nil {
 		return v, e
 	}
-	if json.Unmarshal([]byte(raw), &v) != nil {
+	if json.Unmarshal(raw, &v) != nil {
 		return v, fmt.Errorf("接口来源记录无效")
 	}
 	return v, nil
@@ -168,11 +171,14 @@ func recordDocumentLineageUnavailable(tx *deployTx, id int64, context *DocumentC
 	return nil
 }
 func (lineage *DocumentLineage) restrictTo(operation string) {
+	// The full origins map may be shared between concurrent detail views.
+	origins := make(map[string]DocumentOrigin)
 	for key, origin := range lineage.Origins {
-		if origin.Operation != operation {
-			delete(lineage.Origins, key)
+		if origin.Operation == operation {
+			origins[key] = origin
 		}
 	}
+	lineage.Origins = origins
 	events := []DocumentEvent{}
 	for _, event := range lineage.Events {
 		if event.Operation == operation {

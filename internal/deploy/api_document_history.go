@@ -405,13 +405,20 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 		}
 		wj(w, list)
 	})
-	find := func(w http.ResponseWriter, r *http.Request) (APIDocumentSnapshot, bool) {
+	find := func(w http.ResponseWriter, r *http.Request, detail bool) (APIDocumentSnapshot, bool) {
 		sv := service(w, r)
 		if sv == nil {
 			return APIDocumentSnapshot{}, false
 		}
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		v, e := st.apiDocumentSnapshot(sv.ApplicationID, id)
+		var v APIDocumentSnapshot
+		var e error
+		if detail {
+			v, e = st.documentMetadata(r.Context(), sv.ApplicationID, id)
+		}
+		if !detail || e == nil && v.Protocol != "http" {
+			v, e = st.apiDocumentSnapshot(sv.ApplicationID, id)
+		}
 		if e != nil {
 			fail(w, 404, "文档快照不存在或不属于当前应用")
 			return v, false
@@ -423,7 +430,8 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 		return v, true
 	}
 	mux.HandleFunc("GET /api/api-documents/{id}", func(w http.ResponseWriter, r *http.Request) {
-		v, ok := find(w, r)
+		partial := r.URL.Query().Get("view") == "operation"
+		v, ok := find(w, r, partial)
 		if !ok {
 			return
 		}
@@ -436,24 +444,23 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 			return
 		}
 		operation := r.URL.Query().Get("field_operation")
-		partial := r.URL.Query().Get("view") == "operation"
+		var detail operationDetail
 		if partial {
 			if operation == "" {
 				fail(w, 400, "请选择接口")
 				return
 			}
-			if v.Protocol == "http" {
-				projected, err := apidoc.HTTPView(v.Document, operation)
-				if err != nil {
-					fail(w, 500, err)
-					return
-				}
-				if projected == nil {
-					fail(w, 404, "接口不属于该快照")
-					return
-				}
-				v.Document = projected
+			var err error
+			detail, err = st.operationDetail(r.Context(), v, operation)
+			if err != nil {
+				fail(w, 500, err)
+				return
 			}
+			if detail.document == nil {
+				fail(w, 404, "接口不属于该快照")
+				return
+			}
+			v.Document = detail.document
 		}
 		d, ops, _, e := apidoc.Parse(v.Document)
 		if e != nil {
@@ -477,7 +484,10 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 				ops = ops[methodIndex : methodIndex+1]
 			}
 		}
-		owners, e := loadDocumentMaintainers(st.db, v.ID)
+		owners := detail.owners
+		if !partial {
+			owners, e = loadDocumentMaintainers(st.db, v.ID)
+		}
 		if e != nil {
 			fail(w, 500, e)
 			return
@@ -491,7 +501,18 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 			ops[i].MaintainerName = names.Name(ops[i].Maintainer)
 		}
 		sort.Slice(ops, func(i, j int) bool { return ops[i].ID < ops[j].ID })
-		added, changeContext, err := st.operationFieldAdditions(v, operation)
+		var added []DocumentFieldAddition
+		var changeContext *DocumentChangeContext
+		var err error
+		if partial && v.Protocol == "http" {
+			base := detail.baseline
+			err = base.err
+			if err == nil {
+				added, changeContext, err = st.fieldAdditionsFrom(base.document, v, operation)
+			}
+		} else {
+			added, changeContext, err = st.operationFieldAdditions(v, operation)
+		}
 		fieldWarning := ""
 		if err != nil {
 			fieldWarning = err.Error()
@@ -510,7 +531,10 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 			raw, _ = json.Marshal(root)
 		}
 		v.Document = nil
-		lineage, lineageErr := loadDocumentLineage(st.db, v.ID)
+		lineage, lineageErr := detail.lineage, detail.lineageErr
+		if !partial {
+			lineage, lineageErr = loadDocumentLineage(st.db, v.ID)
+		}
 		lineageWarning := lineage.AnalysisError
 		if lineageErr != nil {
 			lineageWarning = lineageErr.Error()
@@ -529,10 +553,10 @@ func registerEnvironmentDocumentRoutes(mux *http.ServeMux, st *Store, wj func(ht
 				changeContext.Fields = fields
 			}
 		}
-		wj(w, map[string]any{"partial": partial, "update_info": st.documentUpdatesFor(v, lineage, scope), "id": v.ID, "info": d.Info, "operations": ops, "document": raw, "digest": v.Digest, "environment": v.Environment, "baseline_id": v.BaselineID, "snapshot": v, "field_scope": operation, "field_additions": added, "change_context": changeContext, "field_additions_error": fieldWarning, "lineage": lineage, "lineage_error": lineageWarning})
+		wj(w, map[string]any{"partial": partial, "update_info": st.documentUpdatesFor(v, lineage, scope, detail.updates), "id": v.ID, "info": d.Info, "operations": ops, "document": raw, "digest": v.Digest, "environment": v.Environment, "baseline_id": v.BaselineID, "snapshot": v, "field_scope": operation, "field_additions": added, "change_context": changeContext, "field_additions_error": fieldWarning, "lineage": lineage, "lineage_error": lineageWarning})
 	})
 	mux.HandleFunc("GET /api/api-documents/{id}/comparison", func(w http.ResponseWriter, r *http.Request) {
-		v, ok := find(w, r)
+		v, ok := find(w, r, false)
 		if !ok {
 			return
 		}

@@ -182,6 +182,9 @@ func (s *Store) operationFieldAdditions(v APIDocumentSnapshot, operation string)
 			}
 		}
 	}
+	return s.fieldAdditionsFrom(before, v, operation)
+}
+func (s *Store) fieldAdditionsFrom(before []byte, v APIDocumentSnapshot, operation string) ([]DocumentFieldAddition, *DocumentChangeContext, error) {
 	context, e := s.documentChangeContext(v.ID)
 	if e != nil {
 		return nil, nil, e
