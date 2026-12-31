@@ -33,7 +33,7 @@ func TestESSourceConnection(t *testing.T) {
 func TestESSourceDiscoveryAndBinding(t *testing.T) {
 	st, _, _ := deliveryFixture(t)
 	var calls atomic.Int32
-	var drift, rotate, multi atomic.Bool
+	var drift, rotate, multi, created atomic.Bool
 	es := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		u, p, _ := r.BasicAuth()
@@ -42,8 +42,16 @@ func TestESSourceDiscoveryAndBinding(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/fresh_v1":
+			if created.Load() {
+				fmt.Fprint(w, `{"fresh_v1":{"settings":{"index":{"uuid":"fresh-id"}},"aliases":{"fresh_read":{"is_write_index":true}}}}`)
+				return
+			}
 			http.Error(w, `{"error":{"type":"index_not_found_exception","index":"fresh_v1"}}`, 404)
 		case "/_alias/fresh_read":
+			if created.Load() {
+				fmt.Fprint(w, `{"fresh_v1":{}}`)
+				return
+			}
 			http.Error(w, `{"status":404,"error":"alias [fresh_read] missing"}`, 404)
 		case "/pool_read", "/pool_v1", "/_alias/pool_read":
 			if multi.Load() {
@@ -123,6 +131,26 @@ func TestESSourceDiscoveryAndBinding(t *testing.T) {
 	fresh := call(base+"discover", map[string]any{"environments": []string{"test"}, "es_target": "fresh_read", "es_index": "fresh_v1"}, 200)["items"].([]any)[0].(map[string]any)
 	if fresh["applyable"] != true || fresh["binding"].(map[string]any)["config"].(map[string]any)["index"] != "fresh_v1" {
 		t.Fatal(fresh)
+	}
+	freshPatch := map[string]any{"environment": "test", "revision": st.ApplicationResources("orders").Revision, "requirements": []any{fresh["requirement"]}, "bindings": []any{fresh["binding"]}}
+	frozenFresh := call(base+"bindings/preview", freshPatch, 200)["request"]
+	created.Store(true)
+	call(base+"bindings", frozenFresh, 409)
+	created.Store(false)
+	cfg := fresh["binding"].(map[string]any)["config"].(map[string]any)
+	delete(cfg, "discovered_missing")
+	call(base+"bindings/preview", freshPatch, 409)
+	call(base+"bindings", frozenFresh, 200)
+	const freshPath = "/api/resources/es-mapping?service=orders&environment=test&alias=fresh_read"
+	if v := call(freshPath, nil, 200); v["exists"] != false || v["index"] != "fresh_v1" {
+		t.Fatal(v)
+	}
+	created.Store(true)
+	if v := call(freshPath, nil, 200); v["exists"] != true || v["alias_bound"] != true {
+		t.Fatal(v)
+	}
+	if item := call(base+"discover", map[string]any{"environments": []string{"test"}, "es_target": "fresh_read", "es_index": "fresh_v1"}, 200)["items"].([]any)[0].(map[string]any); item["state"] != "bound" {
+		t.Fatal(item)
 	}
 	multi.Store(true)
 	if discover("test")["applyable"] != false {

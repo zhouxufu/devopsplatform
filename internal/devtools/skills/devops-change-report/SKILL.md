@@ -2,7 +2,7 @@
 name: devops-change-report
 description: 实现功能、改代码、开发或继续需求、修复 Bug、改接口、写迁移 SQL、改配置或定时任务、提交和交接时，随开发按会话自动登记本人变更草稿并查漏。未指定需求时保存独立草稿、总结改动并建议关联。用户无需说“登记”。也用于整理调试记录、补录和定稿。仅查看、评审、咨询时不写入。
 metadata:
-  version: "2.19.11"
+  version: "2.19.12"
 ---
 
 # 研发变更登记
@@ -193,6 +193,7 @@ metadata:
 
 ## 绑定资源操作
 
+明确要求把已有人工记录转为 ES 时，用 get_change_maintenance 核对原编号、本人、关联和冻结状态。maintain_change 的 action 用 edit，patch 只传 kind=elasticsearch 和完整 elasticsearch。保留业务验收说明、归属和关联，执行内容修订后为草稿，随下次发布校验就绪。不得换号或自动执行索引操作。
 需求涉及 ES 索引或 Mapping 时，使用 elasticsearch 变更，填写 elasticsearch.resource_alias 和 fields（path、type、可选 analyzer，父路径显式声明 object 或 nested）。按原需求范围联合预检和发布，缺索引创建，已有只补缺少字段，一致仅核验，类型或分词器冲突阻断。回执未知只继续原单回读，不另调 apply_es_mapping。业务隔离、脱敏等验收另行保留。
 ES 优先复用应用已有绑定。缺少绑定时从需求或代码取得精确索引或别名，discover_application_resources 传 service、environment、es_target，自动复用 Nacos。首次建索引时同时传有明确依据的物理名 es_index，es_target 为预期别名或相同索引名。未绑定不代表索引不存在，禁止猜测索引名。仅多来源或非标准文件才补 es_source。用户已明确要求绑定时，将唯一匹配项的声明和绑定按 configure_application_resources 参数预览，并按 operation_instruction_scope 确认一次。保存后 get_es_mapping 回读。不新建共享连接，不收集账号密码，不凭前缀猜索引。只读请求只展示候选，未匹配、歧义和已有冲突不覆盖。
 

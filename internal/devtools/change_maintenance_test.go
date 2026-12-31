@@ -219,3 +219,74 @@ func TestMaintainReadyCodeMCPPreviewConfirm(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestManualToESMaintenanceMCP(t *testing.T) {
+	st, err := deploy.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err = st.UpsertService(deploy.Service{Name: "orders"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SaveApplicationResources("orders", deploy.ApplicationResources{Requirements: []deploy.ApplicationResourceRequirement{{Alias: "search", Kind: "elasticsearch"}}}); err != nil {
+		t.Fatal(err)
+	}
+	work := &deploy.WorkItem{Kind: "requirement", Title: "Order search", Owner: "alice", Source: "manual"}
+	if err = st.CreateWorkItem(work); err != nil {
+		t.Fatal(err)
+	}
+	c := &deploy.Change{Service: "orders", Kind: "manual", Owner: "alice", Title: "ES", Summary: "Verify isolation", RollbackPlan: "Keep original index"}
+	if err = st.CreateChange(c); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SetChangeWorkItems(c.ID, []int64{work.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.SetChangeReady(c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	hub := deploy.NewLogHub()
+	up := httptest.NewServer(deploy.Routes(st, deploy.NewBuilder(st, t.TempDir(), hub), hub, "", deploy.NewStepLib(t.TempDir())))
+	defer up.Close()
+	store, _ := OpenTokenStore(t.TempDir())
+	svc := NewToolService(Upstreams{Deploy: up.URL})
+	svc.actions = store
+	token := workflowToken(t, store)
+	args := map[string]any{"service": "orders", "change_id": c.ID}
+	state := mapValue(docCall(t, svc, token, "get_change_maintenance", args))
+	args["digest"] = state["digest"]
+	args["action"] = "edit"
+	args["reason"] = "convert manual to ES"
+	fields := []any{map[string]any{"path": "lines", "type": "nested"}, map[string]any{"path": "lines.id", "type": "long"}}
+	payload := map[string]any{"resource_alias": "search", "fields": fields}
+	for _, patch := range []map[string]any{
+		{"kind": "elasticsearch"},
+		{"kind": "mysql", "elasticsearch": payload},
+		{"kind": "elasticsearch", "elasticsearch": payload, "summary": "overwrite"},
+		{"kind": "elasticsearch", "elasticsearch": map[string]any{"resource_alias": "other", "fields": fields}},
+	} {
+		args["patch"] = patch
+		if _, _, _, err = svc.Call(context.Background(), token, "maintain_change", args); err == nil {
+			t.Fatal("invalid conversion accepted", patch)
+		}
+	}
+	args["patch"] = map[string]any{"kind": "elasticsearch", "elasticsearch": payload}
+	preview := docCall(t, svc, token, "maintain_change", args)
+	if before := st.GetChange(c.ID); before.Kind != "manual" || before.Status != deploy.ChangeReady {
+		t.Fatal(before)
+	}
+	if result := docConfirm(t, svc, token, preview); result["state"] != "success" {
+		t.Fatal(result)
+	}
+	got := st.GetChange(c.ID)
+	if got.Kind != "elasticsearch" || got.Status != deploy.ChangeDraft || got.Owner != c.Owner || got.Summary != c.Summary || got.RollbackPlan != c.RollbackPlan || len(got.WorkItems) != 1 || got.WorkItems[0].ID != work.ID || got.Elasticsearch == nil || len(got.Elasticsearch.Fields) != 2 {
+		t.Fatal(got)
+	}
+	if _, _, _, err = svc.Call(context.Background(), token, "maintain_change", args); err == nil {
+		t.Fatal("reused stale digest")
+	}
+	if _, err = st.SetChangeReady(c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+}

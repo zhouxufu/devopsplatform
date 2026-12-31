@@ -69,7 +69,7 @@ func platformTools() []Tool {
 	}
 	for _, t := range []Tool{
 		makeTool("mark_independent_changes_ready", "用于只要求校验并就绪、暂不发布时，按应用批量校验本人的独立草稿。用户要求发布时直接用 publish_delivery 携带整批原编号，草稿就绪包含在发布授权中", "changes:write", map[string]any{"service": str("应用稳定标识"), "change_ids": map[string]any{"type": "array", "items": id, "minItems": 1, "maxItems": 50}}, "service", "change_ids"),
-		makeTool("maintain_change", "预览维护本人原编号变更：就绪代码仅修改title/summary保留ready，其他内容修改经冻结检查后退回draft；独立代码草稿可用 ready 就绪；草稿可编辑/归档及调整归属。不执行", "changes:write", map[string]any{"service": str("原应用"), "change_id": id, "digest": str("get_change_maintenance返回的原摘要"), "action": map[string]any{"type": "string", "enum": []string{"edit", "archive", "ready"}}, "reason": str("修改或撤销原因"), "patch": changeMaintenancePatchSchema(), "work_item_ids": map[string]any{"type": "array", "minItems": 0, "maxItems": 100, "items": id}, "origin_work_item_id": id}, "service", "change_id", "digest", "action"),
+		makeTool("maintain_change", "预览维护本人原编号变更。人工记录转 ES 仅传 patch.kind=elasticsearch 和 patch.elasticsearch。就绪代码仅修改title/summary保留ready，其他内容修改经冻结检查后退回draft；独立代码草稿可用 ready 就绪；草稿可编辑/归档及调整归属。不执行", "changes:write", map[string]any{"service": str("原应用"), "change_id": id, "digest": str("get_change_maintenance返回的原摘要"), "action": map[string]any{"type": "string", "enum": []string{"edit", "archive", "ready"}}, "reason": str("修改或撤销原因"), "patch": changeMaintenancePatchSchema(), "work_item_ids": map[string]any{"type": "array", "minItems": 0, "maxItems": 100, "items": id}, "origin_work_item_id": id}, "service", "change_id", "digest", "action"),
 		makeTool("report_changes", "明确要求独立上报时按 operation_instruction_scope 自动确认草稿；随开发自动登记请用 save_work_loop_changes。支持代码、数据库表结构/数据 SQL、Nacos 等；可独立保存或关联工作项，不执行构建或发布", "changes:write", map[string]any{"service": str("应用稳定标识；未填写应用的变更使用此应用，禁止混入其他应用"), "work_item_id": id, "changes": map[string]any{"type": "array", "minItems": 1, "maxItems": 50, "items": changeDraftSchema()}}, "service", "changes"),
 		makeTool("attach_source_work_item", "用户明确指派开发或修复且唯一匹配时，传 purpose=development、kind 和 list_work_items 对应行的 source_url（url），直接建立或复用本地引用，不再询问，不回写来源。仅查看不调用。省略 purpose 为手动关联预览", "workitems:write", map[string]any{"connection": str("来源连接名"), "external_id": str("来源编号"), "purpose": map[string]any{"type": "string", "enum": []string{"development"}}, "source_url": str("开发关联必传，原样使用已核对的工作项 url"), "kind": map[string]any{"type": "string", "enum": []string{"bug", "requirement"}}}, "connection", "external_id"),
 		makeTool("change_work_item_state", "预览 Bug 解决、激活、指派或评论。禅道 Bug 由测试人员在来源验收后关闭", "workitems:write", map[string]any{"work_item_id": id, "action": str("resolve、activate、assignTo、comment"), "resolution": str("从 action-options 读取的来源解决方案，不自行猜测"), "resolved_build": str("解决版本"), "assigned_to": str("来源账号"), "duplicate_bug": str("重复 Bug 编号"), "comment": str("操作说明"), "keep_following": map[string]any{"type": "boolean"}}, "work_item_id", "action"),
@@ -618,7 +618,7 @@ func changeMaintenancePatchSchema() map[string]any {
 	schema := changeDraftSchema()
 	delete(schema, "required")
 	props := schema["properties"].(map[string]any)
-	delete(props, "kind")
+	props["kind"] = map[string]any{"type": "string", "enum": []string{"elasticsearch"}, "description": "仅限明确要求将本人 manual 记录原编号转换为 ES。仅与 elasticsearch 同传，保留原验收说明和关联，返回草稿。"}
 	delete(props, "service")
 	return schema
 }

@@ -163,7 +163,11 @@ func registerResourcePatchRoutes(mux *http.ServeMux, s *Store) {
 					return
 				}
 				snapshot, err := s.readES(r.Context(), c, physical)
-				if err != nil || !snapshot.Exists || snapshot.Alias != "" && !snapshot.AliasBound {
+				// The signed discovery result must still match at preview and save.
+				// readES accepts only an exact index_not_found_exception and verifies
+				// that the declared alias is absent or uniquely bound to this index.
+				expectMissing := b.Config["discovered_missing"] == "true"
+				if err != nil || snapshot.Exists == expectMissing || snapshot.Exists && snapshot.Alias != "" && !snapshot.AliasBound {
 					deliveryWriteError(w, 409, "ES 目标无法回读，请重新识别")
 					return
 				}

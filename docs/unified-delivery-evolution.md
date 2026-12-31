@@ -52,6 +52,14 @@
 - external_readback 使用已登记的明确资源名。MCP 在 collect_readback 时按原授权身份、当前修订和实际查询编号登记匹配结果。它是外部观察记录，平台不代查外部系统，也不授予创建资源或更改配置的权限。有缺项时保留人工决策。
 - 原任务返回 pending_record 或 poll_after_seconds。技术核验记录保存在步骤 technical_receipt，审批意见仍由指定人员填写。旧单保持原有处理方式，未知结果只核对原回执。
 
+### 随需求交付 Elasticsearch Mapping
+
+`elasticsearch` 变更使用应用的逻辑资源别名和完整字段定义。父路径需声明 `object` 或 `nested`。预检按环境解析目标，冻结连接、索引身份、别名及字段差异。应用部署依赖 Mapping 节点。索引缺失时按声明创建，已有索引只追加缺失字段，字段一致时只核验。类型、指定分词器或别名冲突会阻断发布。执行后核对原索引和字段，结果不明时继续原单回读，禁止自动重放。业务验收独立保留。
+
+在非保护开发或测试环境，应用可从 Nacos 识别 ES。首次建索引时传入明确的物理名 `es_index` 和目标别名 `es_target`，无别名时两者相同。仅明确回读索引和别名都不存在时才可绑定缺失目标。绑定预览和保存均核对来源摘要和目标状态，保存绑定不创建索引。
+
+本人明确要求转换人工记录时，先读 `get_change_maintenance`，再用原摘要调用 `maintain_change` 的 `edit`，仅提交 `patch.kind=elasticsearch` 和 `patch.elasticsearch`。保留原编号、应用、关联、前置和验收说明，受执行台账、版本及活动执行单保护。转换后为草稿，随下次明确发布指令校验就绪。
+
 ### 绑定资源的单次操作
 
 管理员在平台登记 Elasticsearch 根地址、所属环境和可选的专用账号。应用资源类型为 `elasticsearch`，以逻辑资源别名绑定同环境连接、精确物理索引 `index` 和可选的 `index_alias`。MCP 不接收目标地址或凭据。两类写操作均需本人管理员身份、应用及环境权限和 resources:read、resources:write、delivery:execute，仅允许非受保护开发或测试环境。

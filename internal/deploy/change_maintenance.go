@@ -209,6 +209,15 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 			allowed["prerequisites"] = true
 			allowed[xxlJobKind] = true
 			allowed[esKind] = true
+			if _, converting := req.Patch["kind"]; converting {
+				// Conversion is deliberately narrow: preserve the service, links,
+				// ownership, prerequisites and original business acceptance notes.
+				var kind string
+				if current.Kind != "manual" || json.Unmarshal(req.Patch["kind"], &kind) != nil || kind != esKind || len(req.Patch) != 2 || req.Patch[esKind] == nil || req.WorkItemIDs != nil || req.OriginWorkItemID != 0 {
+					return nil, fmt.Errorf("仅允许将人工记录原编号转换为 ES 变更，须同时提交 kind 和 elasticsearch，不能修改其他字段")
+				}
+				allowed["kind"] = true
+			}
 			if len(req.Patch) == 0 {
 				return nil, fmt.Errorf("修改字段不能为空")
 			}
@@ -227,7 +236,7 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 			}
 		}
 		next.ID, next.Owner, next.Status, next.CreatedAt, next.UpdatedAt = id, current.Owner, ChangeDraft, current.CreatedAt, now
-		if next.Service != current.Service || next.Kind != current.Kind {
+		if next.Service != current.Service || next.Kind != current.Kind && req.Patch["kind"] == nil {
 			return nil, fmt.Errorf("维护不允许替换应用或变更类型")
 		}
 		if next.SQL != nil && next.SQL.DataSync != nil || next.Nacos != nil && next.Nacos.Restore != nil {
@@ -309,7 +318,7 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 		}
 	}
 	next.UpdatedAt = now
-	if _, err = tx.Exec(`UPDATE changes SET title=?,reference=?,summary=?,risk_level=?,rollback_plan=?,status=?,updated_at=? WHERE id=?`, next.Title, next.Reference, next.Summary, next.RiskLevel, next.RollbackPlan, next.Status, now, id); err != nil {
+	if _, err = tx.Exec(`UPDATE changes SET kind=?,title=?,reference=?,summary=?,risk_level=?,rollback_plan=?,status=?,updated_at=? WHERE id=?`, next.Kind, next.Title, next.Reference, next.Summary, next.RiskLevel, next.RollbackPlan, next.Status, now, id); err != nil {
 		return nil, err
 	}
 	if req.Action == "edit" && !descriptionOnly {
@@ -333,7 +342,7 @@ func (s *Store) maintainChangeTx(tx *deployTx, id int64, req changeMaintenanceRe
 	} else if req.Action == "archive" {
 		effect = "archived"
 	}
-	audit := map[string]any{"before_digest": req.Digest, "after_digest": digestJSON(after), "reason": req.Reason, "action": req.Action, "effect": effect, "before_status": before.Status, "after_status": after.Status}
+	audit := map[string]any{"before_digest": req.Digest, "after_digest": digestJSON(after), "reason": req.Reason, "action": req.Action, "effect": effect, "before_status": before.Status, "after_status": after.Status, "before_kind": before.Kind, "after_kind": after.Kind}
 	if descriptionOnly {
 		audit["before_description"] = map[string]string{"title": before.Title, "summary": before.Summary}
 		audit["after_description"] = map[string]string{"title": after.Title, "summary": after.Summary}

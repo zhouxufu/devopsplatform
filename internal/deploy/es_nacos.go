@@ -140,7 +140,13 @@ func (s *Store) esSourceDigest(service string, b, source ApplicationEnvironmentR
 	if n == nil {
 		return ""
 	}
-	return s.privateResourceDigest([]any{"nacos-es-v1", n.Endpoint, n.Config["namespace"], service, b.Environment, b.Alias, b.Connection, b.Config["index"], b.Config["index_alias"], source.Alias, source.Config["data_id"], source.Config["group"], c.Endpoint})
+	parts := []any{"nacos-es-v1", n.Endpoint, n.Config["namespace"], service, b.Environment, b.Alias, b.Connection, b.Config["index"], b.Config["index_alias"], source.Alias, source.Config["data_id"], source.Config["group"], c.Endpoint}
+	// Keep existing references stable. Only explicit first-use discovery can
+	// authorize binding a missing target. The marker never authorizes a PUT.
+	if b.Config["discovered_missing"] == "true" {
+		parts = append(parts, "discovered-missing")
+	}
+	return s.privateResourceDigest(parts)
 }
 func (s *Store) resolveES(ctx context.Context, service string, resources ApplicationResources, b ApplicationEnvironmentResource) (*ResourceConnection, ApplicationEnvironmentResource, error) {
 	if b.Config["nacos_alias"] == "" {
@@ -172,6 +178,10 @@ func validESReference(resources ApplicationResources, b ApplicationEnvironmentRe
 	for k := range b.Config {
 		switch k {
 		case "index", "index_alias", "nacos_alias", "source_digest":
+		case "discovered_missing":
+			if b.Config[k] != "true" {
+				return false
+			}
 		default:
 			return false
 		}
@@ -249,6 +259,9 @@ func (s *Store) matchES(ctx context.Context, service, env, sourceAlias, expected
 		return fmt.Errorf("索引或别名未能回读")
 	}
 	cfg["nacos_alias"] = source.Alias
+	if !mapping.Exists {
+		cfg["discovered_missing"] = "true"
+	}
 	cfg["source_digest"] = s.esSourceDigest(service, b, source, c)
 	if cfg["source_digest"] == "" {
 		return fmt.Errorf("Nacos 来源已变化")
@@ -260,9 +273,12 @@ func (s *Store) matchES(ctx context.Context, service, env, sourceAlias, expected
 	}
 	for _, old := range resources.Bindings {
 		if old.Alias == target && old.Environment == env {
-			if old.Config["source_digest"] == cfg["source_digest"] {
+			if old.Config["index"] == cfg["index"] && old.Config["index_alias"] == cfg["index_alias"] && old.Config["nacos_alias"] == source.Alias && old.Connection == source.Connection && old.Config["source_digest"] == s.esSourceDigest(service, old, source, c) {
 				item.State = "bound"
 				item.Message = "已绑定，当前映射可读取"
+				if !mapping.Exists {
+					item.Message = "已绑定明确目标，物理索引尚未创建"
+				}
 				return nil
 			}
 			return fmt.Errorf("已存在不同绑定，不覆盖原目标")
